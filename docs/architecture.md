@@ -94,6 +94,7 @@ Mac mini
 | 2026-11-27 | Rust 검사는 개발 프로필 훅(`rust-check`): 수정 직후 SQL 상태 문자열, 작업 끝에 fmt·clippy(`--workspace`, 한 번만 막음). ponytail audit은 리팩토링 때만, 지도 길이는 늘리지 않음 (#28) | 규칙을 CLAUDE.md에 길게 적지 않고 작업 중에 강제. 마케팅 프로필에는 불필요 (사용자 결정) |
 | 2026-11-27 | knowledge MCP: 공유 네트워크 대신 켠 프로젝트 네트워크에만 서버 연결, 프로젝트별 토큰 → 최대 sensitivity(기본 `internal`, `confidential`은 사용자 확인), 쓰기는 `propose_update` PR만, 서버 수명주기는 `proj knowledge`, 지식 저장소는 `refs/` clone (#34) | 계정·프로젝트 경계 유지, 사실 변경은 항상 사용자 리뷰 (사용자 결정) |
 | 2026-11-28 | harness는 플러그인 캐시를 쓰지 않고 매 실행 `--plugin-dir /opt/harness/plugins`로 로드, `proj task`·`reply` 직전에 호스트 checkout을 pull(5분 중복 방지, 실패는 경고). 참고 저장소·knowledge도 같은 시점에 pull (#37) | Claude Code가 managed 플러그인을 처음 설치한 복사본으로 계속 써서 최신 harness가 반영되지 않았음 (사용자 요청) |
+| 2026-11-29 | 이미지에 빌드한 `image/` git tree를 라벨로 붙이고, 작업 시작·`proj plugin <name> ls`에서 컨테이너 이미지가 호스트 checkout보다 오래되면 경고 (#43) | 호스트 `proj`만 pull하고 이미지를 안 다시 빌드하면 설정(호스트)과 로더(이미지)가 어긋나 플러그인이 모두 빠졌음. 자동 빌드는 수 분 걸려 하지 않음 |
 
 ## 단계
 

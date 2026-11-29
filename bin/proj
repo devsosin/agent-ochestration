@@ -173,10 +173,33 @@ account_ls() {
 
 # --- projects -----------------------------------------------------------------
 
+# Agent images carry the git tree of image/ they were built from, so a host proj newer than the images (pulled, not
+# rebuilt) is noticed: agent-run, hooks and plugin loading live in the image, settings come from the host.
+IMAGE_REV_LABEL=agent-hub.image-rev
+image_rev() { git -C "$REPO_DIR" rev-parse -q --verify HEAD:image 2>/dev/null || true; }
+label_of() { # label_of image|container <name>: the image-rev label, empty when missing
+  local v; v="$(docker "$1" inspect -f "{{index .Config.Labels \"$IMAGE_REV_LABEL\"}}" "$2" 2>/dev/null)" || return 0
+  [ "$v" = "<no value>" ] || printf '%s' "$v"
+}
+image_stale() { # image_stale <name>: warns (stderr) when the project's container runs an agent-hub image older than image/
+  local c img want
+  c="$(container "$1")"; want="$(image_rev)"
+  img="$(docker inspect -f '{{.Config.Image}}' "$c" 2>/dev/null)" || return 0
+  case "$img" in agent-hub:*) ;; *) return 0 ;; esac   # an image of the user's own
+  [ -n "$want" ] || return 0
+  if [ "$(label_of image "$img")" != "$want" ]; then
+    echo "proj: warning: $img was built from an older image/ than this checkout of agent-hub (agent-run, hooks and plugin loading may be missing): run proj build, then proj up $1" >&2
+  elif [ "$(label_of container "$c")" != "$want" ]; then
+    echo "proj: warning: $1's container still runs an older $img: run proj up $1" >&2
+  fi
+}
+
 cmd_build() {
   docker build -t agent-hub:dockerproxy "$REPO_DIR/dockerproxy"
   local tg f name want
-  for tg in base web rust rust-web; do docker build --target "$tg" -t "agent-hub:$tg" "$REPO_DIR/image"; done
+  for tg in base web rust rust-web; do
+    docker build --target "$tg" --label "$IMAGE_REV_LABEL=$(image_rev)" -t "agent-hub:$tg" "$REPO_DIR/image"
+  done
   # Images before the web split had Playwright in base: point out projects whose code now needs another image.
   for f in "$HUB"/projects/*.env; do
     [ -f "$f" ] || continue
@@ -898,6 +921,13 @@ plugin_ls() {
     | "\($n): \((if .env.AGENT_HUB_HARNESS == "0" then [] else [$hp] end) + plugs + (.enabledPlugins // {} | to_entries | map(select(.value) | .key)) | join(", "))"
     + (if $e == {} then "" else "  env: \($e | to_entries | map("\(.key)=\(.value)") | join(" "))" end)' \
     "$(settings_file "$1")"
+  # What the container really loads (agent-run --plugin-dir), which an image older than the settings cannot do.
+  local c l; c="$(container "$1")"
+  [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = true ] || return 0
+  l="$(docker exec "$c" /usr/local/lib/agent-hub/plugin-dirs 2>&1)" \
+    || l="nothing: this image cannot load plugins from their checkouts (proj build, then proj up $1)"
+  echo "  loads: $(printf '%s' "${l:-nothing}" | tr '\n' ' ')"
+  image_stale "$1"
 }
 
 # --- hub (main agent on the host) --------------------------------------------
@@ -1219,6 +1249,7 @@ launch() { # launch <task dir> [session id to resume]
   rm -f "$d/exit" "$d/pid"
   echo "ACCOUNT=$(project_var "$project" ACCOUNT)" >> "$d/meta"   # usage is tracked per account
   ensure_up "$project"; ensure_settings "$project"   # profile rules from the repo, for this run
+  image_stale "$project"
   # Detached inside the container so the run outlives this shell; the sh pid marks it running.
   docker exec -d ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} "$(container "$project")" sh -c '
     t="$1"; w="$2"; s="$3"; shift 3

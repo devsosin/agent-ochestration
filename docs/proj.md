@@ -6,7 +6,7 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `proj build` | 이미지 `agent-hub:base`, `web`, `rust`, `rust-web`, `dockerproxy` 빌드 (Claude Code 업데이트도 이것으로). 코드에 맞지 않는 이미지를 쓰는 프로젝트는 `proj image` 명령을 안내 (아래 "이미지") |
+| `proj build` | 이미지 `agent-hub:base`, `web`, `rust`, `rust-web`, `dockerproxy` 빌드 (Claude Code 업데이트도 이것으로). 코드에 맞지 않는 이미지를 쓰는 프로젝트는 `proj image` 명령을 안내 (아래 "이미지"). 이미지에 `agent-hub.image-rev`(빌드한 `image/` 폴더의 git tree) 라벨을 붙임 → 작업 시작과 `proj plugin <name> ls`가 컨테이너 이미지가 이 checkout보다 오래됐으면 경고(`git pull` 뒤 `image/`가 바뀌었으면 `proj build` 후 `proj up <name>`) |
 | `proj account add <alias>` / `ls` | 계정 토큰 저장 / 목록 ([accounts.md](accounts.md)) |
 | `proj new <name> [--repo URL\|owner/name] [--alias 별칭] [--account A] [--image I] [--mem 6g] [--profile dev\|marketing]` | `$WORKSPACE_ROOT/<name>`을 clone(`owner/name`은 호스트 `gh`로, 비공개 포함)·새로 만들기(빈 초기 커밋)·기존 폴더 등록 후 컨테이너 시작. 이미지를 안 주면 코드로 고름(아래 "이미지"), 마케팅 프로필은 `base`. 프로필 기본 `dev` (아래 "권한·훅 프로필") |
 | `proj new <name> --create [--public]` | 위와 같이 새로 만들고, 호스트 `gh`로 GitHub 저장소(기본 비공개)를 만들어 `origin`으로 push |
@@ -20,7 +20,7 @@
 | `proj imagegen install` / `uninstall` / `status` | 이미지 생성 MCP 서버를 launchd로 등록·해제·확인 (아래 "이미지 생성") |
 | `proj plugin source add <owner/repo\|URL>` / `update [marketplace]` / `ls` | 플러그인 마켓플레이스 저장소를 `~/.agent-hub/plugins/<marketplace.json의 name>/`에 clone / `git pull --ff-only` / 목록 (아래 "플러그인") |
 | `proj profile <name> [dev\|marketing]` | 권한·훅 프로필 보기 / 바꾸기 (다음 작업부터) |
-| `proj plugin <name> add <plugin@marketplace> [--env KEY=VALUE …]` / `rm <plugin@marketplace>` / `ls` | 그 프로젝트에서 플러그인 켜기(옵션은 `env`, `KEY=`는 그 키 삭제) / 끄기 / 목록. `proj plugin ls`는 모든 프로젝트 |
+| `proj plugin <name> add <plugin@marketplace> [--env KEY=VALUE …]` / `rm <plugin@marketplace>` / `ls` | 그 프로젝트에서 플러그인 켜기(옵션은 `env`, `KEY=`는 그 키 삭제) / 끄기 / 목록. `proj plugin ls`는 모든 프로젝트. `ls <name>`은 컨테이너가 떠 있으면 실제로 로드되는 폴더(`loads:`)도 보여 줌 |
 | `proj alias <name> <별칭>` | 메인 에이전트가 알아듣는 이름 지정 (예: `스모크`). `proj new --alias`로도 지정 |
 | `proj ref add <name> <owner/repo\|URL>` / `rm <name> <repo>` | 참고 저장소를 `$WORKSPACE_ROOT/refs/<repo>`에 clone(있으면 재사용)하고 그 프로젝트 컨테이너 `/refs/<repo>`에 읽기 전용 마운트 / 마운트 해제(clone은 남김). 컨테이너를 다시 만들므로 실행 중 작업이 있으면 거부 (아래 "참고 저장소") |
 | `proj ref ls [name]` / `update [repo]` | clone 목록(마지막 커밋, 쓰는 프로젝트) 또는 그 프로젝트의 참고 저장소 / 호스트에서 `git pull --ff-only` |
@@ -174,7 +174,7 @@
 | 소스 | `proj plugin source add DietrichGebert/ponytail` → `~/.agent-hub/plugins/ponytail/` (`owner/repo`는 호스트 `gh`, URL은 `git clone`). 모든 컨테이너에 `/opt/plugins`로 읽기 전용 마운트 |
 | 켜기 | `proj plugin app add ponytail@ponytail --env PONYTAIL_DEFAULT_MODE=full`. 이름은 `<플러그인>@<marketplace.json의 name>`. harness는 `harness@devsosin-harness`(기본 켬, 아래 "harness") |
 | 설정 파일 | `~/.agent-hub/projects/<name>.managed-settings.json` (jq로 생성: `env`, 원격 소스만 `extraKnownMarketplaces`·`enabledPlugins`) → `/etc/claude-code/managed-settings.json:ro`. 없으면 `proj new`·`up`·다음 작업에서 `image/managed-settings.json` 기본값으로 만듦 |
-| 로드 | `source`가 폴더 경로(`./plugins/x`, `metadata.pluginRoot` 기준 이름)인 플러그인은 `env.AGENT_HUB_PLUGINS`(공백 구분)에 넣고, `agent-run`이 매 실행 `--plugin-dir /opt/plugins/<market>/<경로>`로 checkout에서 바로 로드(init 이벤트에 `<플러그인>@inline`, 플러그인 캐시 안 씀). hook·LSP(rust-analyzer-lsp)·skill·`env` 옵션 그대로 동작(컨테이너 확인). 경로 계산은 `image/plugin-dirs`(호스트 `bin/proj`도 같은 스크립트 사용) |
+| 로드 | `source`가 폴더 경로(`./plugins/x`, `metadata.pluginRoot` 기준 이름)인 플러그인은 `env.AGENT_HUB_PLUGINS`(공백 구분)에 넣고, `agent-run`이 매 실행 `--plugin-dir /opt/plugins/<market>/<경로>`로 checkout에서 바로 로드(init 이벤트에 `<플러그인>@inline`, 플러그인 캐시 안 씀). hook·LSP(rust-analyzer-lsp)·skill·`env` 옵션 그대로 동작(컨테이너 확인). 경로 계산은 `image/plugin-dirs`(호스트 `bin/proj`도 같은 스크립트 사용). 확인: `proj plugin <name> ls`의 `loads:` 줄. `nothing: this image cannot load…`이면 이미지가 이 기능 이전 것 → `proj build`, `proj up <name>` |
 | 원격 소스 | `source`가 객체(`git-subdir`·`url`·`github`)이거나, `strict: false`인데 폴더에 `.claude-plugin/plugin.json`이 없는 항목은 예전처럼 managed 플러그인(`enabledPlugins` + `/opt/plugins/<market>` 디렉터리 마켓플레이스). 처음 쓸 때 `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1`로 Claude 설정 볼륨에 설치, 신뢰 확인 없음 |
 | 반영 | 다음 `claude -p` 작업부터, 컨테이너 재시작 없음 (파일을 같은 inode에 덮어써 실행 중 컨테이너에도 바로 보임. OrbStack에서 확인) |
 | 갱신 | `proj plugin source update [marketplace]` → 다음 작업부터 새 코드. 컨테이너는 플러그인 코드를 바꿀 수 없음 |
