@@ -467,4 +467,33 @@ rm -f "$o/harness/.git/agent-hub-pulled"; git -C "$o/harness" remote set-url ori
 check "harness: failed pull warns, task goes on" "could not update harness" "$(refresh_harness hz "$td" 2>&1 >/dev/null | grep -o 'could not update harness')"
 rm -rf "$o"
 
+# Image older than image/ in this checkout (pulled, not rebuilt): warn at task start and in plugin ls.
+want="$(image_rev)"; ilab="$want"; clab="$want"; iname=agent-hub:base; running=true; pdirs="/opt/harness/plugins"
+docker() {
+  case "$1 $2" in
+    "image inspect") echo "${ilab:-<no value>}" ;;
+    "container inspect") echo "${clab:-<no value>}" ;;
+    "inspect -f")
+      case "$3" in *Config.Image*) echo "$iname" ;; *State.Running*) echo "$running" ;; *) echo "${clab:-<no value>}" ;; esac ;;
+    "exec "*) [ -n "$pdirs" ] && printf '%s\n' $pdirs || return 126 ;;
+  esac
+}
+check "image rev: tree of image/" yes "$(printf '%s' "$want" | grep -qE '^[0-9a-f]{40}$' && echo yes || echo no)"
+check "stale: current image and container, no warning" "" "$(image_stale p1 2>&1)"
+clab=old
+check "stale: container predates the image" "proj up p1" "$(image_stale p1 2>&1 | grep -o 'proj up p1')"
+ilab=""
+check "stale: image built before labels" "run proj build" "$(image_stale p1 2>&1 | grep -o 'run proj build')"
+ilab=old; clab=old
+check "stale: image from an older image/" "run proj build" "$(image_stale p1 2>&1 | grep -o 'run proj build')"
+iname=my/own:1
+check "stale: user's own image not checked" "" "$(image_stale p1 2>&1)"
+iname=agent-hub:base; ilab="$want"; clab="$want"
+check "plugin ls: what really loads" "  loads: /opt/harness/plugins" "$(plugin_ls p1 2>&1 | grep loads)"
+pdirs=""
+check "plugin ls: old image cannot load" yes "$(plugin_ls p1 2>&1 | grep -q 'loads: nothing: this image cannot load' && echo yes || echo no)"
+running=false
+check "plugin ls: stopped container, settings only" 0 "$(plugin_ls p1 2>&1 | grep -c loads || true)"
+unset -f docker
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
