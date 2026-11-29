@@ -182,7 +182,7 @@
 | harness | 캐시 대신 매 실행 `agent-run --plugin-dir /opt/harness/plugins`로 checkout에서 직접 로드. `proj task`·`reply`가 시작 직전에 호스트 `HARNESS_DIR`을 `git pull --ff-only`(5분 안에 받은 적 있으면 건너뜀, 실패하면 경고만), 작업 `meta`에 `HARNESS=<커밋>`, 바뀌었으면 `harness <이전> → <이후>` 출력. 끄기는 `proj plugin <name> rm harness@devsosin-harness`(managed settings `env.AGENT_HUB_HARNESS=0`). 예전 설정 파일은 자동으로 옮김. `proj shell`에서 직접 `claude`를 실행하면 harness가 없음 → `agent-run` 사용. 실행 중인 다른 작업도 pull 뒤의 skill 파일을 읽을 수 있음(작업 시작 때만 pull) |
 | 준비 | 이 기능 이전에 만든 프로젝트는 `proj up <name>` 한 번 (새 마운트 추가) |
 
-- skill 호출(headless 작업): 지시문에 skill 이름을 그대로 쓴다. 플러그인 skill은 `/ponytail:ponytail-audit`처럼 `<플러그인>:<skill>` 형태로 `claude -p`의 slash command 목록에 올라온다(init 이벤트에서 확인). 실제 실행까지는 계정 로그인이 있는 맥미니에서 확인 필요.
+- skill 호출(headless 작업): 지시문에 플러그인 접두를 붙인 이름으로 "Skill 도구로 `ponytail:ponytail-review`를 실행하라"처럼 쓴다(`harness:implement` 등). 접두 없는 `/ponytail-review`는 지침만 읽고 따라 하는 데 그칠 수 있다. 접두 이름으로 부르면 SKILL.md가 주입되고 transcript에 `Launching skill`이 남음(2026-11-28 확인).
 - ponytail 지도(SessionStart): 저장소의 최상위 공개 이름을 폴더별로 모아 2000자(`PONYTAIL_MAP_CHARS`) 안에서 넣는다. Rust는 줄 맨 앞 `pub fn|struct|enum|trait|type`만 잡고 `const`·`static`·`pub(crate)`·macro는 빠진다. 지도 길이는 늘리지 않는다(결정). 흩어진 상수 찾기는 clippy·rust-analyzer·grep으로.
 
 ## 권한·훅 프로필
