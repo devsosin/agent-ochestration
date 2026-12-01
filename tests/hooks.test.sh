@@ -158,4 +158,25 @@ else
   echo "skip rust stop checks: no cargo"
 fi
 
+# Image builds: no secrets in build args, ENV, copied files or Dockerfile text (IMG-002).
+b="$(mktemp -d)"; mkdir -p "$b/api"
+printf 'FROM rust:1.99\nARG FEATURES\nRUN --mount=type=secret,id=netrc,target=/root/.netrc cargo build\nCOPY . .\n' > "$b/api/Dockerfile"
+check "build: plain Dockerfile"        allow "$(verdict Bash command 'docker build -t api:dev api' "$b")"
+check "build: harmless build arg"      allow "$(verdict Bash command 'docker build --build-arg FEATURES=pg -t x api' "$b")"
+check "build: token build arg"         deny  "$(verdict Bash command 'docker build --build-arg GH_TOKEN=$GH_TOKEN -t x api' "$b")"
+check "build: token build arg (=)"     deny  "$(verdict Bash command 'docker build --build-arg=GITHUB_TOKEN -t x .' "$b")"
+check "compose build: token arg"       deny  "$(verdict Bash command 'docker compose build --build-arg NPM_TOKEN=x api' "$b")"
+check "not a build"                    allow "$(verdict Bash command 'docker run --rm -e GH_TOKEN alpine true' "$b")"
+printf 'FROM alpine\nENV GITHUB_TOKEN=${T}\n' > "$b/api/Dockerfile.ci"
+check "build: ENV of a token name"     deny  "$(verdict Bash command 'docker build -f api/Dockerfile.ci .' "$b")"
+printf 'FROM alpine\nENV JWT_SECRET_FILE=/run/secrets/jwt APP_TOKEN_TTL 3600\n' > "$b/api/Dockerfile.ci"
+check "build: ENV naming a secret file"  allow "$(verdict Bash command 'docker build -f api/Dockerfile.ci .' "$b")"
+printf 'FROM alpine\nENV GH_TOKEN $GH_TOKEN\n' > "$b/api/Dockerfile.ci"
+check "build: ENV token from ARG (space)" deny "$(verdict Bash command 'docker build -f api/Dockerfile.ci .' "$b")"
+rm "$b/api/Dockerfile.ci"; printf 'FROM alpine\nCOPY .netrc /root/.netrc\n' > "$b/api/Dockerfile"
+check "build: COPY .netrc"             deny  "$(verdict Bash command 'docker build api' "$b")"
+printf 'FROM alpine\nRUN git config url."https://x:%s@github.com/".insteadOf https://github.com/\n' "ghp_$(printf 'a%.0s' $(seq 36))" > "$b/api/Dockerfile"
+check "build: token value in Dockerfile" deny "$(verdict Bash command 'docker build api' "$b")"
+rm -rf "$b"
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

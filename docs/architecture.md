@@ -49,9 +49,10 @@ Mac mini
 | `/containers/{id}/*`, `/exec/*` | 그 컨테이너에 라벨이 있을 때만. 경로를 전체 ID로 바꿔 전달. privileged exec 거부 |
 | `GET /containers/json`, `/volumes`, `/networks`, `/events` | 라벨 필터 강제 |
 | 볼륨·네트워크 생성 | 라벨 주입. 볼륨 드라이버 옵션은 `type=tmpfs`만(`o=bind`로 호스트 경로를 붙일 수 있어서), 네트워크 드라이버는 bridge만. 조회·삭제·connect는 라벨이 있는 것만 |
-| 이미지 pull·조회·push, `POST /build` | 허용. build는 라벨 주입, `networkmode=host` 거부, BuildKit(`/session`·`/grpc`) 미지원 → `DOCKER_BUILDKIT=0` |
+| 이미지 pull·조회·push, `POST /build` | 허용. build는 라벨 주입, `networkmode=host` 거부, BuildKit(`/session`·`/grpc`) 미지원 → `DOCKER_BUILDKIT=0`. 비밀 같은 이름(`TOKEN`·`SECRET`·`PASSW`·`NETRC`·`API_KEY` …)이나 토큰 값(`ghp_`·`github_pat_`·`sk-ant-` …)의 build arg 거부 (이미지 history에 남음) |
 | 이미지 태그 쓰기 (build `-t`, `docker tag`) | 새 이름이나 이 프로젝트가 빌드한 이미지만. `agent-hub:*`는 예약 (덮어쓰면 다른 프로젝트·프록시가 그 코드를 실행) |
-| 이미지 삭제·prune, import·load, commit | 거부 (이미지 캐시는 모든 프로젝트 공유) |
+| 이미지 삭제 (`docker rmi`) | 이 프로젝트가 빌드한 이미지(라벨)만 |
+| 이미지 prune, import·load, commit | 거부 (이미지 캐시는 모든 프로젝트 공유) |
 | `/_ping`, `/version`, `/info`, `/distribution` | 허용 |
 | 그 외 (swarm, plugins, `/system/df`, prune 전부 등) | 거부 |
 
@@ -96,6 +97,7 @@ Mac mini
 | 2026-11-28 | harness는 플러그인 캐시를 쓰지 않고 매 실행 `--plugin-dir /opt/harness/plugins`로 로드, `proj task`·`reply` 직전에 호스트 checkout을 pull(5분 중복 방지, 실패는 경고). 참고 저장소·knowledge도 같은 시점에 pull (#37) | Claude Code가 managed 플러그인을 처음 설치한 복사본으로 계속 써서 최신 harness가 반영되지 않았음 (사용자 요청) |
 | 2026-11-29 | 이미지에 빌드한 `image/` git tree를 라벨로 붙이고, 작업 시작·`proj plugin <name> ls`에서 컨테이너 이미지가 호스트 checkout보다 오래되면 경고 (#43) | 호스트 `proj`만 pull하고 이미지를 안 다시 빌드하면 설정(호스트)과 로더(이미지)가 어긋나 플러그인이 모두 빠졌음. 자동 빌드는 수 분 걸려 하지 않음 |
 | 2026-12-01 | 허브 응답: 문장 구조는 한국어, 영어가 자연스러운 IT 전문용어(base branch, merge, worktree 등)는 번역하지 않고 영어로 (#45) | 사용자는 영어에 능숙, 번역한 용어가 오히려 읽기 어려움 (사용자 결정) |
+| 2026-12-01 | 토큰을 build arg·ENV·COPY로 넣는 이미지 빌드는 프록시(build arg)와 guard 훅(Dockerfile)이 거부. 자기가 빌드한 이미지는 `docker rmi` 허용. buildx는 이미지에 넣지 않음 (#47) | 비공개 의존 Dockerfile 검증에 토큰을 build arg로 넘겨 이미지 레이어에 남았고, 지울 수도 없어 사용자가 직접 지우고 토큰을 교체했음. 그런 Dockerfile은 CI release가 빌드 (사용자 결정) |
 
 ## 단계
 

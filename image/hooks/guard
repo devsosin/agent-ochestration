@@ -4,6 +4,7 @@
 #  2. File tools write only inside the project (AGENT_HUB_PROJECT_DIR), /tmp and Claude's project memory.
 #  3. .claude/settings.json and settings.local.json stay with the user (repo permission rules and hooks live there).
 #  4. git commit: no token or private key in what is being committed.
+#  4b. docker build: no secret-named build arg, no ENV of a secret name, COPY of token files or token values in Dockerfiles.
 #  5. Merge gate: no `gh pr merge`, no push to the default branch and no commit or `git merge` on it, unless the task was started with
 #     `proj task --merge` (AGENT_HUB_ALLOW_MERGE=1 in claude's environment, which the agent's shell cannot change).
 # shortcut: string matching on commands, so a determined shell can get around it; GitHub branch protection is the hard gate.
@@ -45,10 +46,31 @@ if printf '%s\n' "$text" | grep -qE '\.claude/settings(\.local)?\.json' \
   block "$settings"
 fi
 
+pat='sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+
+# Image builds: build args, ENV and copied files end up in image layers, so a token there stays in every copy of
+# the image (the docker proxy checks build args too). Dockerfiles that need private access are built by CI.
+nobuild="Do not build Dockerfiles that need private access here (CI builds them); skip the local build and report it as not verified."
+if printf '%s\n' "$text" | grep -qE '(^|[^[:alnum:]_-])(docker([[:space:]]+(buildx|image|compose))?|docker-compose)[[:space:]]+([^;&|]*[[:space:]])?build([[:space:]]|$)'; then
+  secret='TOKEN|SECRET|PASSW|CREDENTIAL|NETRC|API_?KEY|PRIVATE_?KEY|(^|_)PAT($|_)'
+  args="$(printf '%s\n' "$text" | grep -oE -- '--build-arg[= ]+["'"'"']?[A-Za-z_][A-Za-z0-9_]*' | sed -E 's/.*[= "'"'"']//' | grep -iE "$secret" || true)"
+  [ -z "$args" ] || block "build arg $(echo $args) looks like a secret: build args stay in the image history. $nobuild"
+  files="$(printf '%s\n' "$text" | grep -v compose | grep -oE -- '(-f|--file)[= ]+[^[:space:];&|]+' | sed -E 's/^(-f|--file)[= ]+//' || true)"
+  files="$files $(cd "${cwd:-.}" 2>/dev/null && find . -maxdepth 3 \( -name node_modules -o -name target -o -name .git \) -prune -o \
+    -type f \( -name 'Dockerfile*' -o -name '*.Dockerfile' \) -print 2>/dev/null)"
+  for f in $files; do
+    case "$f" in /*) ;; *) f="${cwd:-.}/$f" ;; esac
+    [ -f "$f" ] || continue
+    bad="$(grep -nE "$pat" "$f"; grep -niE "^[[:space:]]*ENV[[:space:]].*($secret)[A-Za-z0-9_]*[= ][[:space:]]*[\"']?\\\$" "$f"; \
+      grep -niE '^[[:space:]]*(COPY|ADD)[[:space:]].*(\.netrc|\.git-credentials|\.token([[:space:]]|$)|/run/secrets|\.agent-hub)' "$f")" || true
+    # Line numbers only: the line may hold the token itself.
+    [ -z "$bad" ] || block "$f puts a secret into the image (ENV from a variable, COPY of a token file, or a token value) on line $(printf '%s\n' "$bad" | cut -d: -f1 | sort -nu | tr '\n' ' ')— $nobuild"
+  done
+fi
+
 commits=""; printf '%s\n' "$text" | grep -qE '(^|[^[:alnum:]_-])git[[:space:]]+commit' && commits=1
 if [ -n "$commits" ]; then
   # Staged lines; with `git add` or `commit -a` in the same command, the working files too (not staged yet).
-  pat='sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
   all=""; printf '%s\n' "$text" | grep -qE 'git[[:space:]]+add|git[[:space:]]+commit[^;&|]*[[:space:]](-[a-zA-Z]*a|--all)' && all=1
   leaks="$(cd "${cwd:-.}" 2>/dev/null && { git diff --cached --name-only; [ -z "$all" ] || { git diff --name-only; git ls-files --others --exclude-standard; }; } 2>/dev/null \
     | sort -u | while IFS= read -r f; do
