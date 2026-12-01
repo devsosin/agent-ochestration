@@ -19,6 +19,10 @@ REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")             # container, vo
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./:@-]*$")
 NS_FIELDS = ("PidMode", "IpcMode", "UsernsMode", "UTSMode", "CgroupnsMode")
 BUILTIN_NETWORKS = ("", "default", "bridge", "none")
+# Build args are stored in the image history, so a token passed as one stays in every copy of the image.
+SECRET_NAME_RE = re.compile(r"TOKEN|SECRET|PASSW|CREDENTIAL|NETRC|API_?KEY|PRIVATE_?KEY|(^|_)PAT($|_)", re.I)
+SECRET_VALUE_RE = re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"
+                             r"|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}")
 
 
 class Deny(Exception):
@@ -253,6 +257,13 @@ def check_build(q, d):
             raise Deny("build network mode %s is not allowed" % v)
         elif k == "version" and v == "2":
             raise Deny("BuildKit is not available through the project proxy (DOCKER_BUILDKIT=0)")
+        elif k == "buildargs":
+            args = loads(v or "{}")
+            for name, val in (args.items() if isinstance(args, dict) else ()):
+                if SECRET_NAME_RE.search(name) or SECRET_VALUE_RE.search(str(val or "")):
+                    raise Deny("build arg %s looks like a secret; build args stay in the image history. Do not build "
+                               "Dockerfiles that need private access here: CI builds them, report the build as "
+                               "not verified" % name)
     labels = labelled(None, loads(qget(q, "labels") or "{}"))
     return [(k, v) for k, v in q if k != "labels"] + [("labels", json.dumps(labels))]
 
@@ -292,6 +303,16 @@ def route(method, p, q, body, d):
                 raise Deny("agent-hub images are reserved")
             return p, q, body
         if n >= 3 and s[-1] in ("json", "history", "get") and get or n >= 3 and s[-1] == "push" and post:
+            return p, q, body
+        if n >= 2 and delete:  # docker rmi: only images this project built
+            r = "/".join(s[1:])
+            if not IMAGE_RE.match(r) or ".." in r:
+                raise Deny("invalid image name %r" % (r,))
+            img = d.get("/images/%s/json" % r)
+            if img is None:
+                raise NotFound("No such image: %s" % r)
+            if not owned(img):
+                raise Deny("image %s was not built by project %s" % (r, PROJECT))
             return p, q, body
         if n >= 3 and s[-1] == "tag" and post:
             check_image_target(d, "%s:%s" % (qget(q, "repo"), qget(q, "tag") or "latest"))
