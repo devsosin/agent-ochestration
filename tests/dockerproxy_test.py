@@ -186,6 +186,9 @@ class Rules(unittest.TestCase):
         self.route("GET", "/images/json")
         self.route("GET", "/images/library/postgres:16/json")
         self.route("POST", "/images/create", {"fromImage": "postgres", "tag": "16"})
+        self.route("DELETE", "/images/myimg:dev", {"force": "1"})
+        with self.assertRaises(px.NotFound):
+            self.route("DELETE", "/images/nope:1")
         for m, p, q in (("DELETE", "/images/postgres:16", {}), ("POST", "/images/prune", {}),
                         ("POST", "/build/prune", {}), ("POST", "/images/create", {"fromSrc": "-", "repo": "x"}),
                         ("POST", "/images/create", {"fromImage": "docker.io/library/agent-hub", "tag": "base"})):
@@ -199,6 +202,10 @@ class Rules(unittest.TestCase):
             self.denied("POST", "/build", {"t": t})
         self.denied("POST", "/build", {"networkmode": "host"})
         self.denied("POST", "/build", {"version": "2"})
+        self.route("POST", "/build", {"t": "x:1", "buildargs": '{"RUST_VERSION":"1.99","FEATURES":"pg"}'})
+        for a in ('{"GH_TOKEN":""}', '{"github_token":"x"}', '{"NPM_PAT":"x"}', '{"NETRC":"machine github.com"}',
+                  '{"REV":"ghp_' + "a" * 36 + '"}', '{"X":"github_pat_' + "b" * 40 + '"}'):
+            self.denied("POST", "/build", {"buildargs": a})
         self.route("POST", "/images/postgres:16/tag", {"repo": "mypg", "tag": "1"})
         self.denied("POST", "/images/myimg:dev/tag", {"repo": "agent-hub", "tag": "base"})
         self.denied("POST", "/images/myimg:dev/tag", {"repo": "postgres", "tag": "16"})

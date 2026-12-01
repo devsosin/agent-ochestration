@@ -270,8 +270,14 @@ EOF
   echo "project '$name' ready: $(tilde "$dir") (account $account, image $image)"
 }
 
-is_repo() { # true only for the top of a git checkout (not a folder inside one)
-  [ "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$1" 2>/dev/null && pwd -P)" ]
+is_repo() { # true only for the top of a git checkout (not a folder inside one); false for a missing folder
+  [ -d "$1" ] && [ "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$1" && pwd -P)" ]
+}
+
+ws_repos() { # repo folders of a workspace, space-separated
+  local r out=""
+  for r in "$1"/*/; do r="${r%/}"; ! is_repo "$r" || out="$out${out:+ }$(basename "$r")"; done
+  echo "${out:-none}"
 }
 
 uses_rust() { [ -f "$1/Cargo.toml" ] || ls "$1"/*/Cargo.toml >/dev/null 2>&1; }
@@ -673,7 +679,7 @@ cmd_knowledge() { # proj knowledge build|up|down|status|update|github-token | <n
 }
 
 cmd_ls() {
-  local f name state
+  local f name state dir kind
   # ALIAS goes last: printf pads by bytes, so Korean aliases would misalign later columns.
   printf '%-24s %-5s %-10s %-10s %-6s %s\n' PROJECT KIND ACCOUNT STATE TASKS ALIAS
   for f in "$HUB"/projects/*.env; do
@@ -681,7 +687,9 @@ cmd_ls() {
     name="$(basename "$f" .env)"
     # docker inspect prints an empty line for a missing container, so fall back outside the $(…).
     state="$(docker inspect -f '{{.State.Status}}' "$(container "$name")" 2>/dev/null)" || state=absent
-    printf '%-24s %-5s %-10s %-10s %-6s %s\n' "$name" "$(is_repo "$(project_var "$name" PROJECT_DIR)" && echo repo || echo ws)" \
+    dir="$(project_var "$name" PROJECT_DIR)"
+    if [ ! -d "$dir" ]; then kind=gone; elif is_repo "$dir"; then kind=repo; else kind=ws; fi
+    printf '%-24s %-5s %-10s %-10s %-6s %s\n' "$name" "$kind" \
       "$(project_var "$name" ACCOUNT)" "$state" \
       "$(running_tasks "$name" | wc -l | tr -d ' ')" "$(project_var "$name" ALIAS)"
   done
@@ -1330,9 +1338,11 @@ cmd_task() {
     [ -n "$from" ] || die "task has no branch to continue from"
   fi
   dir="$(project_var "$name" PROJECT_DIR)"
+  [ -d "$dir" ] || die "$name's folder $(tilde "$dir") is gone (proj rm $name, or restore the folder)"
   if [ -n "$sub" ]; then
+    [ -d "$dir/$sub" ] || die "no folder $sub in $name ($(tilde "$dir/$sub") is gone); repos: $(ws_repos "$dir")"
+    is_repo "$dir/$sub" || die "$sub is not a git repository in $name (proj add $name $sub …); repos: $(ws_repos "$dir")"
     dir="$dir/$sub"
-    is_repo "$dir" || die "$sub is not a git repository in $name (proj add $name $sub …)"
   fi
   can_launch "$name"
   id="$(new_task_id)"
@@ -1382,7 +1392,8 @@ cmd_status() {
   d="$(task_dir "$1")"
   transcript_fresh "$d"
   printf 'task     %s\nproject  %s\nstate    %s\nbranch   %s\nworkdir  %s\ncreated  %s\n' \
-    "$1" "$(meta "$d" PROJECT)" "$(task_state "$d")" "$(meta "$d" BRANCH)" "$(tilde "$(meta "$d" WORKDIR)")" "$(meta "$d" CREATED)"
+    "$1" "$(meta "$d" PROJECT)" "$(task_state "$d")" "$(meta "$d" BRANCH)" \
+    "$(tilde "$(meta "$d" WORKDIR)")$([ -d "$(meta "$d" WORKDIR)" ] || echo ' (gone)')" "$(meta "$d" CREATED)"
   [ ! -f "$d/transcript.md" ] || printf 'transcript %s\n' "$(tilde "$d/transcript.md")"
   printf 'cost     %s USD, %s turns\n\n' "$(result_field "$d" total_cost_usd)" "$(result_field "$d" num_turns)"
   result_field "$d" result
