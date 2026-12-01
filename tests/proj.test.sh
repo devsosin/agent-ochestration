@@ -63,6 +63,8 @@ git -C "$w/api" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 check "is_repo: workspace root is not a repo" no "$(is_repo "$w" && echo yes || echo no)"
 check "is_repo: repo inside workspace" yes "$(is_repo "$w/api" && echo yes || echo no)"
 check "is_repo: folder inside a repo is not a repo" no "$(mkdir -p "$w/api/src"; is_repo "$w/api/src" && echo yes || echo no)"
+check "is_repo: missing folder is not a repo" no "$(is_repo "$w/gone" && echo yes || echo no)"
+check "ws_repos lists repo folders" api "$(ws_repos "$w")"
 check "clean pushed workspace has nothing unsaved" "" "$(unsaved_work "$w")"
 echo notes > "$w/NOTES.md"
 check "loose file in workspace is unsaved" 1 "$(unsaved_work "$w" | grep -c 'not in any repo')"
@@ -366,6 +368,15 @@ check "project name refs is reserved" reserved "$( (cmd_new Refs) 2>&1 | grep -o
 eval "$(declare -f dc_real | sed '1s/^dc_real /dc /')"; rm -rf "$o" "$(dirname "$REFS_DIR")"
 
 check "task refuses an unknown option" "unknown option: --here" "$( (cmd_task demo --here hi) 2>&1 | grep -o 'unknown option: --here' || true)"
+# A deleted --repo folder (or project folder) stops the task before any container work, naming the folder.
+w="$(mktemp -d)"; git init -q "$w/shop"; cp "$(env_file demo)" "$w/env.bak"; set_var demo PROJECT_DIR "$w"
+check "task with a deleted --repo folder names it" "no folder commerce in demo" "$( (cmd_task demo --repo commerce hi) 2>&1 | grep -o 'no folder commerce in demo' || true)"
+check "that error lists the repos left" "repos: shop" "$( (cmd_task demo --repo commerce hi) 2>&1 | grep -o 'repos: shop' || true)"
+check "task with a deleted --repo folder starts nothing" "" "$(ls "$AGENT_HUB_HOME/tasks/demo" | grep -v '^[a-z]' || true)"
+set_var demo PROJECT_DIR "$w/gone"
+check "task in a deleted project folder is refused" "is gone" "$( (cmd_task demo hi) 2>&1 | grep -o 'is gone' || true)"
+check "ls shows a deleted project folder as gone" gone "$(cmd_ls | awk '$1 == "demo" {print $2}')"
+cp "$w/env.bak" "$(env_file demo)"; rm -rf "$w"
 
 # Images by code: Cargo.toml → rust, package.json → web, both → rust-web; switching only adds.
 w="$(mktemp -d)"; mkdir -p "$w/api" "$w/fe"
