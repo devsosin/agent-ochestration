@@ -24,6 +24,7 @@
 | `proj alias <name> <별칭>` | 메인 에이전트가 알아듣는 이름 지정 (예: `스모크`). `proj new --alias`로도 지정 |
 | `proj ref add <name> <owner/repo\|URL>` / `rm <name> <repo>` | 참고 저장소를 `$WORKSPACE_ROOT/refs/<repo>`에 clone(있으면 재사용)하고 그 프로젝트 컨테이너 `/refs/<repo>`에 읽기 전용 마운트 / 마운트 해제(clone은 남김). 컨테이너를 다시 만들므로 실행 중 작업이 있으면 거부 (아래 "참고 저장소") |
 | `proj ref ls [name]` / `update [repo]` | clone 목록(마지막 커밋, 쓰는 프로젝트) 또는 그 프로젝트의 참고 저장소 / 호스트에서 `git pull --ff-only` |
+| `proj actions <name> [--repo <folder>]` | 워크플로(`.github/workflows/*.yml`)가 읽는 `vars.*`·`secrets.*` 이름과 GitHub에 등록된 이름(저장소, Environment, 조직 공유)을 호스트 `gh`로 비교. 이름만 읽고 값은 읽지 않음. `ok` / `MISSING`(미등록) / `WRONG`(variable↔secret 반대로 등록, variable을 secret으로 넣으면 빈 값) / `default`(`vars.X \|\| 'app'`, `!= ''`처럼 선택 항목). `MISSING`·`WRONG`이 있으면 exit 1. 주석 안 예시 이름은 무시 |
 | `proj knowledge build` / `up` / `down` / `status` / `update` | 지식 저장소(`KNOWLEDGE_REPO`)를 `refs/`에 clone하고 서버 이미지 빌드 / 서버 기동·중지 / 상태와 켠 프로젝트 / 호스트 pull 후 인덱스 재빌드 (아래 "지식") |
 | `proj knowledge <name> on [--max internal\|confidential] [--propose]` / `off` / `rotate` | 그 프로젝트에 knowledge 켜기(토큰 발급, 기본 `internal`) / 끄기(토큰 폐기) / 토큰 교체. 실행 중 작업이 있으면 거부 |
 | `proj knowledge github-token` | 서버용 GitHub 토큰(지식 저장소 하나에 contents·PR 쓰기) 입력. 터미널에서 사용자만 |

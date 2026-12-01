@@ -23,6 +23,7 @@
       "Bash(proj ref update*)",
       "Bash(proj knowledge status*)",
       "Bash(proj knowledge update*)",
+      "Bash(proj actions*)",
       "Bash(git -C * log*)",
       "Bash(git -C * diff*)",
       "Bash(git -C * status*)",
