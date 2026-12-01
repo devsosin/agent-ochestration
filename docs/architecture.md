@@ -96,6 +96,7 @@ Mac mini
 | 2026-11-28 | harness는 플러그인 캐시를 쓰지 않고 매 실행 `--plugin-dir /opt/harness/plugins`로 로드, `proj task`·`reply` 직전에 호스트 checkout을 pull(5분 중복 방지, 실패는 경고). 참고 저장소·knowledge도 같은 시점에 pull (#37) | Claude Code가 managed 플러그인을 처음 설치한 복사본으로 계속 써서 최신 harness가 반영되지 않았음 (사용자 요청) |
 | 2026-11-29 | 이미지에 빌드한 `image/` git tree를 라벨로 붙이고, 작업 시작·`proj plugin <name> ls`에서 컨테이너 이미지가 호스트 checkout보다 오래되면 경고 (#43) | 호스트 `proj`만 pull하고 이미지를 안 다시 빌드하면 설정(호스트)과 로더(이미지)가 어긋나 플러그인이 모두 빠졌음. 자동 빌드는 수 분 걸려 하지 않음 |
 | 2026-12-01 | 허브 응답: 문장 구조는 한국어, 영어가 자연스러운 IT 전문용어(base branch, merge, worktree 등)는 번역하지 않고 영어로 (#45) | 사용자는 영어에 능숙, 번역한 용어가 오히려 읽기 어려움 (사용자 결정) |
+| 2026-12-01 | CD는 프로젝트 init 때 묻지 않고 사용자가 원할 때만 `harness:github-cd` 스킬로 진행. 등록 후 허브가 `proj actions`로 Actions 설정 이름만 비교(값은 안 읽음). 릴리스 병합은 허브가 PR 번호·base를 밝혀 묻고, 그래도 막히면 사용자가 PR 번호를 직접 말하도록 안내(권한 규칙은 넓히지 않음) (#49) | 7개 저장소 CI/CD 이전에서 CD 설정 누락·variable/secret 이름 어긋남이 뒤늦게 발견됐고, 릴리스 병합이 auto-mode 분류기에 두 번 막혔음 (사용자 결정: 문구 안내) |
 
 ## 단계
 
