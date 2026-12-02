@@ -1402,6 +1402,7 @@ cmd_status() {
 
 status_list() {
   local d
+  printf 'tasks running %s/%s (MAX_TASKS)\n' "$(running_tasks | wc -l | tr -d ' ')" "$MAX_TASKS"
   printf '%-14s %-20s %-8s %s\n' TASK PROJECT STATE PROMPT
   for d in "$HUB"/tasks/$1/*/; do
     [ -f "$d/meta" ] || continue

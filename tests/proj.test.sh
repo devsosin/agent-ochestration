@@ -41,6 +41,7 @@ mkdir -p "$AGENT_HUB_HOME/projects"
 check "task of unregistered project hidden" 0 "$(status_list '*' | grep -c t1 || true)"
 printf 'PROJECT_NAME=demo\n' > "$(env_file demo)"
 check "task of registered project listed" 1 "$(status_list '*' | grep -c t1 || true)"
+check "status shows running count and MAX_TASKS" "tasks running 0/$MAX_TASKS (MAX_TASKS)" "$(status_list '*' | head -1)"
 
 # Aliases replace their line in the env file.
 cmd_alias demo 스모크 >/dev/null; cmd_alias demo 데모 >/dev/null
