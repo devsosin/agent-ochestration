@@ -247,6 +247,28 @@ check "--from a task: old branch untouched" "$(git -C "$r" rev-parse main)" "$(g
 check "--from an unknown branch is refused" "no branch" "$( (task_workdir "$r" c8 0 agent/nope) 2>&1 | grep -o 'no branch' || true)"
 rm -rf "$r" "$td" "$AGENT_HUB_HOME/sessions/demo/-x"
 
+# Tasks fetch origin first: they start from the remote's latest commit and follow a changed default branch.
+o="$(mktemp -d)"; git init -q --bare -b main "$o/remote.git"
+up="$o/up"; u() { git -C "$up" -c user.name=t -c user.email=t@t "$@"; }
+git clone -q "$o/remote.git" "$up" 2>/dev/null; u switch -q -c main; u commit -q --allow-empty -m one; u push -q origin main 2>/dev/null
+r="$o/clone"; git clone -q "$o/remote.git" "$r"
+u commit -q --allow-empty -m two; u push -q origin main 2>/dev/null   # the clone is now behind
+task_workdir "$r" s1 0
+check "sync: task starts at the remote's latest commit" "$(u rev-parse main)" "$(git -C "$r" rev-parse HEAD)"
+check "sync: local default branch fast-forwarded" "$(u rev-parse main)" "$(git -C "$r" rev-parse main)"
+check "sync: task branch has no upstream" "" "$(git -C "$r" for-each-ref --format='%(upstream)' refs/heads/agent/s1)"
+u switch -q -c develop; u commit -q --allow-empty -m dev; u push -q origin develop 2>/dev/null
+git -C "$o/remote.git" symbolic-ref HEAD refs/heads/develop   # default branch changed on the remote
+git -C "$r" switch -q main
+task_workdir "$r" s2 1
+check "sync: follows a changed default branch" "develop" "$BASE"
+check "sync: missing local default branch is created" "$(u rev-parse develop)" "$(git -C "$r" rev-parse develop)"
+check "sync: worktree task starts at it" "$(u rev-parse develop)" "$(git -C "$r/.worktrees/s2" rev-parse HEAD)"
+git -C "$r" remote set-url origin "$o/gone.git"
+check "sync: unreachable origin only warns" "could not fetch" "$( (task_workdir "$r" s3 1) 2>&1 >/dev/null | grep -o 'could not fetch' || true)"
+check "sync: unreachable origin still starts the task" "develop" "$(task_workdir "$r" s4 1 2>/dev/null && echo "$BASE")"
+rm -rf "$o"
+
 # transcript.md is built from Claude Code's session files ($HUB/sessions/<project>/, bind-mounted .claude/projects).
 td="$AGENT_HUB_HOME/tasks/demo/tr1"; mkdir -p "$td"; printf 'PROJECT=demo\n' > "$td/meta"
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"S1"}' '{"type":"system","subtype":"init","session_id":"S1"}' > "$td/log.jsonl"

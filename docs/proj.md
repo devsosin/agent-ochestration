@@ -54,6 +54,7 @@
 
 1. `proj task app "로그인 API에 rate limit 추가"` → 작업 ID(예: `261118-130303`)
    - 커밋이 있는 저장소: 체크아웃에서 기본 브랜치(`origin/HEAD`, 없으면 `main`/`master`)로부터 `agent/<id>`를 만들어 전환하고 실행. 커밋까지 하고 push·PR은 지시할 때만. 이전 작업 브랜치에 남아 있어도 새 작업은 기본 브랜치에서 시작.
+   - 시작 전 호스트에서 `git fetch origin` + `git remote set-head origin --auto`: 원격에서 default branch를 바꾸면 따라가고(로컬에 없으면 만듦), 로컬 기본 브랜치가 뒤처졌으면 `origin/<기본>`에서 갈라 나온 뒤 로컬도 fast-forward. `agent/<id>`에는 upstream을 걸지 않음. 원격이 없으면 건너뛰고, fetch 실패·로컬과 원격이 갈라진 경우는 경고 후 로컬 기본 브랜치에서 시작. `--from`은 fetch하지 않음.
    - 에이전트가 서브에이전트로 병렬 작업을 나누면 서브에이전트마다 worktree 격리(`isolation: worktree`, `.claude/worktrees/`)를 쓰도록 시스템 프롬프트로 안내.
    - `--worktree`: `.worktrees/<id>`에 같은 브랜치를 만들고 거기서 실행(같은 프로젝트 병렬 작업용).
    - 커밋이 없는 저장소·워크스페이스 루트: 폴더에서 바로 실행하고 브랜치를 만들지 않음.
