@@ -402,13 +402,15 @@ refs_override() { # refs_override <name>: writes the compose file mounting the p
   printf '%s' "$f"
 }
 
-pull_dir() { # pull_dir <checkout> <label> [minutes]: fast-forwards; warns instead of prompting, gives up on a stalled transfer.
+# Host git over the network: never prompts, gives up on a stalled transfer.
+# shortcut: no timeout on connecting (macOS has no timeout(1)); add one if a dead remote ever hangs task starts.
+net_git() { GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=20 host_git "$@"; }
+
+pull_dir() { # pull_dir <checkout> <label> [minutes]: fast-forwards; warns instead of prompting.
   # With minutes, skips a checkout pulled that recently (tasks starting together share one pull).
   local stamp="$1/.git/agent-hub-pulled"
   [ -z "${3:-}" ] || [ -z "$(find "$stamp" -mmin -"$3" 2>/dev/null)" ] || return 0
-  # shortcut: no timeout on connecting (macOS has no timeout(1)); add one if a dead remote ever hangs task starts.
-  GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=20 \
-    host_git -C "$1" pull -q --ff-only >&2 2>&1 \
+  net_git -C "$1" pull -q --ff-only >&2 2>&1 \
     || { echo "proj: warning: could not update $2; using it as is" >&2; return 1; }
   touch "$stamp" 2>/dev/null || true
 }
@@ -1286,8 +1288,32 @@ default_branch() { # origin's default branch, else main/master, else the current
   git -C "$1" rev-parse --abbrev-ref HEAD
 }
 
+sync_origin() { # sync_origin <repo>: fetches origin and re-reads its default branch (origin/HEAD is only set at clone),
+  # creating that branch locally when missing. A repo without origin is left alone; a failed fetch only warns.
+  local b
+  git -C "$1" remote get-url origin >/dev/null 2>&1 || return 0
+  { net_git -C "$1" fetch -q origin && net_git -C "$1" remote set-head origin --auto >/dev/null; } >&2 2>&1 \
+    || { echo "proj: warning: could not fetch $(tilde "$1"); branching from the local default branch" >&2; return 0; }
+  b="$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)"; b="${b#origin/}"
+  [ -z "$b" ] || git -C "$1" rev-parse -q --verify "refs/heads/$b" >/dev/null \
+    || git -C "$1" branch -q --track "$b" "origin/$b" >/dev/null 2>&1 || true
+}
+
+base_start() { # base_start <repo> <branch>: origin/<branch> when the local branch is behind it, else <branch>
+  local b="$2"
+  if git -C "$1" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null \
+    && git -C "$1" merge-base --is-ancestor "refs/heads/$b" "refs/remotes/origin/$b"; then
+    echo "origin/$b"
+  else
+    git -C "$1" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null \
+      && ! git -C "$1" merge-base --is-ancestor "refs/remotes/origin/$b" "refs/heads/$b" \
+      && echo "proj: warning: $b and origin/$b have diverged in $(tilde "$1"); branching from local $b" >&2
+    echo "$b"
+  fi
+}
+
 task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks, then sets WORKDIR BRANCH BASE (git changes only after all checks)
-  local dir="$1" id="$2" wt="$3" t tw
+  local dir="$1" id="$2" wt="$3" t tw start
   WORKDIR="$dir"; BRANCH=""; BASE=""
   if [ "$wt" = 0 ]; then
     # One agent per checkout: refuse when a running task works in this folder, inside it, or above it.
@@ -1303,19 +1329,29 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
     [ -z "${4:-}" ] || die "--from needs a git repository; pick one with --repo <folder>"
     return 0   # workspace root or empty repo: in place, no branch
   }
-  BASE="${4:-$(default_branch "$dir")}"; BRANCH="agent/$id"
-  git -C "$dir" rev-parse -q --verify "refs/heads/$BASE" >/dev/null || die "no branch $BASE in $(tilde "$dir") (wrong --repo?)"
+  BRANCH="agent/$id"
+  [ -z "${4:-}" ] || git -C "$dir" rev-parse -q --verify "refs/heads/$4" >/dev/null || die "no branch $4 in $(tilde "$dir") (wrong --repo?)"
   for t in /.worktrees/ /.claude/worktrees/; do   # task and subagent worktrees stay out of git status
     grep -qxF "$t" "$dir/.git/info/exclude" 2>/dev/null || echo "$t" >> "$dir/.git/info/exclude"
   done
+  [ "$wt" = 1 ] || [ -z "$(git -C "$dir" status --porcelain)" ] \
+    || die "$(tilde "$dir") has uncommitted changes ($(git -C "$dir" rev-parse --abbrev-ref HEAD)); commit or discard them first, or use --worktree"
+  # New work starts from the remote's current default branch; --from continues a local branch as it is.
+  if [ -n "${4:-}" ]; then
+    BASE="$4"; start="$4"
+  else
+    sync_origin "$dir"; BASE="$(default_branch "$dir")"
+    git -C "$dir" rev-parse -q --verify "refs/heads/$BASE" >/dev/null || die "no default branch in $(tilde "$dir") (HEAD is detached)"
+    start="$(base_start "$dir" "$BASE")"
+  fi
   if [ "$wt" = 1 ]; then
     WORKDIR="$dir/.worktrees/$id"
-    git -C "$dir" worktree add -q -b "$BRANCH" "$WORKDIR" "$BASE"
+    git -C "$dir" worktree add -q --no-track -b "$BRANCH" "$WORKDIR" "$start"
   else
-    [ -z "$(git -C "$dir" status --porcelain)" ] \
-      || die "$(tilde "$dir") has uncommitted changes ($(git -C "$dir" rev-parse --abbrev-ref HEAD)); commit or discard them first, or use --worktree"
-    git -C "$dir" switch -q -c "$BRANCH" "$BASE"
+    git -C "$dir" switch -q --no-track -c "$BRANCH" "$start"
   fi
+  # Fast-forward the local default branch too (diff and close use it); skipped while another worktree has it checked out.
+  [ "$start" = "$BASE" ] || git -C "$dir" fetch -q . "refs/remotes/origin/$BASE:refs/heads/$BASE" >/dev/null 2>&1 || true
 }
 
 cmd_task() {
