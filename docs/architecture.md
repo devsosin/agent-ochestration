@@ -33,7 +33,7 @@ Mac mini
 | 호스트 Docker (프록시 규칙) | 자기 프로젝트 것만 | 아래 표 |
 | 호스트 `~/.ssh`, 키체인 | 넣지 않음 | git은 `GH_TOKEN`(https)으로만 |
 | Claude 인증 | `setup-token` 토큰만 | 모델 호출만 가능. 정식 로그인은 호스트에만 |
-| OpenAI(Codex) 로그인 | 넣지 않음 | 호스트 imagegen MCP만 사용. 컨테이너는 이미지 URL만 받음 |
+| OpenAI(Codex) 로그인 | 넣지 않음 | 호스트 imagegen MCP만 사용. 컨테이너는 이미지 URL을 받고, 편집·참조할 이미지는 `/upload`로 올림 |
 | 플러그인 코드·managed settings | 읽기 전용 마운트 | 플러그인 hook은 컨테이너에서 코드를 실행하므로 코드는 호스트에서만 바뀜(`proj plugin source add`·`update`). 켜는 플러그인과 옵션도 호스트 파일이라 에이전트가 바꿀 수 없음. 마켓플레이스 폴더는 모든 프로젝트에 보이지만 켜진 것만 로드됨 |
 | 권한 모드 | `bypassPermissions` (non-root) | 컨테이너가 경계. 네트워크 송신 제한은 아직 없음 (TBD) |
 | knowledge MCP | 켠 프로젝트에만: 서버가 그 프로젝트 네트워크에 연결되고, 프로젝트별 토큰(secret)이 최대 sensitivity를 정함. 서버용 GitHub 토큰은 서버 컨테이너에만 | 끈 프로젝트는 서버 이름조차 못 찾음. 프로젝트끼리는 계속 분리. `confidential`은 사용자 확인 후에만 ([proj.md](proj.md) "지식 (knowledge MCP)") |

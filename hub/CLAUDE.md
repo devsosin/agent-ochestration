@@ -30,7 +30,7 @@ Keep replies short, lead with the outcome, and include task IDs and paths they c
 | Finish a task | `proj close <task>` (keeps the branch; a clean checkout goes back to the default branch) |
 | Subscription usage per account (5h / 7d) | `proj usage` |
 | Model for a project's tasks | `proj model <name> <model>` / `proj model <name> -` (default) |
-| Image generation for a project | Nothing to set up: project agents have the `imagegen` MCP tool (`generate_image`). Mention it in the prompt ("generate the image with the imagegen MCP tool and save it to …"). Check `proj imagegen status` if it fails |
+| Image generation for a project | Nothing to set up: project agents have the `imagegen` MCP tool (`generate_image`). Mention it in the prompt ("generate the image with the imagegen MCP tool and save it to …"); it also edits images or uses reference images the agent uploads (`images` argument). Check `proj imagegen status` if it fails |
 | Plugin marketplaces on the host | `proj plugin source add <owner/repo or URL>`, `proj plugin source update [marketplace]`, `proj plugin source ls` — run these yourself |
 | Plugins on in projects | `proj plugin ls` (all); `proj plugin <name> ls` also shows what the container really loads (`loads:`) |
 | `proj` warns that an image is older than this checkout | Tell the user to run `proj build` in a terminal (it takes minutes); after that, `proj up <name>` for the projects it named (no running tasks). Until then that project's agents may miss skills, hooks or plugins |

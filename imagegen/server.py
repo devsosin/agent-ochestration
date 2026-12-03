@@ -4,6 +4,7 @@
 Runs on the Mac mini host (`proj imagegen run`), so the ChatGPT login stays in the host's ~/.codex and never
 enters project containers. Codex runs read-only with its shell tools disabled: a prompt can only make an image.
 Containers call http://host.docker.internal:<port>/mcp and download the result from /files/<id>.<ext>.
+Input images for editing or reference are POSTed raw to /upload (or are earlier results) and passed to codex --image.
 Python 3.9 stdlib only (macOS /usr/bin/python3).
 """
 import json, os, re, shutil, subprocess, sys, threading, time, uuid
@@ -17,6 +18,7 @@ CODEX = os.environ.get("CODEX_BIN", "codex")
 CODEX_HOME = os.environ.get("CODEX_HOME", os.path.expanduser("~/.codex"))
 TIMEOUT = int(os.environ.get("IMAGEGEN_TIMEOUT", "300"))
 KEEP_SECONDS = 24 * 3600
+MAX_UPLOAD = 20 * 1024 * 1024
 FILE_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|jpeg|webp)$")
 # Everything except image generation is turned off; read-only sandbox on top.
 CODEX_ARGS = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
@@ -27,9 +29,16 @@ TOOL = {
     "name": "generate_image",
     "description": "Generate one raster image (PNG) from a text description, using GPT image generation. "
                    "Takes 20-60 s. Returns a URL; download it into the project with curl, e.g. "
-                   "`curl -fsS -o assets/logo.png <url>`. Describe subject, style, background, and aspect ratio.",
+                   "`curl -fsS -o assets/logo.png <url>`. Describe subject, style, background, and aspect ratio. "
+                   "To edit an image or use images as references, pass their URLs in `images`: a URL this tool "
+                   "returned earlier, or upload a local file first with "
+                   "`curl -fsS --data-binary @path/to/file.png %s/upload` (PNG, JPEG or WebP, max 20 MB; "
+                   "prints the URL). Say in the prompt what to change or take from each image." % PUBLIC_URL,
     "inputSchema": {"type": "object", "required": ["prompt"],
-                    "properties": {"prompt": {"type": "string", "description": "What to draw, in detail"}}},
+                    "properties": {"prompt": {"type": "string", "description": "What to draw or change, in detail"},
+                                   "images": {"type": "array", "items": {"type": "string"},
+                                              "description": "Optional image URLs from this server (results or "
+                                                             "/upload) to edit or use as references, in order"}}},
 }
 lock = threading.Lock()  # one generation at a time: it spends the ChatGPT plan's quota
 
@@ -46,14 +55,41 @@ def prune():
             os.remove(p)
 
 
-def generate(prompt):
+def image_kind(head):
+    """Image extension from the first bytes, or None."""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def input_paths(images):
+    """Server file paths for image URLs or names from this server; (paths, None) or (None, error)."""
+    if not isinstance(images, list):
+        return None, "images must be a list of URLs"
+    paths = []
+    for ref in images:
+        name = str(ref).rsplit("/files/", 1)[-1]
+        p = os.path.join(OUT_DIR, name)
+        if not FILE_RE.match(name) or not os.path.isfile(p):  # codex ignores missing images silently
+            return None, "unknown image %s: use a URL from generate_image or /upload (kept 24 h)" % ref
+        paths.append(p)
+    return paths, None
+
+
+def generate(prompt, images=()):
     """Returns (file name, None) or (None, error)."""
     task = ("Use your image generation tool exactly once to create the image described below. "
-            "Do not run commands or read files. When the image is generated, reply with: done\n\n"
+            + ("The attached image(s) are the image to edit or references, as the description says. " if images else "")
+            + "Do not run commands or read files. When the image is generated, reply with: done\n\n"
             "Image description:\n" + prompt)
+    args = sum((["--image", p] for p in images), []) + ["--", task]  # --image takes several values: end it with --
     with lock:
         try:
-            r = subprocess.run([CODEX] + CODEX_ARGS + [task], stdin=subprocess.DEVNULL, capture_output=True,
+            r = subprocess.run([CODEX] + CODEX_ARGS + args, stdin=subprocess.DEVNULL, capture_output=True,
                                text=True, timeout=TIMEOUT, cwd=OUT_DIR, env=dict(os.environ, CODEX_HOME=CODEX_HOME))
         except subprocess.TimeoutExpired:
             return None, "codex timed out after %ds" % TIMEOUT
@@ -98,12 +134,16 @@ def rpc(msg):
     elif method == "tools/list":
         result = {"tools": [TOOL]}
     elif method == "tools/call":
-        prompt = ((params.get("arguments") or {}).get("prompt") or "").strip()
+        args = params.get("arguments") or {}
+        prompt = (args.get("prompt") or "").strip()
+        images, err = input_paths(args.get("images") or [])
         if params.get("name") != TOOL["name"] or not prompt:
-            result = {"isError": True, "content": [{"type": "text", "text": "usage: generate_image(prompt)"}]}
+            result = {"isError": True, "content": [{"type": "text", "text": "usage: generate_image(prompt, images?)"}]}
+        elif err:
+            result = {"isError": True, "content": [{"type": "text", "text": err}]}
         else:
             t0 = time.time()
-            name, err = generate(prompt)
+            name, err = generate(prompt, images)
             log("generate %s in %.0fs: %s" % ("ok" if name else "FAILED", time.time() - t0, name or err))
             text = ("Image ready (kept 24 h): %s/files/%s\nSave it with: curl -fsS -o <path in your project> %s/files/%s"
                     % (PUBLIC_URL, name, PUBLIC_URL, name)) if name else err
@@ -122,6 +162,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if self.path == "/upload":
+            return self.upload()
         if self.path != "/mcp":
             return self.send(404)
         try:
@@ -132,6 +174,20 @@ class Handler(BaseHTTPRequestHandler):
         if not out:
             return self.send(202)
         self.send(200, json.dumps(out if isinstance(msg, list) else out[0]).encode())
+
+    def upload(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 < size <= MAX_UPLOAD:
+            return self.send(413, b"image must be 1 byte to 20 MB\n", "text/plain")
+        data = self.rfile.read(size)
+        ext = image_kind(data[:12])
+        if not ext:
+            return self.send(415, b"not a PNG, JPEG or WebP image\n", "text/plain")
+        name = "%s.%s" % (uuid.uuid4().hex, ext)
+        with open(os.path.join(OUT_DIR, name), "wb") as f:
+            f.write(data)
+        log("upload %s (%d bytes)" % (name, size))
+        self.send(200, ("%s/files/%s\n" % (PUBLIC_URL, name)).encode(), "text/plain")
 
     def do_GET(self):
         if self.path == "/health":
