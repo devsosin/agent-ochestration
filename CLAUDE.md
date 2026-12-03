@@ -28,7 +28,7 @@ mac-agent/
 ├── tests/imagegen.test.sh   # imagegen server against a fake codex
 ├── tests/hooks.test.sh      # agent hooks against fake hook input
 ├── tests/dockerproxy_test.py  # proxy rules against a fake daemon
-└── docs/                    # Korean, compact: architecture, accounts, proj, setup-macmini
+└── docs/                    # Korean, compact: architecture, decisions, accounts, proj, setup-macmini
 ```
 
 Runtime state lives outside the repo (never commit it):
@@ -56,7 +56,7 @@ Runtime state lives outside the repo (never commit it):
 
 ## 2. Sources of truth
 
-1. User decisions in `docs/architecture.md` §결정 기록.
+1. User decisions in `docs/decisions.md` — read it only when changing behavior it covers; add a row for each new user decision.
 2. `docs/*.md`.
 3. Code — what actually runs. If code and docs differ, ask which is right and fix the other in the same change.
 

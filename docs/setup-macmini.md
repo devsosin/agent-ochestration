@@ -9,7 +9,7 @@
 sudo pmset -a sleep 0 disksleep 0 autorestart 1      # 잠자기 끄기, 정전 후 자동 켜짐
 ```
 
-- 재부팅 후 무인 복구에는 자동 로그인이 필요하다(OrbStack·메인 에이전트가 로그인 세션에서 돈다). FileVault가 켜져 있으면 자동 로그인을 쓸 수 없으니 둘 중 고른다.
+- 재부팅 후 무인 복구에는 자동 로그인이 필요하다(OrbStack·메인 에이전트가 로그인 세션에서 돈다). FileVault가 켜져 있으면 자동 로그인을 쓸 수 없으므로 FileVault는 끄고 자동 로그인을 켠다.
 - 시스템 설정 → 일반 → 로그인 항목에 OrbStack, Tailscale 추가.
 
 ## 2. 앱과 도구

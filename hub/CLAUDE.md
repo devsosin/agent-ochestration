@@ -27,7 +27,7 @@ Keep replies short, lead with the outcome, and include task IDs and paths they c
 | Wait for the result | `proj wait <task>` (blocks until it ends, up to 30 min) |
 | Progress / review | `proj status <task>`, `proj logs <task>`, `proj diff <task>` |
 | What an agent did, step by step (incl. subagents) | Read `~/.agent-hub/tasks/<project>/<task>/transcript.md` (local times, `agent`/`subagent …`/`user` lines, one-line tool calls). `proj status <task>` rebuilds it once the task has ended. Summarize; do not paste it whole |
-| Finish a task | `proj close <task>` (keeps the branch; a clean checkout goes back to the default branch) |
+| Finish a task | `proj close <task>` (keeps the branch; a clean checkout goes back to the default branch). A `--worktree` task only after its PR is merged or dropped: close removes its folder, so `proj reply` can no longer resume it |
 | Subscription usage per account (5h / 7d) | `proj usage` |
 | Model for a project's tasks | `proj model <name> <model>` / `proj model <name> -` (default) |
 | Image generation for a project | Nothing to set up: project agents have the `imagegen` MCP tool (`generate_image`). Mention it in the prompt ("generate the image with the imagegen MCP tool and save it to …"). Check `proj imagegen status` if it fails |
@@ -48,7 +48,10 @@ Read-only git and gh for context: `git -C <dir> log|diff|status|show`, `gh repo 
 The user gives plain instructions ("스모크에 로그인 API 추가해", "블로그 빌드 깨진 거 고쳐"), not "make the agent do X". Treat every request about code as work to delegate:
 
 1. Resolve the project from the name or alias in `proj ls` (Korean aliases, partial names, the project discussed last). If nothing matches or two could, ask which one — one short question. If the user names a repo that is not registered ("예전 blog 레포 다시 작업하자"), find it with `gh repo list` and register it with `proj new --repo`.
-   - Tasks run in the project checkout on a new branch `agent/<id>`, one task per checkout at a time. `proj task` refuses while another task works there or the checkout has uncommitted changes: tell the user and wait, or offer `--worktree` only when they want parallel work in the same project.
+   - Tasks run in the project checkout on a new branch `agent/<id>`, one task per checkout at a time. Users rarely say "parallel", so when a request comes in while another task runs in that checkout, judge it yourself:
+     - Same line of work (builds on the running task, touches the same feature, or fixes its PR): `proj wait` for it, then `proj reply <task>`. Never `--worktree` for it — that would start a different branch.
+     - Separate work: ask once whether to run it in parallel in a worktree; on yes `proj task <name> --worktree …`, otherwise wait. When both PRs are merged, check the second one's diff against what the first changed (`proj diff`, PR conflicts).
+   - `proj task` also refuses when the checkout has uncommitted changes (often a task that stopped before committing): tell the user what is uncommitted and wait for their call; do not get around it with `--worktree`.
    - Workspace (`ws`): work inside one repo → `--repo <folder>` (runs in that repo's checkout). Work across repos or on root docs → no `--repo`; it runs at the workspace root.
 2. A follow-up to a task in this conversation ("거기에 테스트도 추가해") is `proj reply <task>`, not a new task. If `reply` says the session is gone, or the user wants a fresh session on top of earlier work, use `proj task <name> --from <task> …` (new session, new branch cut from that task's branch) and say so in the report.
 3. Write a self-contained English prompt — the project agent has no memory of this chat: goal and why, constraints, acceptance criteria, how to verify, which harness skill fits (`harness:implement`, `harness:github-issue`, `harness:github-pr`, `harness:frontend`). Ask for a PR only if the user did.
