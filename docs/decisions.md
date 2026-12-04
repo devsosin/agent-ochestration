@@ -45,3 +45,4 @@
 | 2026-12-03 | 맥미니는 자동 로그인 사용 (FileVault 끔) | 재부팅 후 OrbStack·허브가 무인으로 다시 떠야 함 (사용자 결정) |
 | 2026-12-03 | 프로젝트 에이전트 세션은 폰에서 직접 보지 않고 `proj logs`·`transcript.md`로 확인 | 지금은 로그·transcript로 충분 (사용자 결정) |
 | 2026-12-03 | 작업 시작 전 프로젝트 checkout을 fetch하고 `origin/HEAD`를 원격에서 다시 읽어, 원격의 최신 default branch에서 `agent/<id>`를 만듦 | 원격에서 default branch를 바꾸거나 새 커밋이 올라와도 clone 당시 브랜치·커밋에서 작업이 시작됐음 (사용자 결정) |
+| 2026-12-04 | 최종 병합 브랜치 이름은 `main`으로 통일. `proj`·guard hook에서 `master` 처리 제거(원격 default branch는 그대로 `origin/HEAD`로 따라감) | 사용자 결정 |

@@ -53,7 +53,7 @@
 ## 작업 흐름
 
 1. `proj task app "로그인 API에 rate limit 추가"` → 작업 ID(예: `261118-130303`)
-   - 커밋이 있는 저장소: 체크아웃에서 기본 브랜치(`origin/HEAD`, 없으면 `main`/`master`)로부터 `agent/<id>`를 만들어 전환하고 실행. 커밋까지 하고 push·PR은 지시할 때만. 이전 작업 브랜치에 남아 있어도 새 작업은 기본 브랜치에서 시작.
+   - 커밋이 있는 저장소: 체크아웃에서 기본 브랜치(`origin/HEAD`, 없으면 `main`)로부터 `agent/<id>`를 만들어 전환하고 실행. 커밋까지 하고 push·PR은 지시할 때만. 이전 작업 브랜치에 남아 있어도 새 작업은 기본 브랜치에서 시작.
    - 시작 전 호스트에서 `git fetch origin` + `git remote set-head origin --auto`: 원격에서 default branch를 바꾸면 따라가고(로컬에 없으면 만듦), 로컬 기본 브랜치가 뒤처졌으면 `origin/<기본>`에서 갈라 나온 뒤 로컬도 fast-forward. `agent/<id>`에는 upstream을 걸지 않음. 원격이 없으면 건너뛰고, fetch 실패·로컬과 원격이 갈라진 경우는 경고 후 로컬 기본 브랜치에서 시작. `--from`은 fetch하지 않음.
    - 에이전트가 서브에이전트로 병렬 작업을 나누면 서브에이전트마다 worktree 격리(`isolation: worktree`, `.claude/worktrees/`)를 쓰도록 시스템 프롬프트로 안내.
    - `--worktree`: `.worktrees/<id>`에 같은 브랜치를 만들고 거기서 실행(같은 프로젝트 병렬 작업용).
@@ -200,7 +200,7 @@
 
 | 훅 (`image/hooks/`, 이미지 `/usr/local/lib/agent-hub/hooks/`) | 동작 |
 |---|---|
-| `guard` (PreToolUse) | ① 경로·명령에 `.env` 이름이 있으면 거부, `.env.example`만 허용 ② 파일 도구(Write·Edit) 쓰기는 프로젝트 폴더, `/tmp`, Claude 프로젝트 메모리만 ③ `.claude/settings.json`·`settings.local.json` 쓰기 거부(파일 도구와 셸 쓰기 모두) ④ `git commit` 전 커밋될 내용에서 토큰(`sk-ant-`, `ghp_`, `github_pat_`, AWS·Slack·Google 키)·개인키 블록을 찾으면 거부(값은 안 보여 줌) ④-2 `docker build`·`compose build`: 비밀 이름의 `--build-arg`, Dockerfile의 비밀 이름 `ENV`에 변수 대입·`.netrc`·`.git-credentials`·`*.token`·`/run/secrets` `COPY`/`ADD`·토큰 값이 있으면 거부(줄 번호만 보여 줌) ⑤ `gh pr merge`, `pulls/<n>/merge` API, 기본 브랜치(main·master·origin HEAD)에서의 commit·`git merge`(원격 없는 저장소의 병합 경로), 그쪽으로의 push·`--all`은 `AGENT_HUB_ALLOW_MERGE=1`(`proj task --merge`)일 때만 |
+| `guard` (PreToolUse) | ① 경로·명령에 `.env` 이름이 있으면 거부, `.env.example`만 허용 ② 파일 도구(Write·Edit) 쓰기는 프로젝트 폴더, `/tmp`, Claude 프로젝트 메모리만 ③ `.claude/settings.json`·`settings.local.json` 쓰기 거부(파일 도구와 셸 쓰기 모두) ④ `git commit` 전 커밋될 내용에서 토큰(`sk-ant-`, `ghp_`, `github_pat_`, AWS·Slack·Google 키)·개인키 블록을 찾으면 거부(값은 안 보여 줌) ④-2 `docker build`·`compose build`: 비밀 이름의 `--build-arg`, Dockerfile의 비밀 이름 `ENV`에 변수 대입·`.netrc`·`.git-credentials`·`*.token`·`/run/secrets` `COPY`/`ADD`·토큰 값이 있으면 거부(줄 번호만 보여 줌) ⑤ `gh pr merge`, `pulls/<n>/merge` API, 기본 브랜치(main·origin HEAD)에서의 commit·`git merge`(원격 없는 저장소의 병합 경로), 그쪽으로의 push·`--all`은 `AGENT_HUB_ALLOW_MERGE=1`(`proj task --merge`)일 때만 |
 | `worklog` (Stop) | 최근 1시간 안에 바뀐 파일이 있는데 `log/YYYY-MM.md`가 그 뒤에 안 바뀌었으면 한 번 막고 표에 한 행을 요청 (아래 "작업 기록") |
 | `worklog recent` (SessionStart) | 가장 최근 `log/YYYY-MM.md`의 마지막 5행을 맥락으로 넣음 |
 | `rust-check edit` (PostToolUse, dev) | Edit·Write·MultiEdit로 `.rs`에 쓴 새 텍스트에서 SQL 상태 문자열(`status = 'PENDING'`, `IN ('PAID', …)` 등)을 찾으면 바로 알림(enum + 바인딩 파라미터로). 기존 코드는 보지 않음 |
