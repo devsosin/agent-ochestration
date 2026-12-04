@@ -1278,13 +1278,11 @@ new_task_id() { # yymmdd-HHMMSS, plus -2, -3… when that second is taken in any
   echo "$id"
 }
 
-default_branch() { # origin's default branch, else main/master, else the current branch
+default_branch() { # origin's default branch, else main, else the current branch
   local b
   b="$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)"
   if [ -n "$b" ] && git -C "$1" rev-parse -q --verify "refs/heads/${b#origin/}" >/dev/null; then echo "${b#origin/}"; return; fi
-  for b in main master; do
-    if git -C "$1" rev-parse -q --verify "refs/heads/$b" >/dev/null; then echo "$b"; return; fi
-  done
+  if git -C "$1" rev-parse -q --verify refs/heads/main >/dev/null; then echo main; return; fi
   git -C "$1" rev-parse --abbrev-ref HEAD
 }
 

@@ -85,7 +85,7 @@ printf '%s\n' "$text" | grep -qE '(^|[^[:alnum:]_-])gh[[:space:]]+pr[[:space:]]+
 printf '%s\n' "$text" | grep -qE 'pulls/[0-9]+/merge' && block "$why"
 
 default="$(git -C "${cwd:-.}" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')"
-protected="main master ${default:-main}"
+protected="main ${default:-main}"
 # git merge while on the default branch merges into it (repos without a remote merge this way); merging main into
 # one's own branch stays allowed.
 if [ -n "$commits" ] || printf '%s\n' "$text" | grep -qE '(^|[^[:alnum:]_-])git[[:space:]]+merge([[:space:]]|$)'; then
