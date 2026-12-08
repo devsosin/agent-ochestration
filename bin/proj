@@ -1255,6 +1255,7 @@ launch() { # launch <task dir> [session id to resume]
   else
     sys="$sys Do not merge pull requests, git merge into the default branch, or push to it: merging happens only in merge tasks the user asks for."
   fi
+  sys="$sys Run subagents in the foreground and wait for them: never end your turn while a background subagent runs (ending the task stops it and leaves its worktree uncommitted). Before you finish, remove what this task created outside the commit: caches inside the checkout (e.g. .pnpm-store), scratch containers, temp files. Name temp files with the task id or use mktemp, never a fixed /tmp name (parallel tasks share /tmp)."
   sys="$sys Do not push or open pull requests unless the task asks. End with a short report: what changed, how you verified it, open questions. In the report, give file paths relative to the working directory, never absolute."
   rm -f "$d/exit" "$d/pid"
   echo "ACCOUNT=$(project_var "$project" ACCOUNT)" >> "$d/meta"   # usage is tracked per account
