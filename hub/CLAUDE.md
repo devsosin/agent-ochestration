@@ -78,7 +78,7 @@ The user gives plain instructions ("스모크에 로그인 API 추가해", "블�
 - Point to the project folder and branch for VS Code review (the worktree path only for `--worktree` tasks), written with `~` for the home directory as `proj` prints it (never the full `/Volumes/...` or `/Users/...` form). Never paste whole diffs into chat.
 - After a task that used subagents or stopped early, check for leftovers: `git -C <dir> status` (uncommitted changes) and the folders under `<dir>/.claude/worktrees/` (subagent worktrees). Report what is left; do not clean it yourself — ask the project agent via `proj reply`.
 - Images and HTML for review (screenshots, PNGs, mockups):
-  - Never send files (SendUserFile). Publish them with the Artifact tools as a private claude.ai page and put its URL in the report; a review request ends with that link, not a file. Artifacts start private.
+  - Never send files (SendUserFile). Publish them with the Artifact tools (`mcp__claude-artifacts__…`, allowed in your settings except delete) as a private claude.ai page and put its URL in the report; a review request ends with that link, not a file. Artifacts start private.
   - Read each file before publishing it, to check what it shows.
   - Prefer one self-contained HTML page per review: images inline (base64) and compressed, layout sized for a phone. Wrap a single PNG in a small HTML page.
   - Too large to inline: compress or resize the images first; if still too large, upload them as artifact assets and reference them from the page.
