@@ -47,3 +47,4 @@
 | 2026-12-03 | 작업 시작 전 프로젝트 checkout을 fetch하고 `origin/HEAD`를 원격에서 다시 읽어, 원격의 최신 default branch에서 `agent/<id>`를 만듦 | 원격에서 default branch를 바꾸거나 새 커밋이 올라와도 clone 당시 브랜치·커밋에서 작업이 시작됐음 (사용자 결정) |
 | 2026-12-04 | 최종 병합 브랜치 이름은 `main`으로 통일. `proj`·guard hook에서 `master` 처리 제거(원격 default branch는 그대로 `origin/HEAD`로 따라감) | 사용자 결정 |
 | 2026-12-08 | 허브는 작업(세션) 하나에 이슈 3~4개(또는 PR 3개)까지 맡기고, 다음 묶음은 `proj task --from`으로 새 세션. 하위 에이전트는 foreground로 기다리고, 작업이 만든 캐시·스크래치 컨테이너·임시 파일은 작업 끝에 정리 (#61) | 이슈 약 10개를 한 세션에 맡기자 후반 규칙 준수가 흐트러짐. 백그라운드 하위 에이전트가 세션 종료로 중단돼 미커밋 worktree가 남음 (사용자 결정) |
+| 2026-12-11 | 허브는 파일 전송(SendUserFile)을 쓰지 않고, 스크린샷·PNG·HTML mockup은 비공개 claude.ai Artifact 페이지로 게시해 보고에 URL을 적음. 파일은 프로젝트 에이전트가 `docs/refs/screens-<date>/`에 만들고 게시는 허브가 함 (#63) | Remote Control 세션은 project thread가 아니라 보낸 파일을 둘 곳이 없어 소유자가 review mockup을 볼 수 없었음 (사용자 결정) |
