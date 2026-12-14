@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>에이전트 오케스트레이션 구조</title>
+<meta name="claude:search" content="맥미니 한 대에서 허브 에이전트가 프로젝트별 코딩 에이전트 컨테이너에 작업을 나눠 주는 구조도. dev·marketing 프로필 프로젝트, Claude Code 계정 네 개(허브 sosin, comp, tready, fins), Docker 프록시, imagegen·knowledge MCP를 한 장의 다이어그램과 표, Mermaid 소스로 보여 준다. 아키텍처 다이어그램, 시스템 구성도.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600&family=Inter:wght@400;600&family=Noto+Sans+KR:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#10191e);--ink:light-dark(#121212,#e9eef1);--mut:light-dark(#4a5560,#a9b6bf);--red:light-dark(#e3120b,#ff5a4f);--slate:light-dark(#2e6f8e,#6fb3d3);--pan:light-dark(#e3ecf0,#182730);--rule:light-dark(#c9d4da,#2c3e49)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,"Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font-size:.92em}
+main{max-width:1240px;margin:0 auto;padding:0 20px 64px}
+.tab{display:inline-block;background:var(--red);color:#fff;font-weight:600;font-size:14px;padding:6px 14px;margin-top:24px}
+h1{font:600 clamp(32px,5vw,50px)/1.08 "Source Serif 4","Noto Sans KR",serif;margin:14px 0 10px}
+h2{font:600 26px/1.15 "Source Serif 4","Noto Sans KR",serif;margin:0 0 12px}
+.lede{font-size:17px;max-width:68ch;color:var(--mut);margin:0 0 20px}
+figure{margin:0 0 40px;border-top:2px solid var(--ink);padding-top:16px}
+svg{display:block;width:100%;height:auto}
+figcaption{font-size:14px;color:var(--mut);margin-top:10px;max-width:80ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px;margin-bottom:40px}
+section{background:var(--pan);padding:20px 22px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600}
+.hub{color:var(--red);font-weight:700}
+ol{margin:0;padding-left:1.3em}ol li{margin-bottom:6px}
+ul{margin:0;padding-left:1.2em}ul li{margin-bottom:6px}
+.mm{border-top:2px solid var(--ink);padding-top:16px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 18px;border:0;background:var(--slate);color:#fff;cursor:pointer}
+button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+pre{background:var(--pan);padding:16px;font-size:13px;line-height:1.5}
+.note{font-size:13px;color:var(--mut)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main>
+<span class="tab">agent-hub</span>
+<h1>허브 하나가 지시하고, 프로젝트 컨테이너가 일한다</h1>
+<p class="lede">사용자는 어디서든 허브(<b>sosin</b> 계정)에게 말로 지시하고, 허브는 <code>proj</code>로 dev·marketing 프로젝트 컨테이너에 작업을 넘긴다. 컨테이너는 각자 배정된 계정(<b>comp · tready · fins</b>)의 토큰으로 일하고, 결과는 브랜치·PR과 VS Code로 돌아온다.</p>
+
+<figure>
+<svg viewBox="0 0 1200 840" role="img" aria-label="사용자 기기에서 Remote Control로 허브 에이전트에 지시하고, 허브가 bin/proj로 dev·marketing 프로젝트 컨테이너에 작업을 넘기며, 컨테이너는 ~/.agent-hub의 계정 토큰과 Docker 프록시, imagegen·knowledge MCP를 쓰고 GitHub에 push한다" font-family="Inter, 'Noto Sans KR', sans-serif" fill="currentColor">
+<defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e3120b"/></marker>
+</defs>
+
+<!-- top: user -->
+<rect x="40" y="20" width="340" height="66" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="210" y="48" text-anchor="middle" font-weight="700" font-size="16">사용자 (어디서든)</text>
+<text x="210" y="70" text-anchor="middle" font-size="13" opacity=".75">폰 · 브라우저 · Claude 앱</text>
+
+<rect x="800" y="20" width="360" height="66" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="980" y="48" text-anchor="middle" font-weight="700" font-size="16">VS Code</text>
+<text x="980" y="70" text-anchor="middle" font-size="13" opacity=".75">Remote-SSH (Tailscale) / vscode.dev 터널</text>
+
+<!-- Mac mini frame -->
+<rect x="20" y="118" width="1160" height="604" fill="none" stroke="currentColor" stroke-width="2"/>
+<text x="36" y="142" font-weight="700" font-size="14">Mac mini · OrbStack</text>
+
+<!-- hub -->
+<rect x="40" y="160" width="340" height="124" fill="none" stroke="#e3120b" stroke-width="3"/>
+<text x="60" y="190" font-weight="700" font-size="18" fill="#e3120b">Hub 에이전트</text>
+<text x="60" y="214" font-size="13">호스트 claude · Remote Control 서버</text>
+<text x="60" y="236" font-size="13">계정 <tspan font-weight="700">sosin</tspan> (정식 로그인, ~/.claude-sosin)</text>
+<text x="60" y="258" font-size="13" opacity=".75">계획·위임·보고, 코드는 직접 안 고침</text>
+<text x="60" y="276" font-size="13" opacity=".75">호스트 gh: 저장소 생성 (--create)</text>
+<line x1="210" y1="86" x2="210" y2="158" stroke="#e3120b" stroke-width="2" marker-end="url(#arr)"/>
+<text x="220" y="112" font-size="12" fill="#e3120b">한국어로 지시</text>
+
+<!-- proj -->
+<rect x="440" y="186" width="250" height="74" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="565" y="214" text-anchor="middle" font-weight="700" font-size="16">bin/proj</text>
+<text x="565" y="238" text-anchor="middle" font-size="13" opacity=".75">task · reply · wait · diff · close</text>
+<line x1="380" y1="222" x2="438" y2="222" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
+<text x="384" y="212" font-size="11">영어 프롬프트</text>
+
+<!-- agent-hub store -->
+<rect x="790" y="160" width="370" height="124" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="808" y="186" font-weight="700" font-size="15">~/.agent-hub/accounts/&lt;alias&gt;</text>
+<g font-size="13" font-weight="700" text-anchor="middle">
+<rect x="808" y="200" width="78" height="34" fill="#e3120b"/><text x="847" y="222" fill="#fff">sosin</text>
+<rect x="894" y="200" width="78" height="34" fill="#2e6f8e"/><text x="933" y="222" fill="#fff">comp</text>
+<rect x="980" y="200" width="78" height="34" fill="#2e6f8e"/><text x="1019" y="222" fill="#fff">tready</text>
+<rect x="1066" y="200" width="78" height="34" fill="#2e6f8e"/><text x="1105" y="222" fill="#fff">fins</text>
+</g>
+<text x="808" y="256" font-size="12" opacity=".8">claude.token(setup-token) · gh.token · git.env</text>
+<text x="808" y="274" font-size="12" opacity=".8">sosin = 허브 전용 · 나머지 = 프로젝트에 배정</text>
+<line x1="690" y1="222" x2="788" y2="222" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
+<text x="746" y="244" font-size="11">계정·사용량</text>
+
+<!-- VS Code arrow -->
+<text x="748" y="140" font-size="11">~/workspace 파일·diff 보기</text>
+<path d="M980 86 V104 H740 V334" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+
+
+<!-- proj -> panels -->
+<path d="M565 260 V310 H315 V336 M565 310 H885 V336" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<line x1="315" y1="320" x2="315" y2="336" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
+<line x1="885" y1="320" x2="885" y2="336" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
+<text x="325" y="330" font-size="11">compose up · claude -p (agent/&lt;id&gt; 브랜치)</text>
+<!-- tokens -> panels -->
+<path d="M1105 284 V326" fill="none" stroke="#2e6f8e" stroke-width="1.5" marker-end="url(#ar)"/>
+<text x="1000" y="300" font-size="11" fill="#2e6f8e">토큰 → /run/secrets</text>
+
+<!-- dev panel -->
+<g>
+<rect x="40" y="338" width="550" height="262" fill="#2e6f8e" fill-opacity=".1"/>
+<text x="60" y="366" font-weight="700" font-size="17">dev 프로젝트</text>
+<text x="60" y="388" font-size="12" opacity=".8">프로필 dev · 이미지 base / web / rust / rust-web (코드로 선택)</text>
+<text x="60" y="406" font-size="12" opacity=".8">.env 차단 · 병합은 --merge 작업만</text>
+<rect x="60" y="420" width="510" height="164" fill="none" stroke="currentColor" stroke-dasharray="6 4"/>
+<text x="74" y="440" font-size="12" font-weight="600">compose proj-&lt;name&gt;</text>
+<rect x="76" y="452" width="250" height="118" fill="var(--bg, #fff)" stroke="currentColor" stroke-width="1.5"/>
+<text x="92" y="476" font-weight="700" font-size="14">agent</text>
+<text x="92" y="498" font-size="12">claude -p · bypassPermissions</text>
+<text x="92" y="518" font-size="12">harness·플러그인 (읽기 전용)</text>
+<text x="92" y="538" font-size="12">~/workspace/&lt;name&gt; 같은 경로</text>
+<text x="92" y="558" font-size="12" fill="#2e6f8e" font-weight="600">계정: comp · tready · fins 중 1</text>
+<rect x="376" y="452" width="180" height="118" fill="var(--bg, #fff)" stroke="currentColor" stroke-width="1.5"/>
+<text x="392" y="476" font-weight="700" font-size="14">docker</text>
+<text x="392" y="498" font-size="12">Docker API 프록시</text>
+<text x="392" y="518" font-size="12">라벨 agent-hub.project</text>
+<text x="392" y="538" font-size="12">= 자기 것만 통과</text>
+<line x1="326" y1="511" x2="374" y2="511" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
+<text x="331" y="502" font-size="10">:2375</text>
+</g>
+
+<!-- marketing panel -->
+<g>
+<rect x="610" y="338" width="550" height="262" fill="#e3120b" fill-opacity=".07"/>
+<text x="630" y="366" font-weight="700" font-size="17">marketing 프로젝트</text>
+<text x="630" y="388" font-size="12" opacity=".8">프로필 marketing · 이미지 base</text>
+<text x="630" y="406" font-size="12" opacity=".8">git push · curl POST/PUT/DELETE 차단 · .env 차단</text>
+<rect x="630" y="420" width="510" height="164" fill="none" stroke="currentColor" stroke-dasharray="6 4"/>
+<text x="644" y="440" font-size="12" font-weight="600">compose proj-&lt;name&gt;</text>
+<rect x="646" y="452" width="250" height="118" fill="var(--bg, #fff)" stroke="currentColor" stroke-width="1.5"/>
+<text x="662" y="476" font-weight="700" font-size="14">agent</text>
+<text x="662" y="498" font-size="12">claude -p · bypassPermissions</text>
+<text x="662" y="518" font-size="12">harness·플러그인 (읽기 전용)</text>
+<text x="662" y="538" font-size="12">~/workspace/&lt;name&gt; 같은 경로</text>
+<text x="662" y="558" font-size="12" fill="#2e6f8e" font-weight="600">계정: comp · tready · fins 중 1</text>
+<rect x="946" y="452" width="180" height="118" fill="var(--bg, #fff)" stroke="currentColor" stroke-width="1.5"/>
+<text x="962" y="476" font-weight="700" font-size="14">docker</text>
+<text x="962" y="498" font-size="12">Docker API 프록시</text>
+<text x="962" y="518" font-size="12">라벨 agent-hub.project</text>
+<text x="962" y="538" font-size="12">= 자기 것만 통과</text>
+<line x1="896" y1="511" x2="944" y2="511" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
+<text x="901" y="502" font-size="10">:2375</text>
+</g>
+
+<!-- shared services -->
+<line x1="315" y1="600" x2="315" y2="618" stroke="currentColor" stroke-width="1.5"/>
+<line x1="885" y1="600" x2="885" y2="618" stroke="currentColor" stroke-width="1.5"/>
+<line x1="200" y1="618" x2="980" y2="618" stroke="currentColor" stroke-width="1.5"/>
+<line x1="200" y1="618" x2="200" y2="636" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
+<line x1="980" y1="618" x2="980" y2="636" stroke="currentColor" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+<text x="208" y="632" font-size="11">모든 프로젝트 컨테이너</text>
+<text x="988" y="632" font-size="11">켠 프로젝트만</text>
+<rect x="40" y="638" width="540" height="68" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="60" y="664" font-weight="700" font-size="14">imagegen MCP (호스트)</text>
+<text x="60" y="686" font-size="12" opacity=".8">host.docker.internal:7801 · 호스트 Codex 로그인 · 컨테이너엔 로그인 없음</text>
+<rect x="620" y="638" width="540" height="68" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="640" y="664" font-weight="700" font-size="14">knowledge MCP (컨테이너 1개)</text>
+<text x="640" y="686" font-size="12" opacity=".8">프로젝트별 토큰이 최대 sensitivity 결정 · 프로젝트끼리 분리</text>
+
+<!-- GitHub -->
+<rect x="360" y="756" width="480" height="66" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="600" y="784" text-anchor="middle" font-weight="700" font-size="15">GitHub</text>
+<text x="600" y="806" text-anchor="middle" font-size="12" opacity=".8">계정당 fine-grained 토큰: Contents·PR·Issues (Administration 없음)</text>
+<line x1="600" y1="452" x2="600" y2="754" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
+<text x="608" y="746" font-size="11">push · PR</text>
+<path d="M40 262 H12 V789 H358" fill="none" stroke="#e3120b" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+<text x="20" y="772" font-size="11" fill="#e3120b">저장소 생성 (호스트 gh)</text>
+</svg>
+<figcaption>빨간 선은 허브(sosin)의 경로, 파란 칩은 프로젝트 컨테이너에 배정되는 계정이다. 프로젝트 컨테이너는 Docker 소켓·호스트 ~/.ssh·허브의 Claude 로그인을 받지 않고, 호스트 Docker는 자기 프록시를 통해서만 쓴다.</figcaption>
+</figure>
+
+<div class="grid">
+<section>
+<h2>계정 네 개</h2>
+<table class="stack">
+<thead><tr><th>계정</th><th>쓰는 곳</th><th>인증</th></tr></thead>
+<tbody>
+<tr><td class="hub">sosin</td><td>Hub 에이전트 (호스트)</td><td>정식 로그인 · Remote Control 가능</td></tr>
+<tr><td>comp</td><td>배정된 프로젝트 컨테이너</td><td>setup-token (모델 호출만, 1년)</td></tr>
+<tr><td>tready</td><td>배정된 프로젝트 컨테이너</td><td>setup-token</td></tr>
+<tr><td>fins</td><td>배정된 프로젝트 컨테이너</td><td>setup-token</td></tr>
+</tbody>
+</table>
+<p class="note">같은 계정의 세션은 5시간·7일 한도를 함께 쓴다. 한도가 95%(<code>USAGE_MAX</code>) 이상이면 새 작업 거부 → <code>proj account use &lt;name&gt; &lt;alias&gt;</code>로 다른 계정에 옮긴다. 프로젝트별 실제 배정은 <code>proj account ls</code>로 확인.</p>
+</section>
+
+<section>
+<h2>작업 한 건의 흐름</h2>
+<ol>
+<li>폰·브라우저에서 허브에게 한국어로 지시</li>
+<li>허브가 <code>proj ls</code>로 프로젝트를 찾고 영어 프롬프트 작성</li>
+<li><code>proj task</code> → 컨테이너에서 <code>claude -p</code>, 브랜치 <code>agent/&lt;id&gt;</code></li>
+<li>에이전트가 harness 스킬로 구현·커밋, 요청 시 PR</li>
+<li><code>proj wait</code> 후 허브가 짧게 보고 (task ID, 경로)</li>
+<li>사용자는 VS Code로 diff 확인, 후속은 <code>proj reply</code></li>
+</ol>
+</section>
+
+<section>
+<h2>dev와 marketing의 차이</h2>
+<table class="stack">
+<thead><tr><th>항목</th><th>dev</th><th>marketing</th></tr></thead>
+<tbody>
+<tr><td>이미지</td><td>코드로 자동 선택</td><td>base</td></tr>
+<tr><td>git push</td><td>허용</td><td>차단</td></tr>
+<tr><td>curl 쓰기 요청</td><td>허용</td><td>차단</td></tr>
+<tr><td>훅</td><td>Rust 수정·종료 시 검사(rust-check)</td><td>—</td></tr>
+<tr><td>공통</td><td colspan="2">.env 차단, 병합은 --merge 작업만, managed settings 읽기 전용</td></tr>
+</tbody>
+</table>
+</section>
+</div>
+
+<div class="mm">
+<div class="bar"><h2>Mermaid 소스</h2><button id="cp" type="button">복사</button></div>
+<pre id="src"><code>flowchart TB
+  U["사용자&lt;br/&gt;폰 · 브라우저 · Claude 앱"]
+  V["VS Code&lt;br/&gt;Remote-SSH / vscode.dev"]
+  GH[("GitHub&lt;br/&gt;계정당 fine-grained 토큰")]
+
+  subgraph MAC["Mac mini · OrbStack"]
+    HUB["Hub 에이전트&lt;br/&gt;계정 sosin · 정식 로그인"]
+    PROJ["bin/proj"]
+    subgraph ACC["~/.agent-hub/accounts"]
+      A0["sosin (허브)"]
+      A1["comp"]
+      A2["tready"]
+      A3["fins"]
+    end
+    subgraph DEV["dev 프로젝트 (proj-&lt;name&gt;)"]
+      DA["agent&lt;br/&gt;claude -p"] -->|":2375"| DD["docker 프록시"]
+    end
+    subgraph MKT["marketing 프로젝트 (proj-&lt;name&gt;)"]
+      MA["agent&lt;br/&gt;claude -p · push 차단"] -->|":2375"| MD["docker 프록시"]
+    end
+    IMG["imagegen MCP (호스트)"]
+    KN["knowledge MCP"]
+  end
+
+  U -->|"Remote Control"| HUB
+  HUB -->|"proj task / reply"| PROJ
+  PROJ --> DEV
+  PROJ --> MKT
+  PROJ -.->|"계정·사용량"| ACC
+  A0 -.-> HUB
+  A1 & A2 & A3 -.->|"setup-token → /run/secrets"| DEV & MKT
+  DA --> IMG
+  MA --> IMG
+  DA -.->|"켠 프로젝트만"| KN
+  MA -.->|"켠 프로젝트만"| KN
+  DA -->|"push · PR"| GH
+  HUB -->|"저장소 생성 (호스트 gh)"| GH
+  V -.->|"~/workspace diff"| DEV
+  V -.-> MKT</code></pre>
+</div>
+</main>
+<script>
+{
+const b=document.getElementById('cp');
+b.addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(document.getElementById('src').textContent);b.textContent='복사됨'}
+  catch(e){b.textContent='직접 선택해 복사하세요'}
+  setTimeout(()=>b.textContent='복사',1800);
+});
+}
+</script>
+</body>
+</html>
