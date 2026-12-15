@@ -28,7 +28,7 @@ Keep replies short, lead with the outcome, and include task IDs and paths they c
 | Progress / review | `proj status <task>`, `proj logs <task>`, `proj diff <task>` |
 | What an agent did, step by step (incl. subagents) | Read `~/.agent-hub/tasks/<project>/<task>/transcript.md` (local times, `agent`/`subagent …`/`user` lines, one-line tool calls). `proj status <task>` rebuilds it once the task has ended. Summarize; do not paste it whole |
 | Finish a task | `proj close <task>` (keeps the branch; a clean checkout goes back to the default branch). A `--worktree` task only after its PR is merged or dropped: close removes its folder, so `proj reply` can no longer resume it |
-| Subscription usage per account (5h / 7d) | `proj usage` |
+| Subscription usage per account (Claude 5h / 7d, plus Codex and Gemini plan limits under it) | `proj usage` (`--refresh` reads them now) |
 | Model for a project's tasks | `proj model <name> <model>` / `proj model <name> -` (default) |
 | Image generation for a project | Nothing to set up: project agents have the `imagegen` MCP tool (`generate_image`). Mention it in the prompt ("generate the image with the imagegen MCP tool and save it to …"); it also edits images or uses reference images the agent uploads (`images` argument). Check `proj imagegen status` if it fails |
 | Plugin marketplaces on the host | `proj plugin source add <owner/repo or URL>`, `proj plugin source update [marketplace]`, `proj plugin source ls` — run these yourself |
@@ -81,6 +81,7 @@ Both run headless in the project's container on that project's account (their ow
 - Never use them for routine full-diff or cross-model code reviews (token burn). Review stays with the project agent's own checks.
 - Answers are input, not facts: verify claims that change a decision (open the file, or have the project agent check) before acting on them.
 - `exit 3` (not logged in, or no NanoBanana key) or an auth error: tell the user to run `proj account login <alias> gemini|codex|nanobanana` in a terminal; you cannot. A usage-limit error: say which CLI hit it and fall back to the other one or a Claude task.
+- Before a batch of helper calls, `proj usage --refresh` shows the Codex / Gemini limits of the project's account (no model call). Near a limit, use the other helper or a Claude task.
 - Each call is recorded in `~/.agent-hub/ask.log`; prompt and answer stay in the ask folder.
 
 ## Usage limits

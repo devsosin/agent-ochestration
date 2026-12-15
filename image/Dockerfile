@@ -13,7 +13,7 @@ ARG CODEX_VERSION=latest
 ARG NANOBANANA_REF=5badc5aafea8751fe059a054b629cf2d989bceb1
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git jq ripgrep less procps openssh-client \
+ && apt-get install -y --no-install-recommends ca-certificates curl git jq ripgrep less procps openssh-client bubblewrap \
  && install -d -m 0755 /etc/apt/keyrings \
  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
@@ -44,7 +44,7 @@ COPY agent-run /usr/local/bin/agent-run
 COPY plugin-dirs /usr/local/lib/agent-hub/plugin-dirs
 COPY install-web /usr/local/lib/agent-hub/install-web
 COPY mcp.json /etc/agent-hub/mcp.json
-COPY ask-gemini ask-codex /usr/local/bin/
+COPY ask-gemini ask-codex agent-usage /usr/local/bin/
 COPY gemini-policy.toml gemini-image-policy.toml /etc/agent-hub/
 # System settings (root-owned: Gemini skips settings in writable dirs): Google login, no self-update, the guard hook
 # (hooks/cli-guard), NanoBanana MCP. Codex: managed guard hook; user and project hooks are ignored.
@@ -52,7 +52,7 @@ COPY gemini-settings.json /etc/gemini-cli/settings.json
 COPY codex-requirements.toml /etc/codex/requirements.toml
 # Hooks the settings profiles point at (image/settings/common.json).
 COPY hooks/ /usr/local/lib/agent-hub/hooks/
-RUN chmod 755 /usr/local/bin/agent-run /usr/local/bin/ask-gemini /usr/local/bin/ask-codex /usr/local/lib/agent-hub/plugin-dirs /usr/local/lib/agent-hub/install-web /usr/local/lib/agent-hub/hooks/* \
+RUN chmod 755 /usr/local/bin/agent-run /usr/local/bin/ask-gemini /usr/local/bin/ask-codex /usr/local/bin/agent-usage /usr/local/lib/agent-hub/plugin-dirs /usr/local/lib/agent-hub/install-web /usr/local/lib/agent-hub/hooks/* \
  && echo '. /etc/profile.d/agent-hub.sh' >> /etc/bash.bashrc \
  # Mount points owned by node so named volumes copy that ownership on first mount.
  && install -d -o node -g node /home/node/.claude /home/node/.gemini /home/node/.codex /usr/local/cargo/registry /usr/local/cargo/git /var/agent-hub/tasks
@@ -61,7 +61,9 @@ RUN chmod 755 /usr/local/bin/agent-run /usr/local/bin/ask-gemini /usr/local/bin/
 ENV DISABLE_AUTOUPDATER=1 \
     TZ=Asia/Seoul \
     CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 \
-    CLAUDE_CONFIG_DIR=/home/node/.claude
+    CLAUDE_CONFIG_DIR=/home/node/.claude \
+    # Gemini keeps its Google login in ~/.gemini/oauth_creds.json (the mounted account folder), not a keyring.
+    GEMINI_FORCE_FILE_STORAGE=true
 
 USER node
 WORKDIR /home/node
