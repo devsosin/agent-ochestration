@@ -1,13 +1,15 @@
 # syntax=docker/dockerfile:1
 # Agent images. Build with `bin/proj build` (tags agent-hub:base, web, rust, rust-web); bin/proj picks one per project
 # from its code (Cargo.toml → rust, package.json → web, both → rust-web).
-#   base      Claude Code, gh, git, Docker CLI (marketing and plain repos)
+#   base      Claude Code, Gemini CLI, Codex CLI, gh, git, Docker CLI (marketing and plain repos)
 #   web       base + Playwright MCP, Chromium, Korean fonts (frontend)
 #   rust      base + Rust toolchain with rust-analyzer
 #   rust-web  rust + the web layer (Rust backend and frontend in one workspace)
 
 FROM node:22-bookworm-slim AS base
 ARG CLAUDE_CODE_VERSION=latest
+ARG GEMINI_CLI_VERSION=latest
+ARG CODEX_VERSION=latest
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git jq ripgrep less procps openssh-client \
@@ -23,6 +25,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+# Helper CLIs that agents call headless through ask-gemini / ask-codex. Their logins are per account on the host
+# (proj account login <alias> gemini|codex), bind-mounted at ~/.gemini and ~/.codex; nothing is baked in.
+RUN npm install -g @google/gemini-cli@${GEMINI_CLI_VERSION} @openai/codex@${CODEX_VERSION} && npm cache clean --force
 
 # Fallback only: compose mounts each project's own file here (proj plugin), which bin/proj starts from this one.
 COPY managed-settings.json /etc/claude-code/managed-settings.json
@@ -32,12 +37,16 @@ COPY agent-run /usr/local/bin/agent-run
 COPY plugin-dirs /usr/local/lib/agent-hub/plugin-dirs
 COPY install-web /usr/local/lib/agent-hub/install-web
 COPY mcp.json /etc/agent-hub/mcp.json
+COPY ask-gemini ask-codex /usr/local/bin/
+COPY gemini-policy.toml /etc/agent-hub/gemini-policy.toml
+# System settings (root-owned: Gemini skips settings in writable dirs): Google login, no self-update.
+COPY gemini-settings.json /etc/gemini-cli/settings.json
 # Hooks the settings profiles point at (image/settings/common.json).
 COPY hooks/ /usr/local/lib/agent-hub/hooks/
-RUN chmod 755 /usr/local/bin/agent-run /usr/local/lib/agent-hub/plugin-dirs /usr/local/lib/agent-hub/install-web /usr/local/lib/agent-hub/hooks/* \
+RUN chmod 755 /usr/local/bin/agent-run /usr/local/bin/ask-gemini /usr/local/bin/ask-codex /usr/local/lib/agent-hub/plugin-dirs /usr/local/lib/agent-hub/install-web /usr/local/lib/agent-hub/hooks/* \
  && echo '. /etc/profile.d/agent-hub.sh' >> /etc/bash.bashrc \
  # Mount points owned by node so named volumes copy that ownership on first mount.
- && install -d -o node -g node /home/node/.claude /usr/local/cargo/registry /usr/local/cargo/git /var/agent-hub/tasks
+ && install -d -o node -g node /home/node/.claude /home/node/.gemini /home/node/.codex /usr/local/cargo/registry /usr/local/cargo/git /var/agent-hub/tasks
 
 # Updates come from rebuilding the image, not from inside a running container.
 ENV DISABLE_AUTOUPDATER=1 \

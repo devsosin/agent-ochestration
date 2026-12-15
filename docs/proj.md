@@ -7,7 +7,9 @@
 | 명령 | 하는 일 |
 |---|---|
 | `proj build` | 이미지 `agent-hub:base`, `web`, `rust`, `rust-web`, `dockerproxy` 빌드 (Claude Code 업데이트도 이것으로). 코드에 맞지 않는 이미지를 쓰는 프로젝트는 `proj image` 명령을 안내 (아래 "이미지"). 이미지에 `agent-hub.image-rev`(빌드한 `image/` 폴더의 git tree) 라벨을 붙임 → 작업 시작과 `proj plugin <name> ls`가 컨테이너 이미지가 이 checkout보다 오래됐으면 경고(`git pull` 뒤 `image/`가 바뀌었으면 `proj build` 후 `proj up <name>`) |
-| `proj account add <alias>` / `ls` | 계정 토큰 저장 / 목록 ([accounts.md](accounts.md)) |
+| `proj account add <alias>` / `ls` | 계정 토큰 저장 / 목록 ([accounts.md](accounts.md)). `ls`는 Gemini·Codex 로그인 여부도 표시 |
+| `proj account login <alias> gemini\|codex\|status` | 그 계정의 Google·ChatGPT 로그인(`ask-gemini`·`ask-codex`용)을 임시 컨테이너에서 받아 `accounts/<alias>/gemini`·`codex`에 저장. 터미널에서 사용자만 ([cli-auth-setup.md](cli-auth-setup.md)) |
+| `proj ask <name> gemini\|codex [--repo <folder>] [--image <file.png> [--ref <path>]…] [--timeout 초] <지시…\|->` | 그 프로젝트 컨테이너에서 `ask-gemini`/`ask-codex`를 읽기 전용으로 한 번 실행하고 답을 출력(작업 아님, `MAX_TASKS`·Claude 한도와 무관). `--image`는 codex로 이미지를 만들어 ask 폴더에 저장(컨테이너에서 `/var/agent-hub/tasks/asks/<id>/`). 기록 `tasks/<name>/asks/<id>/`, `~/.agent-hub/ask.log` |
 | `proj new <name> [--repo URL\|owner/name] [--alias 별칭] [--account A] [--image I] [--mem 6g] [--profile dev\|marketing]` | `$WORKSPACE_ROOT/<name>`을 clone(`owner/name`은 호스트 `gh`로, 비공개 포함)·새로 만들기(빈 초기 커밋)·기존 폴더 등록 후 컨테이너 시작. 이미지를 안 주면 코드로 고름(아래 "이미지"), 마케팅 프로필은 `base`. 프로필 기본 `dev` (아래 "권한·훅 프로필") |
 | `proj new <name> --create [--public]` | 위와 같이 새로 만들고, 호스트 `gh`로 GitHub 저장소(기본 비공개)를 만들어 `origin`으로 push |
 | `proj new <name> --workspace` | 여러 저장소를 담는 빈 워크스페이스 폴더 (루트는 git 저장소가 아님) |
@@ -257,6 +259,8 @@
 플러그인: `~/.agent-hub/plugins/<marketplace>/`, 프로젝트별 설정 `~/.agent-hub/projects/<name>.managed-settings.json` (`proj rm`이 함께 삭제).
 
 참고 저장소: clone `$WORKSPACE_ROOT/refs/<repo>/`, 마운트 목록 `REFS`(프로젝트 env 파일), compose 추가 파일 `~/.agent-hub/projects/<name>.refs.yml` (`proj rm`이 함께 삭제, clone은 남김).
+
+헬퍼 호출(`proj ask`): `~/.agent-hub/tasks/<name>/asks/<id>/` — `prompt.txt`, `answer.md`, 이미지. 한 줄 로그 `~/.agent-hub/ask.log`.
 
 작업 기록: `~/.agent-hub/tasks/<name>/<id>/` — `prompt.txt`, `prompts.log`(지시 이력), `log.jsonl`, `stderr.log`, `meta`, `pid`, `exit`, `transcript.md`.
 

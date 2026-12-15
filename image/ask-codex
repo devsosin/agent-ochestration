@@ -1,0 +1,94 @@
+#!/bin/bash
+# ask-codex [--write | --image <out.png> [--ref <image>]...] [--timeout S] [--model M] [--max-bytes N] <prompt...|->
+# One headless Codex CLI run with the project account's ChatGPT login (~/.codex, proj account login <alias> codex).
+#   (default)  read-only sandbox: exploration, analysis, debugging hypotheses. Prints only the final message.
+#   --write    workspace-write sandbox in the current directory: one scoped change. Codex does not commit;
+#              the caller reviews the diff, runs the checks and commits (guard hooks do not see Codex's commands).
+#   --image    generates one image (no shell, no files read) and saves it to <out> (.png/.jpg/.webp, not overwritten);
+#              --ref attaches existing images to edit or use as references.
+set -uo pipefail
+die() { echo "ask-codex: $2" >&2; exit "$1"; }
+nz() { if [ "$1" = 0 ]; then echo 1; else echo "$1"; fi; }  # exit status for a failure
+mode=read timeout_s="" model="${ASK_CODEX_MODEL:-}" max="${ASK_MAX_BYTES:-12000}" out="" refs=()
+while :; do
+  case "${1:-}" in
+    --write) mode=write; shift ;;
+    --image) mode=image; out="${2:?}"; shift 2 ;;
+    --ref) [ -f "${2:?}" ] || die 2 "no such image: $2"; refs+=(--image "$(realpath "$2")"); shift 2 ;;
+    --timeout) timeout_s="${2:?}"; shift 2 ;;
+    --model) model="${2:?}"; shift 2 ;;
+    --max-bytes) max="${2:?}"; shift 2 ;;
+    -h|--help) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    --*) die 2 "unknown option: $1" ;;
+    *) break ;;
+  esac
+done
+if [ "${1:-}" = - ] || [ $# = 0 ]; then prompt="$(cat)"; else prompt="$*"; fi
+[ -n "$prompt" ] || die 2 "empty prompt (usage: ask-codex [--write | --image <out>] <prompt...|->)"
+[ ${#refs[@]} = 0 ] || [ "$mode" = image ] || die 2 "--ref goes with --image"
+export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
+[ -s "$CODEX_HOME/auth.json" ] \
+  || die 3 "Codex is not logged in for this project's account: on the host, proj account login <alias> codex"
+case "$mode" in
+  read) timeout_s="${timeout_s:-${ASK_CODEX_TIMEOUT:-600}}" ;;
+  write) timeout_s="${timeout_s:-${ASK_CODEX_WRITE_TIMEOUT:-1200}}" ;;
+  image)
+    timeout_s="${timeout_s:-${ASK_CODEX_IMAGE_TIMEOUT:-300}}"
+    case "$out" in *.png|*.jpg|*.jpeg|*.webp) ;; *) die 2 "--image <out> must end in .png, .jpg or .webp" ;; esac
+    [ ! -e "$out" ] || die 2 "$out exists; pick a new name"
+    mkdir -p "$(dirname "$out")" || die 2 "cannot create $(dirname "$out")" ;;
+esac
+tmp="$(mktemp -d /tmp/ask-codex.XXXXXX)"; trap 'rm -rf "$tmp"' EXIT
+run() { # Tokens the CLI does not need stay out of its environment.
+  env -u GH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN -u KNOWLEDGE_TOKEN timeout -k 10 "$timeout_s" codex exec --color never \
+    --ephemeral --skip-git-repo-check ${model:+-m "$model"} "$@" < "$tmp/prompt" > "$tmp/events" 2> "$tmp/err"
+}
+fail() { [ "$1" != 124 ] || echo "ask-codex: timed out after ${timeout_s}s" >&2; tail -20 "$tmp/err" >&2; }
+
+if [ "$mode" = image ]; then
+  # Same setup as the host's imagegen MCP (imagegen/server.py): everything but image generation off.
+  printf '%s\n' "Use your image generation tool exactly once to create the image described below." \
+    "$([ ${#refs[@]} = 0 ] || echo 'The attached image(s) are the image to edit or references, as the description says.')" \
+    "Do not run commands or read files. When the image is generated, reply with: done" "" "Image description:" "$prompt" \
+    > "$tmp/prompt"
+  dis=(); for f in shell_tool unified_exec apps plugins multi_agent browser_use computer_use skill_search tool_suggest; do
+    dis+=(--disable "$f"); done
+  run --json --ignore-user-config --ignore-rules -s read-only -C "$tmp" "${dis[@]}" ${refs[@]+"${refs[@]}"} -
+  rc=$?
+  thread="$(jq -r 'select(.type == "thread.started") | .thread_id' "$tmp/events" 2>/dev/null | head -1)"
+  src="$(ls -t "$CODEX_HOME/generated_images/${thread:--}"/* 2>/dev/null | head -1)"
+  if [ -z "$thread" ] || [ -z "$src" ]; then
+    jq -r 'select(.type == "error" or .type == "turn.failed") | tostring' "$tmp/events" 2>/dev/null | tail -3 >&2
+    fail "$rc"; die "$(nz "$rc")" "no image produced"
+  fi
+  mv "$src" "$out" && rm -rf "$CODEX_HOME/generated_images/$thread"
+  echo "$out"
+  exit 0
+fi
+
+# Read-only and workspace-write need Codex's Linux sandbox. Without it (some container setups), a read-only run
+# refuses rather than run unconfined; a write run uses the container itself as the sandbox, like Claude's own tasks.
+sandbox=(-s read-only)
+if [ "$mode" = write ]; then sandbox=(-s workspace-write); fi
+if ! codex sandbox -- true >/dev/null 2>&1; then
+  [ "$mode" = write ] || die 4 "Codex's sandbox does not work in this container; read-only runs are refused (use ask-gemini to explore)"
+  echo "ask-codex: Codex sandbox unavailable; running unsandboxed inside this container" >&2
+  sandbox=(--dangerously-bypass-approvals-and-sandbox)
+fi
+{
+  printf '%s\n' "You are a helper called by another agent, which reviews your work. Keep to the scope of the request."
+  if [ "$mode" = write ]; then
+    printf '%s\n' "Edit files only in the current directory. Do not commit, push, switch branches, or read .env files." \
+      "Run the verification commands the request names. End with: changed files, what you ran and its result, open questions."
+  else
+    printf '%s\n' "Do not modify anything. Answer concisely and structured (bullets, no preamble), citing relative file paths."
+  fi
+  printf '%s\n' "" "Request:" "$prompt"
+} > "$tmp/prompt"
+run "${sandbox[@]}" -C "$PWD" -o "$tmp/last" -
+rc=$?
+[ "$rc" = 0 ] || fail "$rc"
+[ -s "$tmp/last" ] || exit "$(nz "$rc")"
+head -c "$max" "$tmp/last"
+[ "$(wc -c < "$tmp/last")" -le "$max" ] || printf '\n[ask-codex: answer cut at %s bytes; ask for a shorter answer]\n' "$max"
+exit "$rc"

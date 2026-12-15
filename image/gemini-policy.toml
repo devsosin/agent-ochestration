@@ -1,0 +1,14 @@
+# Gemini CLI policy for ask-gemini (plan mode = read-only tools). User-tier rules outrank Gemini's defaults.
+# Web research needs Google Search and web_fetch, which plan mode otherwise only allows interactively.
+[[rule]]
+toolName = ["google_web_search", "web_fetch"]
+decision = "allow"
+priority = 100
+modes = ["plan"]
+
+# Stay read-only: leaving plan mode would turn on edit and shell tools.
+[[rule]]
+toolName = ["exit_plan_mode", "enter_plan_mode"]
+decision = "deny"
+priority = 100
+denyMessage = "Read-only run: stay in plan mode and answer."

@@ -1,0 +1,46 @@
+#!/bin/bash
+# ask-gemini [--timeout S] [--model M] [--max-bytes N] <prompt...|->
+# One headless Gemini CLI run with the project account's Google login (~/.gemini, proj account login <alias> gemini).
+# Read-only: plan mode (read, grep, glob, list) plus Google Search and web_fetch (/etc/agent-hub/gemini-policy.toml);
+# no shell, no edits. For web/marketing research and code exploration. Prints only the answer, capped.
+set -uo pipefail
+die() { echo "ask-gemini: $2" >&2; exit "$1"; }
+timeout_s="${ASK_GEMINI_TIMEOUT:-300}" model="${ASK_GEMINI_MODEL:-}" max="${ASK_MAX_BYTES:-12000}"
+while :; do
+  case "${1:-}" in
+    --timeout) timeout_s="${2:?}"; shift 2 ;;
+    --model) model="${2:?}"; shift 2 ;;
+    --max-bytes) max="${2:?}"; shift 2 ;;
+    -h|--help) sed -n '2,5s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    --*) die 2 "unknown option: $1" ;;
+    *) break ;;
+  esac
+done
+if [ "${1:-}" = - ] || [ $# = 0 ]; then prompt="$(cat)"; else prompt="$*"; fi
+[ -n "$prompt" ] || die 2 "empty prompt (usage: ask-gemini [--timeout S] <prompt...|->)"
+[ -s "$HOME/.gemini/oauth_creds.json" ] \
+  || die 3 "Gemini is not logged in for this project's account: on the host, proj account login <alias> gemini"
+
+# Reference repos (proj ref) are outside the working directory: add them to Gemini's workspace.
+inc=()
+for d in /refs/*/; do [ -d "$d" ] && inc+=(--include-directories "${d%/}"); done
+tmp="$(mktemp -d /tmp/ask-gemini.XXXXXX)"; trap 'rm -rf "$tmp"' EXIT
+{
+  printf '%s\n' "You are a read-only research helper called by another agent. Do not try to edit files or run commands." \
+    "Answer concisely and structured (headings or bullets, no preamble). Cite file paths (relative) or URLs for each claim." \
+    "If something is unknown or you could not verify it, say so instead of guessing." "" "Request:" "$prompt"
+} > "$tmp/prompt"
+# Tokens the CLI does not need stay out of its environment.
+env -u GH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN -u KNOWLEDGE_TOKEN \
+  timeout -k 10 "$timeout_s" gemini -p "Answer the request above." --approval-mode plan --skip-trust -o text \
+  --policy /etc/agent-hub/gemini-policy.toml ${model:+-m "$model"} ${inc[@]+"${inc[@]}"} \
+  < "$tmp/prompt" > "$tmp/out" 2> "$tmp/err"
+rc=$?
+if [ "$rc" != 0 ]; then
+  [ "$rc" != 124 ] || echo "ask-gemini: timed out after ${timeout_s}s" >&2
+  tail -20 "$tmp/err" >&2
+  [ -s "$tmp/out" ] || exit "$rc"
+fi
+head -c "$max" "$tmp/out"
+[ "$(wc -c < "$tmp/out")" -le "$max" ] || printf '\n[ask-gemini: answer cut at %s bytes; ask for a shorter answer]\n' "$max"
+exit "$rc"
