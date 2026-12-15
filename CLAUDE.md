@@ -14,7 +14,8 @@ mac-agent/
 │   ├── settings/            # permission + hook profiles: common.json + one team file (dev, marketing), merged per project
 │   ├── hooks/               # guard (.env, folder, settings, secrets, merge gate), cli-guard (Gemini/Codex calls → guard), worklog → /usr/local/lib/agent-hub/hooks
 │   ├── agent-run            # loads token secrets, then execs claude with mcp.json
-│   ├── ask-gemini, ask-codex  # headless helper CLIs (read-only research/exploration; codex --write, --image)
+│   ├── ask-gemini, ask-codex  # headless helper CLIs (read-only research/exploration, --write, --image)
+│   ├── agent-usage          # Codex / Gemini plan limits without a model call (proj usage --refresh)
 │   ├── gemini-settings.json, gemini-*policy.toml, codex-requirements.toml  # CLI system config: logins, guard hooks, NanoBanana MCP, tool policies
 │   ├── plugin-dirs          # harness + local-source plugins → agent-run --plugin-dir (no plugin cache)
 │   ├── mcp.json             # imagegen MCP at host.docker.internal:7801; mcp-web.json adds playwright (web, rust-web)
@@ -46,7 +47,7 @@ Runtime state lives outside the repo (never commit it):
 | `~/.agent-hub/tasks/<name>/asks/<id>/`, `ask.log` | `proj ask` calls: `prompt.txt`, `answer.md`, generated images (container: `/var/agent-hub/tasks/asks/<id>/`) |
 | `~/.agent-hub/tasks/<name>/<id>/` | `prompt.txt`, `log.jsonl`, `meta`, `pid`, `exit` (mounted at `/var/agent-hub/tasks` in that project's container), `transcript.md` (built on the host, `proj transcript`) |
 | `~/.agent-hub/sessions/<name>/` | Claude Code session files of that project's container (bind mount of `/home/node/.claude/projects`), source of `transcript.md` |
-| `~/.agent-hub/usage/<alias>.jsonl` | latest rate-limit probe result per account (`proj usage --refresh`) |
+| `~/.agent-hub/usage/<alias>.jsonl`, `<alias>.helpers.jsonl` | latest Claude rate-limit probe and Codex/Gemini plan limits per account (`proj usage --refresh`, `image/agent-usage`) |
 | `~/.agent-hub/imagegen/`, `imagegen.log` | generated images (24 h) and log of `proj imagegen run` (launchd `com.agent-hub.imagegen`) |
 | `~/.agent-hub/idle.log` | `proj idle` runs from launchd (`com.agent-hub.idle`) |
 | `~/.agent-hub/hub-settings.json` | `hub/settings.json` with paths rewritten for `WORKSPACE_ROOT`/`AGENT_HUB_HOME` (`proj hub run`) |

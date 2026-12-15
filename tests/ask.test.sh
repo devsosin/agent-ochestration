@@ -135,4 +135,56 @@ check "proj ask keeps prompt and answer" 3 "$(ls "$AGENT_HUB_HOME"/tasks/demo/as
 check "proj ask logs one line per call" 3 "$(wc -l < "$AGENT_HUB_HOME/ask.log" | tr -d ' ')"
 check "asks do not show up as tasks" "" "$(ls "$AGENT_HUB_HOME"/tasks/demo/*/meta 2>/dev/null)"
 
+# image/agent-usage: Codex app-server and Gemini quota API faked (no network).
+U="$root/image/agent-usage"
+cat > "$t/bin/codex" <<'EOF'
+#!/bin/bash
+[ "$1" = app-server ] || exit 1
+while IFS= read -r l; do
+  case "$l" in
+    *'"id":1'*) echo '{"id":1,"result":{}}' ;;
+    *'"id":2'*) echo '{"method":"noise"}'; echo '{"id":2,"result":{"rateLimits":{"planType":"plus","primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":4000000000},"secondary":{"usedPercent":40,"windowDurationMins":10080,"resetsAt":4000000001}}}}' ;;
+  esac
+done
+EOF
+printf '#!/bin/sh\necho list > "$ARGS.gemini-list"\n' > "$t/bin/gemini"; chmod +x "$t/bin/codex" "$t/bin/gemini"
+echo '{}' > "$HOME/.codex/auth.json"; echo '{"access_token":"at-1"}' > "$HOME/.gemini/oauth_creds.json"
+cat > "$t/quota.py" <<'EOF'
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        ok = self.headers.get("Authorization") == "Bearer at-1"
+        r = {}
+        if self.path.endswith(":loadCodeAssist"):
+            r = {"cloudaicompanionProject": "p-1", "currentTier": {"name": "Gemini Code Assist"}}
+        elif self.path.endswith(":retrieveUserQuota") and body.get("project") == "p-1":
+            r = {"buckets": [{"modelId": "gemini-2.5-pro", "remainingFraction": 0.75, "resetTime": "2096-01-01T00:00:00Z"},
+                             {"modelId": "gemini-2.5-pro", "remainingFraction": 0.5, "tokenType": "TOKENS"},
+                             {"modelId": "gemini-2.5-flash", "remainingFraction": 1}]}
+        else:
+            ok = False
+        self.send_response(200 if ok else 401); self.end_headers(); self.wfile.write(json.dumps(r).encode())
+s = HTTPServer(("127.0.0.1", 0), H); print(s.server_port, flush=True); s.serve_forever()
+EOF
+python3 -I "$t/quota.py" > "$t/port" & qpid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$t/port" ] && break; sleep 0.2; done
+export AGENT_USAGE_GEMINI_API="http://127.0.0.1:$(cat "$t/port")/v1internal" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
+"$U" > "$t/usage" 2>/dev/null
+cx="$(grep '"codex"' "$t/usage")"; gm="$(grep '"gemini"' "$t/usage")"
+check "usage: codex plan"          plus "$(printf '%s' "$cx" | jq -r .plan)"
+check "usage: codex windows"       "5h 0.12 7d 0.4" "$(printf '%s' "$cx" | jq -r '[.windows[] | "\(.name) \(.used)"] | join(" ")')"
+check "usage: codex reset time"    4000000000 "$(printf '%s' "$cx" | jq -r '.windows[0].resets_at')"
+check "usage: gemini refreshed login first" list "$(cat "$ARGS.gemini-list" 2>/dev/null)"
+check "usage: gemini plan"         "Gemini Code Assist" "$(printf '%s' "$gm" | jq -r .plan)"
+check "usage: gemini tighter bucket per model" "2.5-pro 0.5" "$(printf '%s' "$gm" | jq -r '.windows[0] | "\(.name) \(.used)"')"
+check "usage: gemini models listed" 2 "$(printf '%s' "$gm" | jq '.windows | length')"
+echo '{"access_token":"wrong"}' > "$HOME/.gemini/oauth_creds.json"
+check "usage: gemini auth error reported" "loadCodeAssist: HTTP 401" "$("$U" gemini 2>/dev/null | jq -r .error)"
+rm "$HOME/.codex/auth.json"
+check "usage: codex without login" "not logged in" "$("$U" codex 2>/dev/null | jq -r .error)"
+kill "$qpid" 2>/dev/null
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

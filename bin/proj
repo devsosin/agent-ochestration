@@ -1135,6 +1135,34 @@ usage_probe() { # one minimal request (no tools, tiny prompt, Haiku: ~900 tokens
   if [ -s "$HUB/usage/$1.jsonl.tmp" ]; then mv "$HUB/usage/$1.jsonl.tmp" "$HUB/usage/$1.jsonl"; else rm -f "$HUB/usage/$1.jsonl.tmp"; fi
 }
 
+usage_helpers() { # usage_helpers <alias>: plan limits of the account's Codex / Gemini logins (image/agent-usage, no model call)
+  local dir tools="" img=agent-hub:base f
+  dir="$(account_dir "$1")"; f="$HUB/usage/$1.helpers.jsonl"
+  [ "$(login_state "$dir" codex)" = no ] || tools=codex
+  [ "$(login_state "$dir" gemini)" = no ] || tools="$tools gemini"
+  [ -n "$tools" ] && docker image inspect "$img" >/dev/null 2>&1 || return 0
+  mkdir -p "$HUB/usage"
+  # A throwaway container with only this account's logins, like proj account login (Gemini may refresh its token there).
+  docker run --rm -v "$dir/codex:/home/node/.codex" -v "$dir/gemini:/home/node/.gemini" "$img" agent-usage $tools \
+    > "$f.tmp" 2>/dev/null || true
+  if [ -s "$f.tmp" ]; then mv "$f.tmp" "$f"; else rm -f "$f.tmp"; fi
+}
+
+helper_lines() { # helper_lines <alias>: one line per helper CLI from the last usage_helpers, e.g. "  codex (plus) 5h 12% …"
+  local f="$HUB/usage/$1.helpers.jsonl"
+  [ -s "$f" ] || return 0
+  # Windows past their reset count as 0, like Claude's; Gemini shows its three most used models.
+  jq -r --argjson now "$(date +%s)" '
+    def t: localtime | strftime("%m/%d %H:%M");
+    "  \(.tool)\(if .plan then " (\(.plan))" else "" end)  "
+    + (if .error then "error: \(.error)" else
+        ([.windows[] | select(.resets_at == null or .resets_at > $now)] | .[:3]
+         | map("\(.name) \(.used * 100 | round)%" + (if .used > 0 and .resets_at then " (until \(.resets_at | t))" else "" end))
+         | if length == 0 then "0%" else join("  ") end)
+      end)
+    + "  [checked \(.checked_at | t)]"' "$f" 2>/dev/null || true
+}
+
 usage_windows() { # usage_windows <alias> -> lines "five_hour 0.81 <resetsAt> allowed"
   local newest
   newest="$(usage_source "$1")"; newest="${newest#* }"
@@ -1176,12 +1204,14 @@ EOF
 cmd_usage() { # proj usage [--refresh]
   local d
   if [ "${1:-}" = --refresh ]; then
-    for d in "$HUB"/accounts/*/; do [ -d "$d" ] && usage_probe "$(basename "$d")"; done
+    for d in "$HUB"/accounts/*/; do [ -d "$d" ] && { usage_probe "$(basename "$d")"; usage_helpers "$(basename "$d")"; }; done
   fi
   for d in "$HUB"/accounts/*/; do
-    [ -d "$d" ] && printf '%-12s %s\n' "$(basename "$d")" "$(usage_line "$(basename "$d")")"
+    [ -d "$d" ] || continue
+    printf '%-12s %s\n' "$(basename "$d")" "$(usage_line "$(basename "$d")")"
+    helper_lines "$(basename "$d")"
   done
-  echo "(latest task or probe per account; --refresh asks Claude now, ~900 tokens each. USAGE_MAX=$USAGE_MAX blocks new tasks)"
+  echo "(Claude: latest task or probe; --refresh asks Claude now, ~900 tokens each, and reads Codex/Gemini plan limits without a model call. USAGE_MAX=$USAGE_MAX blocks new Claude tasks)"
 }
 
 cmd_model() { # proj model <project> [model | -]: read at each launch, no restart needed
@@ -1731,7 +1761,7 @@ proj — per-project agent containers (docs/proj.md)
   proj account use <name> <alias>             switch a project to another account
   proj account login <alias> gemini|codex|status   the account's Google / ChatGPT login for ask-gemini / ask-codex
   proj ask <name> gemini|codex [--repo F] [--image file.png [--ref path]...] [--timeout S] <prompt...|->   one read-only helper call
-  proj usage [--refresh]                      5h / 7d limit usage per account
+  proj usage [--refresh]                      5h / 7d limit usage per account (+ Codex / Gemini plan limits)
   proj idle [hours] | install [hours] | uninstall   stop idle containers (default 3h)
   proj hub init|login|run|install|uninstall|status   main agent on the host (Remote Control)
   proj hub use <alias> | login|run --account <alias>  switch the hub to another account / set one up

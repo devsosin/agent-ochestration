@@ -98,6 +98,14 @@ mkdir -p "$AGENT_HUB_HOME/usage"; sleep 1
 printf '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.02,"resetsAt":%s,"status":"allowed"}}}}\n' "$future" > "$AGENT_HUB_HOME/usage/acct.jsonl"
 check "newer probe result wins over task log" yes "$(usage_line acct | grep -q '5h 2%' && echo yes || echo no)"
 
+# Codex / Gemini plan limits (agent-usage output kept by usage_helpers).
+printf '%s\n' "{\"tool\":\"codex\",\"checked_at\":$future,\"plan\":\"plus\",\"windows\":[{\"name\":\"5h\",\"used\":0.29,\"resets_at\":$future},{\"name\":\"7d\",\"used\":0.4,\"resets_at\":1}],\"error\":null}" \
+  "{\"tool\":\"gemini\",\"checked_at\":$future,\"plan\":null,\"windows\":[],\"error\":\"loadCodeAssist: HTTP 401\"}" > "$AGENT_HUB_HOME/usage/acct.helpers.jsonl"
+check "codex line shows plan and percent" yes "$(helper_lines acct | grep -q '^  codex (plus)  5h 29% (until' && echo yes || echo no)"
+check "expired helper window is dropped" no "$(helper_lines acct | grep -q '7d' && echo yes || echo no)"
+check "gemini error is shown" yes "$(helper_lines acct | grep -q 'gemini  error: loadCodeAssist: HTTP 401' && echo yes || echo no)"
+check "no helper data, no lines" "" "$(helper_lines nobody)"
+
 check "tilde shortens home paths" "~/Storage/agents/x" "$(tilde "$HOME/Storage/agents/x")"
 check "tilde keeps other paths" "/Volumes/other/x" "$(tilde /Volumes/other/x)"
 

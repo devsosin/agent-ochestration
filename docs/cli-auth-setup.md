@@ -56,6 +56,17 @@ proj account login sosin status       # gemini=yes codex=yes nanobanana=yes  (pr
 
 허브는 `proj ask <name> gemini|codex [--image <file>] …`로 부른다(읽기 전용·이미지만, `--write` 없음). 기록: `~/.agent-hub/tasks/<name>/asks/<id>/`(`prompt.txt`, `answer.md`, 이미지), 한 줄 로그 `~/.agent-hub/ask.log`.
 
+## 사용량
+
+`proj usage --refresh`가 계정마다 `agent-usage`를 임시 컨테이너에서 실행(모델 호출 없음), `proj usage`가 Claude 줄 아래에 보여 줌.
+
+| CLI | 읽는 곳 | 표시 |
+|---|---|---|
+| Codex | `codex app-server`의 `account/rateLimits/read` (ChatGPT 플랜) | `codex (plus)  5h 12% (until …)  7d 40%` |
+| Gemini | `gemini --list-models`로 로그인 갱신 후 Code Assist `loadCodeAssist`·`retrieveUserQuota` (Gemini CLI가 쓰는 API) | 모델별 사용률, 많이 쓴 3개 |
+
+NanoBanana(API 키)는 한도 API가 없어 표시하지 않음(AI Studio에서 확인). Gemini의 quota API는 공개 문서가 없는 내부 API라 바뀌면 `error:`로 보인다.
+
 ## 스모크 테스트
 
 ```bash
