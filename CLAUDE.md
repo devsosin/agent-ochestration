@@ -12,10 +12,10 @@ mac-agent/
 ├── image/                   # Agent image: Dockerfile (targets base, web, rust, rust-web) + files copied into it
 │   ├── managed-settings.json  # default managed settings; bin/proj copies it per project (harness switch AGENT_HUB_HARNESS)
 │   ├── settings/            # permission + hook profiles: common.json + one team file (dev, marketing), merged per project
-│   ├── hooks/               # guard (.env, folder, settings, secrets, merge gate) and worklog hooks → /usr/local/lib/agent-hub/hooks
+│   ├── hooks/               # guard (.env, folder, settings, secrets, merge gate), cli-guard (Gemini/Codex calls → guard), worklog → /usr/local/lib/agent-hub/hooks
 │   ├── agent-run            # loads token secrets, then execs claude with mcp.json
 │   ├── ask-gemini, ask-codex  # headless helper CLIs (read-only research/exploration; codex --write, --image)
-│   ├── gemini-settings.json, gemini-policy.toml  # Gemini system settings (Google login) + plan-mode web policy
+│   ├── gemini-settings.json, gemini-*policy.toml, codex-requirements.toml  # CLI system config: logins, guard hooks, NanoBanana MCP, tool policies
 │   ├── plugin-dirs          # harness + local-source plugins → agent-run --plugin-dir (no plugin cache)
 │   ├── mcp.json             # imagegen MCP at host.docker.internal:7801; mcp-web.json adds playwright (web, rust-web)
 │   ├── install-web          # Playwright MCP + Chromium + Korean fonts (web layer)
@@ -39,7 +39,7 @@ Runtime state lives outside the repo (never commit it):
 | Path (host) | Contents |
 |---|---|
 | `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `DEFAULT_ACCOUNT`, `MAX_TASKS` |
-| `~/.agent-hub/accounts/<alias>/` | `claude.token`, `gh.token`, `git.env` — secrets, mode 700/600; `gemini/`, `codex/` — that account's helper-CLI OAuth logins (`proj account login`), mounted writable at `~/.gemini`, `~/.codex` |
+| `~/.agent-hub/accounts/<alias>/` | `claude.token`, `gh.token`, `git.env` — secrets, mode 700/600; `gemini/`, `codex/` — that account's helper-CLI OAuth logins (`proj account login`), mounted writable at `~/.gemini`, `~/.codex`; `nanobanana.key` (compose secret, empty when unset) |
 | `~/.agent-hub/projects/<name>.env` | compose variables for one project |
 | `~/.agent-hub/projects/<name>.managed-settings.json` | that project's plugins (`env.AGENT_HUB_PLUGINS`, remote sources in `enabledPlugins`) + `env` (`proj plugin`) + profile rules (`proj profile`), mounted read-only at `/etc/claude-code/managed-settings.json` |
 | `~/.agent-hub/plugins/<marketplace>/` | plugin marketplace clones (`proj plugin source add`), mounted read-only at `/opt/plugins` |

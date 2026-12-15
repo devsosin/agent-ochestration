@@ -10,6 +10,7 @@ FROM node:22-bookworm-slim AS base
 ARG CLAUDE_CODE_VERSION=latest
 ARG GEMINI_CLI_VERSION=latest
 ARG CODEX_VERSION=latest
+ARG NANOBANANA_REF=5badc5aafea8751fe059a054b629cf2d989bceb1
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git jq ripgrep less procps openssh-client \
@@ -28,6 +29,12 @@ RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache
 # Helper CLIs that agents call headless through ask-gemini / ask-codex. Their logins are per account on the host
 # (proj account login <alias> gemini|codex), bind-mounted at ~/.gemini and ~/.codex; nothing is baked in.
 RUN npm install -g @google/gemini-cli@${GEMINI_CLI_VERSION} @openai/codex@${CODEX_VERSION} && npm cache clean --force
+# NanoBanana (Gemini image MCP), pinned and root-owned: Gemini skips system MCP servers in writable folders. Its API key
+# comes from the nanobanana_key secret through ask-gemini only.
+RUN git clone -q https://github.com/gemini-cli-extensions/nanobanana /opt/nanobanana \
+ && git -C /opt/nanobanana checkout -q "$NANOBANANA_REF" && rm -rf /opt/nanobanana/.git \
+ && cd /opt/nanobanana/mcp-server && npm ci --no-audit --no-fund && npm run build && npm prune --omit=dev \
+ && npm cache clean --force
 
 # Fallback only: compose mounts each project's own file here (proj plugin), which bin/proj starts from this one.
 COPY managed-settings.json /etc/claude-code/managed-settings.json
@@ -38,9 +45,11 @@ COPY plugin-dirs /usr/local/lib/agent-hub/plugin-dirs
 COPY install-web /usr/local/lib/agent-hub/install-web
 COPY mcp.json /etc/agent-hub/mcp.json
 COPY ask-gemini ask-codex /usr/local/bin/
-COPY gemini-policy.toml /etc/agent-hub/gemini-policy.toml
-# System settings (root-owned: Gemini skips settings in writable dirs): Google login, no self-update.
+COPY gemini-policy.toml gemini-image-policy.toml /etc/agent-hub/
+# System settings (root-owned: Gemini skips settings in writable dirs): Google login, no self-update, the guard hook
+# (hooks/cli-guard), NanoBanana MCP. Codex: managed guard hook; user and project hooks are ignored.
 COPY gemini-settings.json /etc/gemini-cli/settings.json
+COPY codex-requirements.toml /etc/codex/requirements.toml
 # Hooks the settings profiles point at (image/settings/common.json).
 COPY hooks/ /usr/local/lib/agent-hub/hooks/
 RUN chmod 755 /usr/local/bin/agent-run /usr/local/bin/ask-gemini /usr/local/bin/ask-codex /usr/local/lib/agent-hub/plugin-dirs /usr/local/lib/agent-hub/install-web /usr/local/lib/agent-hub/hooks/* \

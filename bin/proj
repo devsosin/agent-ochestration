@@ -65,7 +65,7 @@ dc() { # dc <name> <compose args...>
   export SESSIONS_DIR="$HUB/sessions/$name"; mkdir -p "$SESSIONS_DIR"
   # The account's Gemini / Codex logins (proj account login), bind-mounted writable; made here so Docker does not.
   local acct; acct="$(project_var "$name" ACCOUNT_DIR)"
-  [ -z "$acct" ] || ( umask 077; mkdir -p "$acct/gemini" "$acct/codex" )
+  [ -z "$acct" ] || ( umask 077; mkdir -p "$acct/gemini" "$acct/codex"; [ -f "$acct/nanobanana.key" ] || : > "$acct/nanobanana.key" )
   local refs rc=0; refs="$(refs_override "$name")"   # read-only reference repos (proj ref), if any
   # The knowledge secret must exist even while knowledge is off (empty token).
   export KNOWLEDGE_TOKEN_FILE; KNOWLEDGE_TOKEN_FILE="$(knowledge_token_file "$name")"
@@ -108,7 +108,7 @@ cmd_account() {
     ls) account_ls ;;
     use) account_use "$@" ;;
     login) account_login "$@" ;;
-    *) die "usage: proj account add <alias> | ls | use <project> <alias> | login <alias> gemini|codex|status" ;;
+    *) die "usage: proj account add <alias> | ls | use <project> <alias> | login <alias> gemini|codex|nanobanana|status" ;;
   esac
 }
 
@@ -147,15 +147,28 @@ account_add() {
   echo "saved account '$alias'. Running projects pick up new tokens on the next task."
 }
 
-account_login() { # proj account login <alias> gemini|codex|status: the account's own helper-CLI logins (user only)
-  local alias="${1:-}" tool="${2:-status}" dir img=agent-hub:base
-  valid_name "$alias" && [ -d "$(account_dir "$alias")" ] || die "usage: proj account login <alias> gemini|codex|status (proj account ls)"
+account_login() { # proj account login <alias> gemini|codex|nanobanana|status: the account's helper-CLI logins (user only)
+  local alias="${1:-}" tool="${2:-status}" dir key img=agent-hub:base
+  local use="usage: proj account login <alias> gemini|codex|nanobanana|status"
+  valid_name "$alias" && [ -d "$(account_dir "$alias")" ] || die "$use (proj account ls)"
   dir="$(account_dir "$alias")"
-  ( umask 077; mkdir -p "$dir/gemini" "$dir/codex" )
+  ( umask 077; mkdir -p "$dir/gemini" "$dir/codex"; [ -f "$dir/nanobanana.key" ] || : > "$dir/nanobanana.key" )
   case "$tool" in
-    status) printf 'gemini=%s codex=%s\n' "$(login_state "$dir" gemini)" "$(login_state "$dir" codex)"; return ;;
+    status) printf 'gemini=%s codex=%s nanobanana=%s\n' "$(login_state "$dir" gemini)" "$(login_state "$dir" codex)" \
+              "$(login_state "$dir" nanobanana)"; return ;;
     gemini|codex) ;;
-    *) die "usage: proj account login <alias> gemini|codex|status" ;;
+    nanobanana)
+      # NanoBanana takes only an API key (Google AI Studio, billing on for image models), not the Google login.
+      read -rsp "Gemini API key for NanoBanana (aistudio.google.com/apikey; empty removes it): " key; echo
+      if [ -n "$key" ]; then
+        echo "checking the key with one model list request..."
+        # The key goes to curl on stdin, not the command line.
+        printf 'header = "x-goog-api-key: %s"\n' "$key" | curl -fsS -m 20 -K - -o /dev/null \
+          "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1" || die "Google rejected the key; nothing saved"
+      fi
+      ( umask 077; printf '%s' "$key" > "$dir/nanobanana.key" )   # in place: running containers read it at the next call
+      echo "nanobanana for '$alias': $(login_state "$dir" nanobanana)"; return ;;
+    *) die "$use" ;;
   esac
   docker image inspect "$img" >/dev/null 2>&1 || die "$img is missing: proj build"
   # A throwaway container with only this login folder: the login never touches the host's ~/.gemini or ~/.codex
@@ -173,6 +186,7 @@ login_state() { # login_state <account dir> gemini|codex: yes when the CLI's cre
   case "$2" in
     gemini) [ -s "$1/gemini/oauth_creds.json" ] && echo yes || echo no ;;
     codex) [ -s "$1/codex/auth.json" ] && echo yes || echo no ;;
+    nanobanana) [ -s "$1/nanobanana.key" ] && echo yes || echo no ;;
   esac
 }
 
@@ -196,10 +210,10 @@ account_ls() {
   for d in "$HUB"/accounts/*/; do
     [ -d "$d" ] || continue
     a="$(basename "$d")"
-    printf '%-12s claude=%s github=%s gemini=%s codex=%s  %s%s\n' "$a" \
+    printf '%-12s claude=%s github=%s gemini=%s codex=%s nanobanana=%s  %s%s\n' "$a" \
       "$([ -s "$d/claude.token" ] && echo yes || echo no)" \
       "$([ -s "$d/gh.token" ] && echo yes || echo no)" \
-      "$(login_state "$d" gemini)" "$(login_state "$d" codex)" \
+      "$(login_state "$d" gemini)" "$(login_state "$d" codex)" "$(login_state "$d" nanobanana)" \
       "$(usage_line "$a")" \
       "$([ "$a" = "$DEFAULT_ACCOUNT" ] && echo '  (default)' || true)"
   done
@@ -1290,7 +1304,7 @@ launch() { # launch <task dir> [session id to resume]
     sys="$sys Do not merge pull requests, git merge into the default branch, or push to it: merging happens only in merge tasks the user asks for."
   fi
   sys="$sys Run subagents in the foreground and wait for them: never end your turn while a background subagent runs (ending the task stops it and leaves its worktree uncommitted). Before you finish, remove what this task created outside the commit: caches inside the checkout (e.g. .pnpm-store), scratch containers, temp files. Name temp files with the task id or use mktemp, never a fixed /tmp name (parallel tasks share /tmp)."
-  sys="$sys Helpers on your PATH (see --help): ask-gemini (read-only research: web search, codebase/ref exploration) and ask-codex (read-only analysis; --write for one scoped change you then review; --image <file> to generate an image asset). Give them a narrow scope; never use them to review whole diffs."
+  sys="$sys Helpers on your PATH, for work you can hand off (see --help): ask-gemini (read-only web research and code/ref exploration; --write to save research or edit; --image <file> for a NanoBanana image) and ask-codex (read-only analysis; --write for one scoped change; --image <file> for a GPT image). --write runs do not commit: review their diff and commit yourself. Give them a narrow scope and ask for a short structured answer; never use them to review whole diffs."
   sys="$sys Do not push or open pull requests unless the task asks. End with a short report: what changed, how you verified it, open questions. In the report, give file paths relative to the working directory, never absolute."
   rm -f "$d/exit" "$d/pid"
   echo "ACCOUNT=$(project_var "$project" ACCOUNT)" >> "$d/meta"   # usage is tracked per account
@@ -1742,8 +1756,8 @@ EOF
 }
 
 # --- ask: one headless Gemini / Codex call in a project's container ---------------
-# Read-only for the hub (no --write): research and exploration answers on stdout, images into the ask folder,
-# which the container sees at $CTR_TASKS/asks/<id>/ (a project agent can copy them into the repo).
+# Read-only for the hub (no --write): research and exploration answers on stdout, images (--image: gemini = NanoBanana,
+# codex = GPT image) into the ask folder, which the container sees at $CTR_TASKS/asks/<id>/ (a task copies them in).
 cmd_ask() { # proj ask <name> gemini|codex [--repo <folder>] [--image <file>] [--ref <path>]... [--timeout S] <prompt...|->
   local name="${1:-}" tool="${2:-}" sub="" img="" to="" prompt dir id d rc=0 a=()
   local use="usage: proj ask <name> gemini|codex [--repo <folder>] [--image <file.png>] [--ref <path>]... [--timeout S] <prompt...|->"
@@ -1761,7 +1775,6 @@ cmd_ask() { # proj ask <name> gemini|codex [--repo <folder>] [--image <file>] [-
   done
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
   [ -n "$prompt" ] || die "$use"
-  [ -z "$img" ] || [ "$tool" = codex ] || die "--image needs codex"
   [ ${#a[@]} = 0 ] || [ -n "$img" ] || die "--ref goes with --image"
   case "$img" in */*|.*) die "--image takes a file name (saved in the ask folder), not a path" ;; esac
   [ -z "$to" ] || [[ "$to" =~ ^[0-9]+$ ]] || die "--timeout takes seconds"
@@ -1771,11 +1784,12 @@ cmd_ask() { # proj ask <name> gemini|codex [--repo <folder>] [--image <file>] [-
     dir="$dir/$sub"
   fi
   id="$(date +%y%m%d-%H%M%S)-$tool"; d="$HUB/tasks/$name/asks/$id"
+  local n=1; while [ -e "$d" ]; do n=$((n + 1)); d="$HUB/tasks/$name/asks/$id-$n"; done; id="$(basename "$d")"
   mkdir -p "$d"; printf '%s\n' "$prompt" > "$d/prompt.txt"
   ensure_up "$name"
   [ -z "$to" ] || a+=(--timeout "$to")
   [ -z "$img" ] || a+=(--image "$CTR_TASKS/asks/$id/$img")
-  docker exec -i -w "$dir" "$(container "$name")" "ask-$tool" ${a[@]+"${a[@]}"} - < "$d/prompt.txt" > "$d/answer.md" || rc=$?
+  docker exec -i -w "$dir" -e AGENT_HUB_PROJECT_DIR="$(project_var "$name" PROJECT_DIR)" "$(container "$name")" "ask-$tool" ${a[@]+"${a[@]}"} - < "$d/prompt.txt" > "$d/answer.md" || rc=$?
   cat "$d/answer.md"
   printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$name" "$tool" "$rc" "$id" >> "$HUB/ask.log"
   echo "ask $id ($tool, exit $rc): $(tilde "$d")${img:+ · container: $CTR_TASKS/asks/$id/$img}" >&2

@@ -17,7 +17,7 @@ services:
     env_file:
       - path: ${ACCOUNT_DIR:?}/git.env
         required: false
-    secrets: [claude_token, gh_token, knowledge_token]
+    secrets: [claude_token, gh_token, knowledge_token, nanobanana_key]
     volumes:
       - ${PROJECT_DIR}:${PROJECT_DIR}
       - ${HARNESS_DIR:?}:/opt/harness:ro
@@ -64,3 +64,7 @@ secrets:
   # This project's knowledge MCP token (proj knowledge <name> on); an empty file while knowledge is off. bin/proj sets it.
   knowledge_token:
     file: ${KNOWLEDGE_TOKEN_FILE:?}
+  # The account's Gemini API key for NanoBanana images (proj account login <alias> nanobanana); read only by
+  # ask-gemini. bin/proj creates an empty file when there is none.
+  nanobanana_key:
+    file: ${ACCOUNT_DIR}/nanobanana.key

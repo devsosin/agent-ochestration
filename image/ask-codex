@@ -2,10 +2,11 @@
 # ask-codex [--write | --image <out.png> [--ref <image>]...] [--timeout S] [--model M] [--max-bytes N] <prompt...|->
 # One headless Codex CLI run with the project account's ChatGPT login (~/.codex, proj account login <alias> codex).
 #   (default)  read-only sandbox: exploration, analysis, debugging hypotheses. Prints only the final message.
-#   --write    workspace-write sandbox in the current directory: one scoped change. Codex does not commit;
-#              the caller reviews the diff, runs the checks and commits (guard hooks do not see Codex's commands).
+#   --write    full access in the current directory (shell, edits, network): one scoped change. Does not commit;
+#              the caller reviews the diff, runs the checks and commits.
 #   --image    generates one image (no shell, no files read) and saves it to <out> (.png/.jpg/.webp, not overwritten);
 #              --ref attaches existing images to edit or use as references.
+# Every tool call goes through the agents' guard hook (hooks/cli-guard, managed in /etc/codex/requirements.toml).
 set -uo pipefail
 die() { echo "ask-codex: $2" >&2; exit "$1"; }
 nz() { if [ "$1" = 0 ]; then echo 1; else echo "$1"; fi; }  # exit status for a failure
@@ -18,7 +19,7 @@ while :; do
     --timeout) timeout_s="${2:?}"; shift 2 ;;
     --model) model="${2:?}"; shift 2 ;;
     --max-bytes) max="${2:?}"; shift 2 ;;
-    -h|--help) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 0 ;;
     --*) die 2 "unknown option: $1" ;;
     *) break ;;
   esac
@@ -38,9 +39,13 @@ case "$mode" in
     [ ! -e "$out" ] || die 2 "$out exists; pick a new name"
     mkdir -p "$(dirname "$out")" || die 2 "cannot create $(dirname "$out")" ;;
 esac
+# The guard hook judges paths against the project folder; helpers never merge, push with the account token,
+# or see the Claude and knowledge tokens.
+export AGENT_HUB_PROJECT_DIR="${AGENT_HUB_PROJECT_DIR:-$PWD}"
+unset AGENT_HUB_ALLOW_MERGE GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN KNOWLEDGE_TOKEN
 tmp="$(mktemp -d /tmp/ask-codex.XXXXXX)"; trap 'rm -rf "$tmp"' EXIT
-run() { # Tokens the CLI does not need stay out of its environment.
-  env -u GH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN -u KNOWLEDGE_TOKEN timeout -k 10 "$timeout_s" codex exec --color never \
+run() {
+  timeout -k 10 "$timeout_s" codex exec --color never \
     --ephemeral --skip-git-repo-check ${model:+-m "$model"} "$@" < "$tmp/prompt" > "$tmp/events" 2> "$tmp/err"
 }
 fail() { [ "$1" != 124 ] || echo "ask-codex: timed out after ${timeout_s}s" >&2; tail -20 "$tmp/err" >&2; }
@@ -66,14 +71,13 @@ if [ "$mode" = image ]; then
   exit 0
 fi
 
-# Read-only and workspace-write need Codex's Linux sandbox. Without it (some container setups), a read-only run
-# refuses rather than run unconfined; a write run uses the container itself as the sandbox, like Claude's own tasks.
-sandbox=(-s read-only)
-if [ "$mode" = write ]; then sandbox=(-s workspace-write); fi
-if ! codex sandbox -- true >/dev/null 2>&1; then
-  [ "$mode" = write ] || die 4 "Codex's sandbox does not work in this container; read-only runs are refused (use ask-gemini to explore)"
-  echo "ask-codex: Codex sandbox unavailable; running unsandboxed inside this container" >&2
-  sandbox=(--dangerously-bypass-approvals-and-sandbox)
+# A write run has the container as its sandbox, like Claude's own tasks, with the guard hook on every call.
+# Read-only needs Codex's Linux sandbox; without it (some container setups) the run is refused, not run unconfined.
+sandbox=(-s danger-full-access)
+if [ "$mode" = read ]; then
+  sandbox=(-s read-only)
+  codex sandbox -- true >/dev/null 2>&1 \
+    || die 4 "Codex's sandbox does not work in this container; read-only runs are refused (use ask-gemini to explore)"
 fi
 {
   printf '%s\n' "You are a helper called by another agent, which reviews your work. Keep to the scope of the request."

@@ -16,12 +16,13 @@ cat > "$t/bin/gemini" <<'EOF'
 printf '%s\n' "$@" > "$ARGS"; cat > "$STDIN"; env > "$ARGS.env"
 echo "Loaded cached credentials." >&2
 [ -z "${FAKE_SLEEP:-}" ] || sleep "$FAKE_SLEEP"
+[ -z "${FAKE_NB:-}" ] || { mkdir -p nanobanana-output; printf 'NB' > nanobanana-output/gen.png; pwd > "$ARGS.cwd"; }
 printf "%s" "${FAKE_OUT-- answer}"; exit "${FAKE_RC:-0}"
 EOF
 cat > "$t/bin/codex" <<'EOF'
 #!/bin/bash
 if [ "$1" = sandbox ]; then exit "${FAKE_SANDBOX_RC:-0}"; fi
-printf '%s\n' "$@" > "$ARGS"; cat > "$STDIN"
+printf '%s\n' "$@" > "$ARGS"; cat > "$STDIN"; env > "$ARGS.env"
 last=""; prev=""; for a in "$@"; do [ "$prev" = -o ] && last="$a"; prev="$a"; done
 [ -z "$last" ] || printf '%s' "${FAKE_OUT:-codex answer}" > "$last"
 if [ -n "${FAKE_IMAGE:-}" ]; then
@@ -55,6 +56,33 @@ has "long answers are cut" "answer cut at 100 bytes" <(printf '%s' "$out")
 check "gemini failure keeps the exit code" 5 "$(FAKE_RC=5 FAKE_OUT= "$G" x 2>/dev/null; echo $?)"
 check "gemini timeout is 124" 124 "$(FAKE_SLEEP=5 "$G" --timeout 1 x 2>/dev/null; echo $?)"
 check "gemini unknown option" 2 "$("$G" --yolo x 2>/dev/null; echo $?)"
+AGENT_HUB_ALLOW_MERGE=1 "$G" x >/dev/null 2>&1
+hasnt "gemini never gets the merge switch" "AGENT_HUB_ALLOW_MERGE=" "$ARGS.env"
+has "gemini guard knows the project folder" "AGENT_HUB_PROJECT_DIR=$t/work" "$ARGS.env"
+hasnt "gemini read run has no NanoBanana key" "NANOBANANA_API_KEY=" "$ARGS.env"
+
+# ask-gemini --write: all tools, guard hook (image settings) decides; no commits.
+echo "nb-key" > "$t/nb.key"; export ASK_NANOBANANA_KEY_FILE="$t/nb.key"
+"$G" --write "save the research to docs/r.md" >/dev/null 2>&1
+has "gemini --write is yolo" "yolo" "$ARGS"
+hasnt "gemini --write is not plan" "plan" "$ARGS"
+has "gemini --write forbids commits" "Do not commit" "$STDIN"
+has "gemini --write gets the NanoBanana key" "NANOBANANA_API_KEY=nb-key" "$ARGS.env"
+
+# ask-gemini --image: NanoBanana only, in a scratch folder; result moved to <out>.
+echo img > r0.png
+out="$(FAKE_NB=1 "$G" --image art/banner.png --ref r0.png "a travel banner" 2>/dev/null)"
+check "gemini --image prints the path" "$t/work/art/banner.png" "$out"
+check "gemini --image saved the file" NB "$(cat art/banner.png 2>/dev/null)"
+has "gemini --image limits tools" "gemini-image-policy.toml" "$ARGS"
+has "gemini --image allows only nanobanana" "nanobanana" "$ARGS"
+has "gemini --image names the reference" "r0.png" "$STDIN"
+check "gemini --image runs in a scratch folder" no "$([ "$(cat "$ARGS.cwd")" = "$t/work" ] && echo yes || echo no)"
+check "gemini --image leaves no output folder" no "$([ -d nanobanana-output ] && echo yes || echo no)"
+check "gemini --image does not overwrite" 2 "$(FAKE_NB=1 "$G" --image art/banner.png x 2>/dev/null; echo $?)"
+check "gemini --image without a result fails" 1 "$("$G" --image art/b2.png x 2>/dev/null; echo $?)"
+: > "$t/nb.key"
+check "gemini --image without a key exits 3" 3 "$(FAKE_NB=1 "$G" --image art/b3.png x 2>/dev/null; echo $?)"
 
 # ask-codex read-only / write.
 out="$("$C" "why does the build fail" 2>/dev/null)"
@@ -62,12 +90,14 @@ check "codex prints the last message only" "codex answer" "$out"
 has "codex read-only sandbox" "read-only" "$ARGS"
 has "codex is ephemeral" "--ephemeral" "$ARGS"
 has "codex prompt says do not modify" "Do not modify anything" "$STDIN"
-"$C" --write "fix the parser" >/dev/null 2>&1
-has "codex --write uses workspace-write" "workspace-write" "$ARGS"
+AGENT_HUB_ALLOW_MERGE=1 GH_TOKEN=x "$C" --write "fix the parser" >/dev/null 2>&1
+has "codex --write has full access (guard hook decides)" "danger-full-access" "$ARGS"
 has "codex --write forbids commits" "Do not commit" "$STDIN"
+hasnt "codex never gets the merge switch" "AGENT_HUB_ALLOW_MERGE=" "$ARGS.env"
+hasnt "codex does not get GH_TOKEN" "GH_TOKEN=" "$ARGS.env"
+has "codex guard knows the project folder" "AGENT_HUB_PROJECT_DIR=$t/work" "$ARGS.env"
 check "codex read-only refuses without sandbox" 4 "$(FAKE_SANDBOX_RC=1 "$C" x 2>/dev/null; echo $?)"
-FAKE_SANDBOX_RC=1 "$C" --write x >/dev/null 2>&1
-has "codex --write without sandbox runs in the container" "--dangerously-bypass-approvals-and-sandbox" "$ARGS"
+check "codex --write needs no Codex sandbox" 0 "$(FAKE_SANDBOX_RC=1 "$C" --write x >/dev/null 2>&1; echo $?)"
 check "codex --ref needs --image" 2 "$(echo x > r.png; "$C" --ref r.png x 2>/dev/null; echo $?)"
 
 # ask-codex --image: moved from CODEX_HOME into the given path, never over an existing file.
@@ -91,7 +121,6 @@ EOF
 chmod +x "$t/bin/docker"
 P="$root/bin/proj"
 check "proj ask needs a tool" 1 "$("$P" ask demo claude x >/dev/null 2>&1; echo $?)"
-check "proj ask --image needs codex" 1 "$("$P" ask demo gemini --image a.png x >/dev/null 2>&1; echo $?)"
 check "proj ask --image takes a file name" 1 "$("$P" ask demo codex --image ../a.png x >/dev/null 2>&1; echo $?)"
 check "proj ask has no --write" 1 "$("$P" ask demo codex --write x >/dev/null 2>&1; echo $?)"
 check "proj ask prints the answer" "the answer" "$("$P" ask demo gemini "trends" 2>/dev/null)"
@@ -99,8 +128,11 @@ has "proj ask runs the wrapper in the project dir" "ask-gemini" "$ARGS.docker"
 has "proj ask works in the project dir" "$t/work" "$ARGS.docker"
 "$P" ask demo codex --image hero.png "banner" >/dev/null 2>&1
 has "proj ask --image saves into the ask folder" "/var/agent-hub/tasks/asks/" "$ARGS.docker"
-check "proj ask keeps prompt and answer" 2 "$(ls "$AGENT_HUB_HOME"/tasks/demo/asks/*/answer.md | wc -l | tr -d ' ')"
-check "proj ask logs one line per call" 2 "$(wc -l < "$AGENT_HUB_HOME/ask.log" | tr -d ' ')"
+has "proj ask tells the guard the project folder" "AGENT_HUB_PROJECT_DIR=$t/work" "$ARGS.docker"
+"$P" ask demo gemini --image hero2.png "banner" >/dev/null 2>&1
+has "proj ask --image works with gemini" "ask-gemini" "$ARGS.docker"
+check "proj ask keeps prompt and answer" 3 "$(ls "$AGENT_HUB_HOME"/tasks/demo/asks/*/answer.md | wc -l | tr -d ' ')"
+check "proj ask logs one line per call" 3 "$(wc -l < "$AGENT_HUB_HOME/ask.log" | tr -d ' ')"
 check "asks do not show up as tasks" "" "$(ls "$AGENT_HUB_HOME"/tasks/demo/*/meta 2>/dev/null)"
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

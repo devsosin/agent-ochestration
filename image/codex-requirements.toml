@@ -1,0 +1,18 @@
+# /etc/codex/requirements.toml: managed hooks for ask-codex. Managed hooks need no trust and cannot be overridden;
+# user and project hook configs are ignored. cli-guard maps Codex tool calls onto the agents' guard hook.
+allow_managed_hooks_only = true
+
+[features]
+hooks = true
+
+[hooks]
+managed_dir = "/usr/local/lib/agent-hub/hooks"
+
+[[hooks.PreToolUse]]
+matcher = "*"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/usr/local/lib/agent-hub/hooks/cli-guard codex"
+timeout = 10
+onFailure = "block"
