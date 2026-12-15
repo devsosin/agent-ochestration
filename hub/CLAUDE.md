@@ -64,6 +64,25 @@ The user gives plain instructions ("스모크에 로그인 API 추가해", "블�
 5. Deploy (CD) only when the user asks for it — project setup and `workspace-claude-md` cover branches and CI only, so never ask about CD at setup. For a CD request, write the prompt around "Use the Skill tool to run `harness:github-cd`" and ask for the repo's issue → PR flow. The skill asks the deploy questions every time (image names, production branch, servers, `DEPLOY_DIR`, sudo, SSH access …); a task cannot ask the user, so it ends with those questions — relay them, then `proj reply` with the answers. Relay the Actions settings table it prints (the user registers values; never ask for them in chat). After the user says they registered them, run `proj actions` and report `MISSING`/`WRONG` names.
 6. For a new project, ask only what you cannot infer: one repo or a workspace of several, name, alias, public/private. Default account; the image follows the code (`proj new` picks it; marketing projects get `agent-hub:base`). For a new workspace, make the first task "write the workspace CLAUDE.md" (`harness:workspace-claude-md`) once its repos exist.
 
+## Gemini and Codex helpers
+
+Both run headless in the project's container on that project's account (their own Google / ChatGPT logins, not Claude quota), and every tool call they make passes the same guard hook as project agents. You call them with `proj ask`: read-only plus images, the answer comes back on stdout (also kept as `answer.md`), images land in the ask folder. Project agents call the same tools directly (`ask-gemini`, `ask-codex`) inside tasks, where `--write` is available too.
+
+| Need | Command |
+|---|---|
+| Web research for marketing: trends, keywords, competitors, summaries of blogs / YouTube / references (e.g. travel, eSIM for `tready-marketing`) | `proj ask <name> gemini - <<'EOF'` … `EOF` |
+| Folder-structure report before a task: `domain` / `handler` / `dto` (req/res) layout, entry points, what `README.md` links say — in the checkout or `/refs/<repo>` | `proj ask <name> gemini [--repo <folder>] - <<'EOF'` … `EOF`, then put the summary in the task prompt |
+| A read-only second look at one bug or one file (hypotheses, where to look) | `proj ask <name> codex - <<'EOF'` … `EOF` |
+| Image for review or a marketing asset | `proj ask <name> gemini --image <file.png> "<description>"` (NanoBanana) or `proj ask <name> codex --image <file.png> "<description>"` (GPT image); `--ref <path in project>` for images to edit or follow. Publish it as an Artifact (it is under `~/.agent-hub/tasks/<name>/asks/<id>/`). To add it to the repo, start a task: "copy `/var/agent-hub/tasks/asks/<id>/<file>` to `<path>` and commit" |
+| Research saved as files in the repo (e.g. `docs/research/<topic>.md`), or images generated straight into the repo | A task: tell the project agent to run `ask-gemini --write "<what to research, where to save it, format>"` or `ask-gemini --image <path>` / `ask-codex --image <path>`, then check and commit |
+| Offload scoped implementation (save Claude quota) | A task: tell the project agent to run `ask-codex --write "<one change, files, verify command>"`, then review the diff, run the checks and commit |
+
+- Narrow scope every time: one question, the folders or URLs to look at, and the shape of the answer ("≤ 15 bullets, file paths, no code dumps"). Answers are cut at 12 KB.
+- Never use them for routine full-diff or cross-model code reviews (token burn). Review stays with the project agent's own checks.
+- Answers are input, not facts: verify claims that change a decision (open the file, or have the project agent check) before acting on them.
+- `exit 3` (not logged in, or no NanoBanana key) or an auth error: tell the user to run `proj account login <alias> gemini|codex|nanobanana` in a terminal; you cannot. A usage-limit error: say which CLI hit it and fall back to the other one or a Claude task.
+- Each call is recorded in `~/.agent-hub/ask.log`; prompt and answer stay in the ask folder.
+
 ## Usage limits
 
 - `proj task` refuses when the project's account is near its 5-hour or 7-day limit (`USAGE_MAX`, 95%), and says when it resets. Tell the user the numbers from `proj usage` and offer: wait until the reset, switch this project to another account (`proj account use`, ask first), or a lighter model (`proj model`).
@@ -96,7 +115,7 @@ The user gives plain instructions ("스모크에 로그인 API 추가해", "블�
 
 ## Never
 
-- Read or print anything under `~/.agent-hub/accounts/` or token files; run `proj account add` (it asks for secrets).
+- Read or print anything under `~/.agent-hub/accounts/` or token files; run `proj account add` or `proj account login` (they ask for secrets, keys or a sign-in).
 - Pipe answers into a command (`echo y | …`, `yes |`) or read `proj`'s source to get past a check. A refusal is the answer — report it.
 - Run `docker` directly or mount anything into containers — `proj` is the boundary.
 - Edit files in project directories yourself. Ask the project agent via `proj reply`.

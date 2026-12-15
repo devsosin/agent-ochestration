@@ -1,0 +1,89 @@
+#!/bin/bash
+# ask-gemini [--write | --image <out.png> [--ref <image>]...] [--timeout S] [--model M] [--max-bytes N] <prompt...|->
+# One headless Gemini CLI run with the project account's Google login (~/.gemini, proj account login <alias> gemini).
+#   (default)  read-only (plan mode): read, grep, Google Search, web_fetch. Research and code exploration.
+#   --write    all tools (yolo) in the current directory: save reports, edit files, run commands. Does not commit.
+#   --image    NanoBanana only: generates one image and saves it to <out> (.png/.jpg/.webp, not overwritten);
+#              --ref adds images to edit or use as references. Needs the account's key (proj account login <alias> nanobanana).
+# Every tool call goes through the agents' guard hook (hooks/cli-guard). Prints only the answer, capped.
+set -uo pipefail
+die() { echo "ask-gemini: $2" >&2; exit "$1"; }
+mode=read timeout_s="" model="${ASK_GEMINI_MODEL:-}" max="${ASK_MAX_BYTES:-12000}" out="" refs=()
+while :; do
+  case "${1:-}" in
+    --write) mode=write; shift ;;
+    --image) mode=image; out="${2:?}"; shift 2 ;;
+    --ref) [ -f "${2:?}" ] || die 2 "no such image: $2"; refs+=("$(realpath "$2")"); shift 2 ;;
+    --timeout) timeout_s="${2:?}"; shift 2 ;;
+    --model) model="${2:?}"; shift 2 ;;
+    --max-bytes) max="${2:?}"; shift 2 ;;
+    -h|--help) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    --*) die 2 "unknown option: $1" ;;
+    *) break ;;
+  esac
+done
+if [ "${1:-}" = - ] || [ $# = 0 ]; then prompt="$(cat)"; else prompt="$*"; fi
+[ -n "$prompt" ] || die 2 "empty prompt (usage: ask-gemini [--write | --image <out>] <prompt...|->)"
+[ ${#refs[@]} = 0 ] || [ "$mode" = image ] || die 2 "--ref goes with --image"
+[ -s "$HOME/.gemini/oauth_creds.json" ] \
+  || die 3 "Gemini is not logged in for this project's account: on the host, proj account login <alias> gemini"
+key="$(cat "${ASK_NANOBANANA_KEY_FILE:-/run/secrets/nanobanana_key}" 2>/dev/null || true)"
+case "$mode" in
+  read) timeout_s="${timeout_s:-${ASK_GEMINI_TIMEOUT:-300}}" ;;
+  write) timeout_s="${timeout_s:-${ASK_GEMINI_WRITE_TIMEOUT:-1200}}" ;;
+  image)
+    timeout_s="${timeout_s:-${ASK_GEMINI_IMAGE_TIMEOUT:-300}}"
+    [ -n "$key" ] || die 3 "no NanoBanana key for this project's account: on the host, proj account login <alias> nanobanana"
+    case "$out" in *.png|*.jpg|*.jpeg|*.webp) ;; *) die 2 "--image <out> must end in .png, .jpg or .webp" ;; esac
+    [ ! -e "$out" ] || die 2 "$out exists; pick a new name"
+    mkdir -p "$(dirname "$out")" || die 2 "cannot create $(dirname "$out")"
+    out="$(realpath "$out")" ;;
+esac
+
+# The guard hook judges paths against the project folder; helpers never merge, push with the account token,
+# or see the Claude and knowledge tokens.
+export AGENT_HUB_PROJECT_DIR="${AGENT_HUB_PROJECT_DIR:-$PWD}"
+unset AGENT_HUB_ALLOW_MERGE GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN KNOWLEDGE_TOKEN
+tmp="$(mktemp -d /tmp/ask-gemini.XXXXXX)"; trap 'rm -rf "$tmp"' EXIT
+args=(--skip-trust -o text ${model:+-m "$model"})   # trust: system MCP servers (NanoBanana) connect only in trusted folders
+inc=(); for d in /refs/*/; do [ -d "$d" ] && inc+=(--include-directories "${d%/}"); done   # reference repos (proj ref)
+case "$mode" in
+  read)
+    args+=(--approval-mode plan --policy /etc/agent-hub/gemini-policy.toml ${inc[@]+"${inc[@]}"})
+    intro="You are a read-only research helper called by another agent. Do not try to edit files or run commands.
+Answer concisely and structured (headings or bullets, no preamble). Cite file paths (relative) or URLs for each claim.
+If something is unknown or you could not verify it, say so instead of guessing." ;;
+  write)
+    [ -z "$key" ] || export NANOBANANA_API_KEY="$key"
+    args+=(--approval-mode yolo ${inc[@]+"${inc[@]}"})
+    intro="You are a helper called by another agent, which reviews your work. Keep to the scope of the request.
+Write files only inside the current directory. Do not commit, push, switch branches, or read .env files.
+Images from the nanobanana tools land in ./nanobanana-output/: move each one to the path the request names.
+End with: files written or changed, commands you ran and their results, sources (URLs) you used, open questions." ;;
+  image)
+    export NANOBANANA_API_KEY="$key"
+    args+=(--approval-mode yolo --policy /etc/agent-hub/gemini-image-policy.toml --allowed-mcp-server-names nanobanana)
+    # NanoBanana reads inputs from and writes to its working directory: run in a scratch folder with copies of the refs.
+    names=""; for r in ${refs[@]+"${refs[@]}"}; do cp "$r" "$tmp/" && names="$names $(basename "$r")"; done
+    intro="Use the nanobanana tools exactly once to create the image described below (one image, no variations).
+${names:+Images to edit or use as references, as the description says:$names
+}Do not do anything else. When the image is generated, reply with: done
+Image description:" ;;
+esac
+printf '%s\n\n%s\n' "$intro" "$( [ "$mode" = image ] || echo 'Request:')
+$prompt" > "$tmp/prompt"
+run_dir="$PWD"; [ "$mode" != image ] || run_dir="$tmp"
+(cd "$run_dir" && timeout -k 10 "$timeout_s" gemini -p "Answer the request above." "${args[@]}" < "$tmp/prompt" > "$tmp/out" 2> "$tmp/err")
+rc=$?
+fail() { [ "$rc" != 124 ] || echo "ask-gemini: timed out after ${timeout_s}s" >&2; tail -20 "$tmp/err" >&2; }
+
+if [ "$mode" = image ]; then
+  src="$(ls -t "$tmp"/nanobanana-output/* 2>/dev/null | head -1)"
+  if [ -z "$src" ]; then fail; tail -5 "$tmp/out" >&2; die "$([ "$rc" = 0 ] && echo 1 || echo "$rc")" "no image produced"; fi
+  mv "$src" "$out" && echo "$out"
+  exit 0
+fi
+[ "$rc" = 0 ] || { fail; [ -s "$tmp/out" ] || exit "$rc"; }
+head -c "$max" "$tmp/out"
+[ "$(wc -c < "$tmp/out")" -le "$max" ] || printf '\n[ask-gemini: answer cut at %s bytes; ask for a shorter answer]\n' "$max"
+exit "$rc"

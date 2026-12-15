@@ -1,0 +1,28 @@
+{
+  "security": { "auth": { "selectedType": "oauth-personal" } },
+  "general": { "enableAutoUpdate": false, "enableAutoUpdateNotification": false },
+  "hooksConfig": { "enabled": true, "notifications": false },
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "name": "agent-hub-guard",
+            "command": "/usr/local/lib/agent-hub/hooks/cli-guard gemini",
+            "timeout": 10000
+          }
+        ]
+      }
+    ]
+  },
+  "mcpServers": {
+    "nanobanana": {
+      "command": "node",
+      "args": ["/opt/nanobanana/mcp-server/dist/index.js"],
+      "env": { "NANOBANANA_API_KEY": "${NANOBANANA_API_KEY}" },
+      "timeout": 180000
+    }
+  }
+}

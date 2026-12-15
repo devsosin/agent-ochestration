@@ -12,8 +12,10 @@ mac-agent/
 ├── image/                   # Agent image: Dockerfile (targets base, web, rust, rust-web) + files copied into it
 │   ├── managed-settings.json  # default managed settings; bin/proj copies it per project (harness switch AGENT_HUB_HARNESS)
 │   ├── settings/            # permission + hook profiles: common.json + one team file (dev, marketing), merged per project
-│   ├── hooks/               # guard (.env, folder, settings, secrets, merge gate) and worklog hooks → /usr/local/lib/agent-hub/hooks
+│   ├── hooks/               # guard (.env, folder, settings, secrets, merge gate), cli-guard (Gemini/Codex calls → guard), worklog → /usr/local/lib/agent-hub/hooks
 │   ├── agent-run            # loads token secrets, then execs claude with mcp.json
+│   ├── ask-gemini, ask-codex  # headless helper CLIs (read-only research/exploration; codex --write, --image)
+│   ├── gemini-settings.json, gemini-*policy.toml, codex-requirements.toml  # CLI system config: logins, guard hooks, NanoBanana MCP, tool policies
 │   ├── plugin-dirs          # harness + local-source plugins → agent-run --plugin-dir (no plugin cache)
 │   ├── mcp.json             # imagegen MCP at host.docker.internal:7801; mcp-web.json adds playwright (web, rust-web)
 │   ├── install-web          # Playwright MCP + Chromium + Korean fonts (web layer)
@@ -27,8 +29,9 @@ mac-agent/
 ├── tests/proj.test.sh       # unit checks for bin/proj helpers
 ├── tests/imagegen.test.sh   # imagegen server against a fake codex
 ├── tests/hooks.test.sh      # agent hooks against fake hook input
+├── tests/ask.test.sh        # ask-gemini / ask-codex / proj ask against fake CLIs
 ├── tests/dockerproxy_test.py  # proxy rules against a fake daemon
-└── docs/                    # Korean, compact: architecture, decisions, accounts, proj, setup-macmini
+└── docs/                    # Korean, compact: architecture, decisions, accounts, proj, setup-macmini, cli-auth-setup
 ```
 
 Runtime state lives outside the repo (never commit it):
@@ -36,10 +39,11 @@ Runtime state lives outside the repo (never commit it):
 | Path (host) | Contents |
 |---|---|
 | `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `DEFAULT_ACCOUNT`, `MAX_TASKS` |
-| `~/.agent-hub/accounts/<alias>/` | `claude.token`, `gh.token`, `git.env` — secrets, mode 700/600 |
+| `~/.agent-hub/accounts/<alias>/` | `claude.token`, `gh.token`, `git.env` — secrets, mode 700/600; `gemini/`, `codex/` — that account's helper-CLI OAuth logins (`proj account login`), mounted writable at `~/.gemini`, `~/.codex`; `nanobanana.key` (compose secret, empty when unset) |
 | `~/.agent-hub/projects/<name>.env` | compose variables for one project |
 | `~/.agent-hub/projects/<name>.managed-settings.json` | that project's plugins (`env.AGENT_HUB_PLUGINS`, remote sources in `enabledPlugins`) + `env` (`proj plugin`) + profile rules (`proj profile`), mounted read-only at `/etc/claude-code/managed-settings.json` |
 | `~/.agent-hub/plugins/<marketplace>/` | plugin marketplace clones (`proj plugin source add`), mounted read-only at `/opt/plugins` |
+| `~/.agent-hub/tasks/<name>/asks/<id>/`, `ask.log` | `proj ask` calls: `prompt.txt`, `answer.md`, generated images (container: `/var/agent-hub/tasks/asks/<id>/`) |
 | `~/.agent-hub/tasks/<name>/<id>/` | `prompt.txt`, `log.jsonl`, `meta`, `pid`, `exit` (mounted at `/var/agent-hub/tasks` in that project's container), `transcript.md` (built on the host, `proj transcript`) |
 | `~/.agent-hub/sessions/<name>/` | Claude Code session files of that project's container (bind mount of `/home/node/.claude/projects`), source of `transcript.md` |
 | `~/.agent-hub/usage/<alias>.jsonl` | latest rate-limit probe result per account (`proj usage --refresh`) |
@@ -77,6 +81,7 @@ Runtime state lives outside the repo (never commit it):
 bash tests/proj.test.sh                 # helper unit checks
 bash tests/imagegen.test.sh             # imagegen MCP server (fake codex)
 bash tests/hooks.test.sh                # agent hooks (guard, worklog)
+bash tests/ask.test.sh                  # ask-gemini / ask-codex / proj ask (fake CLIs)
 python3 tests/dockerproxy_test.py       # Docker proxy rules (fake daemon)
 bin/proj build                          # builds agent-hub:base, web, rust, rust-web, dockerproxy
 ```

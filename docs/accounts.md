@@ -10,6 +10,8 @@
 | 호스트 CLI (통합 에이전트) | 정식 로그인 | `CLAUDE_CONFIG_DIR=~/.claude-<alias>` | 전부. Remote Control은 정식 로그인만 가능 |
 | Claude 데스크톱 앱 | 앱 로그인 | `~/workspace/claude.sh -u <alias>` 프로필 | 데스크톱 세션 |
 | git / gh (컨테이너) | fine-grained GitHub 토큰, 계정당 하나 | `accounts/<alias>/gh.token` | 토큰에 허용한 저장소만 |
+| Gemini CLI / Codex CLI (컨테이너 헬퍼) | Google 로그인 / ChatGPT 로그인 (OAuth) | `accounts/<alias>/gemini/`, `codex/` (`proj account login`) | `ask-gemini`·`ask-codex` ([cli-auth-setup.md](cli-auth-setup.md)) |
+| NanoBanana (Gemini 이미지) | Gemini API 키 (AI Studio) | `accounts/<alias>/nanobanana.key` (`proj account login <alias> nanobanana`) | `ask-gemini --image`, `--write` 안의 이미지 생성 |
 | gh (호스트, 메인 에이전트) | `gh auth login` | 호스트 키체인 | 저장소 생성(`proj new --create`) 등 관리 작업 |
 
 ## GitHub 토큰 (컨테이너용)

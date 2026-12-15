@@ -24,6 +24,7 @@
       "Bash(proj knowledge status*)",
       "Bash(proj knowledge update*)",
       "Bash(proj actions*)",
+      "Bash(proj ask*)",
       "Bash(git -C * log*)",
       "Bash(git -C * diff*)",
       "Bash(git -C * status*)",
@@ -50,6 +51,7 @@
     "deny": [
       "Read(~/.agent-hub/accounts/**)",
       "Bash(proj account add*)",
+      "Bash(proj account login*)",
       "Bash(docker*)",
       "Bash(echo y*)",
       "Bash(yes*)",
