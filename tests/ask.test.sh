@@ -36,6 +36,15 @@ export PATH="$t/bin:$PATH"
 G="$root/image/ask-gemini" C="$root/image/ask-codex"
 cd "$t/work"
 
+# Gemini system settings check (stat faked: this also runs on macOS, whose stat differs from the container's).
+mkdir -p "$t/sys"; echo '{}' > "$t/sys/settings.json"; export GEMINI_CLI_SYSTEM_SETTINGS_PATH="$t/sys/settings.json"
+printf '#!/bin/sh\necho "${FAKE_STAT:-0 644}"\n' > "$t/bin/stat"; chmod +x "$t/bin/stat"
+check "gemini refuses group-writable system settings" 5 "$(FAKE_STAT='0 664' "$G" hi 2>/dev/null; echo $?)"
+check "gemini refuses system settings not owned by root" 5 "$(FAKE_STAT='501 644' "$G" hi 2>/dev/null; echo $?)"
+check "gemini says why" "Gemini would skip" "$(FAKE_STAT='0 664' "$G" hi 2>&1 | grep -o 'Gemini would skip')"
+check "secure system settings pass the check (then: no login)" 3 "$("$G" hi 2>/dev/null; echo $?)"
+rm "$t/bin/stat"; export ASK_GEMINI_SKIP_SYSTEM_CHECK=1
+
 # Not logged in: clear message, no run.
 check "gemini without login exits 3" 3 "$("$G" hi 2>/dev/null; echo $?)"
 check "codex without login exits 3"  3 "$("$C" hi 2>/dev/null; echo $?)"
@@ -225,6 +234,10 @@ check "usage: gemini refreshed login first" list "$(cat "$ARGS.gemini-list" 2>/d
 check "usage: gemini plan"         "Gemini Code Assist" "$(printf '%s' "$gm" | jq -r .plan)"
 check "usage: gemini tighter bucket per model" "2.5-pro 0.5" "$(printf '%s' "$gm" | jq -r '.windows[0] | "\(.name) \(.used)"')"
 check "usage: gemini models listed" 2 "$(printf '%s' "$gm" | jq '.windows | length')"
+rm -f "$ARGS.gemini-list"
+echo "{\"access_token\":\"at-1\",\"expiry_date\":$(( ($(date +%s) + 3600) * 1000 ))}" > "$HOME/.gemini/oauth_creds.json"
+check "usage: valid token skips the slow Gemini CLI start" "2.5-pro 0.5" "$("$U" gemini 2>/dev/null | jq -r '.windows[0] | "\(.name) \(.used)"')"
+check "usage: gemini CLI not started" no "$([ -f "$ARGS.gemini-list" ] && echo yes || echo no)"
 echo '{"access_token":"wrong"}' > "$HOME/.gemini/oauth_creds.json"
 check "usage: gemini auth error reported" "loadCodeAssist: HTTP 401" "$("$U" gemini 2>/dev/null | jq -r .error)"
 rm "$HOME/.codex/auth.json"

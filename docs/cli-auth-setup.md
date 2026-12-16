@@ -43,6 +43,7 @@ proj account login sosin nanobanana   # AI Studio API 키 입력 (호스트에�
 - 줄임: `proj account login <alias> codex|gemini` = 그 계정이 쓰는 헬퍼 계정(없으면 `<alias>`)에 로그인 + 연결.
 
 - Codex device code 로그인이 막혀 있으면 ChatGPT 설정 → 보안에서 켠다.
+- Gemini가 로그인 뒤 "Enter Gemini API Key"를 띄우면: 이미지의 시스템 설정(`/etc/gemini-cli/settings.json`)이 무시된 것. Gemini는 root 소유가 아니거나 group·other 쓰기가 가능한 시스템 설정을 경고 없이 건너뛰고(그룹 쓰기 가능한 checkout으로 빌드한 이미지), 그러면 로그인 방식·guard 훅·NanoBanana가 모두 빠진다. Esc로 나가 `proj build` 후 다시 로그인. 지금은 이미지가 모드를 고정하고, `proj helper login gemini`가 먼저 확인하며, 헬퍼 계정 폴더의 `settings.json`에도 Google 로그인을 적는다. 시스템 설정은 `enforcedType`으로 Google 로그인만 허용
 - NanoBanana 키: aistudio.google.com/apikey. 이미지 모델은 보통 결제 연결이 필요하다.
 - 같은 헬퍼 계정에 다시 로그인하면 실행 중인 컨테이너도 다음 호출부터 쓴다(재생성 불필요). 연결을 바꾸면(`helper use`) 마운트가 바뀌므로 컨테이너를 다시 만든다.
 - 공유한 헬퍼 계정은 한도도 함께 쓴다. 여러 컨테이너가 동시에 토큰을 갱신하면 드물게 다시 로그인해야 할 수 있다.
@@ -60,7 +61,7 @@ proj account login sosin nanobanana   # AI Studio API 키 입력 (호스트에�
 | `ask-codex --image <out.png> [--ref <img>]… <설명>` | GPT 이미지 생성만(셸·파일 읽기 끔) → `<out>` | 300초 |
 | `ask-codex --task [--last <file>] [--resume <thread>]` | `proj task --codex` 전용: Codex가 작업 에이전트. 전체 권한, 지시 그대로, JSON 이벤트를 stdout으로, 마지막 답은 `--last`. 스레드를 남겨 `--resume`으로 이어감 ([proj.md](proj.md) "Codex 작업") | 3600초 |
 
-공통: 답 12 KB에서 자름(`--max-bytes`, `ASK_MAX_BYTES`), `--timeout`, `--model`. 종료 코드: 2 사용법, 3 로그인·키 없음, 4 샌드박스 없음, 124 시간 초과.
+공통: 답 12 KB에서 자름(`--max-bytes`, `ASK_MAX_BYTES`), `--timeout`, `--model`. 종료 코드: 2 사용법, 3 로그인·키 없음, 4 샌드박스 없음, 5 Gemini 시스템 설정이 무시될 상태(guard 훅 없이 돌지 않도록 거부 → `proj build`), 124 시간 초과.
 
 결과 받기: 읽기 전용 답은 stdout(`proj ask`가 허브에 출력하고 `answer.md`로 보관). 파일로 남길 조사 결과는 작업 안에서 `--write`로 저장, 이미지는 `--image` 경로.
 
@@ -68,12 +69,12 @@ proj account login sosin nanobanana   # AI Studio API 키 입력 (호스트에�
 
 ## 사용량
 
-`proj usage --refresh`가 로그인된 헬퍼 계정마다 `agent-usage`를 그 폴더만 마운트한 임시 컨테이너에서 실행(모델 호출 없음), `proj usage`·`proj helper ls`가 헬퍼 계정별로 보여 줌. 결과 `~/.agent-hub/usage/helpers/<tool>.<이름>.jsonl`.
+`proj usage --refresh`가 로그인된 헬퍼 계정마다 `agent-usage`를 그 폴더만 마운트한 임시 컨테이너에서 실행(모델 호출 없음, Claude 확인과 함께 모두 동시에), `proj usage`·`proj helper ls`가 헬퍼 계정별로 보여 줌. 결과 `~/.agent-hub/usage/helpers/<tool>.<이름>.jsonl`.
 
 | CLI | 읽는 곳 | 표시 |
 |---|---|---|
 | Codex | `codex app-server`의 `account/rateLimits/read` (ChatGPT 플랜) | `codex (plus)  5h 12% (until …)  7d 40%` |
-| Gemini | `gemini --list-models`로 로그인 갱신 후 Code Assist `loadCodeAssist`·`retrieveUserQuota` (Gemini CLI가 쓰는 API) | 모델별 사용률, 많이 쓴 3개 |
+| Gemini | 접근 토큰이 5분 안에 만료될 때만 `gemini --list-models`로 갱신(느린 부분), 그다음 Code Assist `loadCodeAssist`·`retrieveUserQuota` (Gemini CLI가 쓰는 API) | 모델별 사용률, 많이 쓴 3개 |
 
 NanoBanana(API 키)는 한도 API가 없어 표시하지 않음(AI Studio에서 확인). Gemini의 quota API는 공개 문서가 없는 내부 API라 바뀌면 `error:`로 보인다.
 

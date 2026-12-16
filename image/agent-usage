@@ -50,11 +50,16 @@ function codex() {
 async function gemini() {
   const creds = path.join(os.homedir(), '.gemini', 'oauth_creds.json');
   if (!fs.existsSync(creds)) return out({ tool: 'gemini', error: 'not logged in' });
-  // Refreshes and saves the access token when it has expired; lists models without a model request.
-  spawnSync('gemini', ['--list-models', '-o', 'json'], { stdio: 'ignore', timeout: 60000,
-    cwd: os.tmpdir(), env: { ...process.env, GEMINI_CLI_TRUST_WORKSPACE: 'true' } });
-  let token;
-  try { token = JSON.parse(fs.readFileSync(creds, 'utf8')).access_token; } catch { /* below */ }
+  const read = () => { try { return JSON.parse(fs.readFileSync(creds, 'utf8')); } catch { return {}; } };
+  let c = read();
+  // Starting Gemini CLI is the slow part: only when the access token expires within 5 minutes. It refreshes and saves
+  // the token (listing models makes no model request).
+  if (!c.access_token || !(c.expiry_date > Date.now() + 300000)) {
+    spawnSync('gemini', ['--list-models', '-o', 'json'], { stdio: 'ignore', timeout: 60000,
+      cwd: os.tmpdir(), env: { ...process.env, GEMINI_CLI_TRUST_WORKSPACE: 'true' } });
+    c = read();
+  }
+  const token = c.access_token;
   if (!token) return out({ tool: 'gemini', error: 'no access token (proj helper login gemini <name>)' });
   const call = async (method, body) => {
     const r = await fetch(`${process.env.AGENT_USAGE_GEMINI_API || 'https://cloudcode-pa.googleapis.com/v1internal'}:${method}`, {
