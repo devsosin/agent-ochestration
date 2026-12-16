@@ -1,9 +1,8 @@
 #!/bin/sh
-# Before-tool hook for the helper CLIs (ask-gemini, ask-codex): the same rules as Claude's guard, plus the
-# deny rules Claude gets from settings (secrets, keys, the CLIs' own logins and settings).
-#   cli-guard gemini   Gemini CLI BeforeTool (/etc/gemini-cli/settings.json)
+# Before-tool hook for the helper CLI (ask-codex): the same rules as Claude's guard, plus the deny rules Claude gets
+# from settings (secrets, keys, the CLI's own login and settings).
 #   cli-guard codex    Codex CLI PreToolUse (/etc/codex/requirements.toml, managed: user/project hooks are ignored)
-# Both send {tool_name, tool_input, cwd} on stdin and block on exit 2 with the reason on stderr, like Claude.
+# Codex sends {tool_name, tool_input, cwd} on stdin and blocks on exit 2 with the reason on stderr, like Claude.
 # Each call is rewritten into Claude's tool names and fed to ./guard, once per file a call touches.
 # Shortcut like guard: string matching on commands. The account's GitHub token is not in the CLIs' environment.
 in="$(cat)"
@@ -24,30 +23,19 @@ calls="$(printf '%s' "$in" | jq -r --arg cli "$cli" '
       ($i.command // "" | split("\n")[] | capture("^\\*\\*\\* (?:(?:Add|Update|Delete) File|Move to): (?<p>.+)$")? | .p)
       | row("Write"; "file_path"; .)
     else empty end
-  else
-    if $t == "run_shell_command" then row("Bash"; "command"; $i.command)
-    elif $t == "write_file" then row("Write"; "file_path"; $i.file_path)
-    elif $t == "replace" then row("Edit"; "file_path"; $i.file_path)
-    elif $t == "read_file" then row("Read"; "file_path"; $i.file_path // $i.absolute_path)
-    elif $t == "read_many_files" then ($i.paths // $i.include // [])[] | row("Read"; "file_path"; .)
-    elif $t == "list_directory" then row("Read"; "file_path"; $i.dir_path // $i.path)
-    elif $t == "glob" then row("Glob"; "pattern"; $i.pattern)
-    elif $t == "grep_search" or $t == "search_file_content" then
-      row("Grep"; "pattern"; $i.pattern), row("Grep"; "path"; $i.dir_path // $i.path), row("Grep"; "glob"; $i.include)
-    else empty end
-  end' 2>/dev/null)" || block "could not check this $tool call (cli-guard); report it."
+  else empty end' 2>/dev/null)" || block "could not check this $tool call (cli-guard); report it."
 [ -n "$calls" ] || exit 0
 
-# Secrets Claude never reads: mounted tokens, key files, the CLIs' logins. Their own settings and hooks stay as built.
-secret='/run/secrets|(^|[^[:alnum:]_.-])[^[:space:]]*\.(pem|key)([^[:alnum:]_]|$)|oauth_creds\.json|google_accounts\.json|\.codex/auth\.json|\.agent-hub/accounts'
-conf='\.gemini/settings\.json|\.codex/(config|requirements|managed_config)\.toml|\.codex/hooks\.json|/etc/(gemini-cli|codex)/'
+# Secrets Claude never reads: mounted tokens, key files, the CLI's login. Its own settings and hooks stay as built.
+secret='/run/secrets|(^|[^[:alnum:]_.-])[^[:space:]]*\.(pem|key)([^[:alnum:]_]|$)|\.codex/auth\.json|\.agent-hub/accounts'
+conf='\.codex/(config|requirements|managed_config)\.toml|\.codex/hooks\.json|/etc/codex/'
 writer='>|sed[[:space:]]+-i|perl[[:space:]]+-[a-z]*i|(^|[^[:alnum:]_-])(tee|mv|cp|rm|truncate|ln|install|dd)([^[:alnum:]_-]|$)'
 printf '%s\n' "$calls" | while IFS="$(printf '\t')" read -r t f v; do
-  if printf '%s\n' "$v" | grep -qE "$secret"; then block "secrets stay out of helper CLIs (tokens, key files, logins)."; fi
+  if printf '%s\n' "$v" | grep -qE "$secret"; then block "secrets stay out of the helper CLI (tokens, key files, logins)."; fi
   case "$t" in
-    Write|Edit) printf '%s\n' "$v" | grep -qE "$conf" && block "the helper CLIs' settings and hooks are fixed in the image." ;;
+    Write|Edit) printf '%s\n' "$v" | grep -qE "$conf" && block "the helper CLI's settings and hooks are fixed in the image." ;;
     Bash) printf '%s\n' "$v" | grep -qE "$conf" && printf '%s\n' "$v" | grep -qE "$writer" \
-            && block "the helper CLIs' settings and hooks are fixed in the image." ;;
+            && block "the helper CLI's settings and hooks are fixed in the image." ;;
   esac
   jq -nc --arg t "$t" --arg f "$f" --arg v "$v" --arg c "$cwd" '{tool_name: $t, tool_input: {($f): $v}, cwd: $c}' \
     | "$guard" || exit $?

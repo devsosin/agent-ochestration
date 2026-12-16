@@ -63,11 +63,10 @@ dc() { # dc <name> <compose args...>
   ensure_settings "$name"; mkdir -p "$PLUGINS_DIR"   # missing bind sources would become empty directories
   # Claude Code's session files (bind-mounted ~/.claude/projects) for transcript.md; made here so Docker does not create it.
   export SESSIONS_DIR="$HUB/sessions/$name"; mkdir -p "$SESSIONS_DIR"
-  # The Codex / Gemini helper accounts the project's Claude account uses (proj helper), bind-mounted writable at
-  # ~/.codex and ~/.gemini; made here so Docker does not. The NanoBanana key stays with the Claude account.
-  local acct; acct="$(project_var "$name" ACCOUNT_DIR)"
-  export CODEX_DIR GEMINI_DIR; CODEX_DIR="$(helper_mount "$name" codex)"; GEMINI_DIR="$(helper_mount "$name" gemini)"
-  ( umask 077; mkdir -p "$CODEX_DIR" "$GEMINI_DIR"; [ -z "$acct" ] || [ -f "$acct/nanobanana.key" ] || : > "$acct/nanobanana.key" )
+  # The Codex helper account the project's Claude account uses (proj helper), bind-mounted writable at ~/.codex;
+  # made here so Docker does not.
+  export CODEX_DIR; CODEX_DIR="$(helper_mount "$name" codex)"
+  ( umask 077; mkdir -p "$CODEX_DIR" )
   local refs rc=0; refs="$(refs_override "$name")"   # read-only reference repos (proj ref), if any
   # The knowledge secret must exist even while knowledge is off (empty token).
   export KNOWLEDGE_TOKEN_FILE; KNOWLEDGE_TOKEN_FILE="$(knowledge_token_file "$name")"
@@ -110,7 +109,7 @@ cmd_account() {
     ls) account_ls ;;
     use) account_use "$@" ;;
     login) account_login "$@" ;;
-    *) die "usage: proj account add <alias> | ls | use <project> <alias> | login <alias> nanobanana|codex|gemini|status" ;;
+    *) die "usage: proj account add <alias> | ls | use <project> <alias> | login <alias> codex|status" ;;
   esac
 }
 
@@ -149,44 +148,30 @@ account_add() {
   echo "saved account '$alias'. Running projects pick up new tokens on the next task."
 }
 
-account_login() { # proj account login <alias> nanobanana|codex|gemini|status (user only)
-  # codex|gemini: shortcut for proj helper login <tool> <the account's helper, else <alias>> + proj helper use.
-  local alias="${1:-}" tool="${2:-status}" dir key h
-  local use="usage: proj account login <alias> nanobanana|codex|gemini|status"
+account_login() { # proj account login <alias> codex|status (user only)
+  # codex: shortcut for proj helper login codex <the account's helper, else <alias>> + proj helper use.
+  local alias="${1:-}" tool="${2:-status}" h
+  local use="usage: proj account login <alias> codex|status"
   valid_name "$alias" && [ -d "$(account_dir "$alias")" ] || die "$use (proj account ls)"
-  dir="$(account_dir "$alias")"
-  ( umask 077; [ -f "$dir/nanobanana.key" ] || : > "$dir/nanobanana.key" )
   case "$tool" in
-    status) printf 'codex=%s gemini=%s nanobanana=%s\n' "$(helper_label "$alias" codex)" "$(helper_label "$alias" gemini)" \
-              "$([ -s "$dir/nanobanana.key" ] && echo yes || echo no)"; return ;;
-    codex|gemini)
+    status) printf 'codex=%s\n' "$(helper_label "$alias" codex)"; return ;;
+    codex)
       h="$(helper_link "$alias" "$tool")"; h="${h:-$alias}"
       helper_login "$tool" "$h"
       [ "$(helper_link "$alias" "$tool")" = "$h" ] || helper_use "$alias" "$tool" "$h" ;;
-    nanobanana)
-      # NanoBanana takes only an API key (Google AI Studio, billing on for image models), not the Google login.
-      read -rsp "Gemini API key for NanoBanana (aistudio.google.com/apikey; empty removes it): " key; echo
-      if [ -n "$key" ]; then
-        echo "checking the key with one model list request..."
-        # The key goes to curl on stdin, not the command line.
-        printf 'header = "x-goog-api-key: %s"\n' "$key" | curl -fsS -m 20 -K - -o /dev/null \
-          "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1" || die "Google rejected the key; nothing saved"
-      fi
-      ( umask 077; printf '%s' "$key" > "$dir/nanobanana.key" )   # in place: running containers read it at the next call
-      echo "nanobanana for '$alias': $([ -s "$dir/nanobanana.key" ] && echo yes || echo no)" ;;
     *) die "$use" ;;
   esac
 }
 
-# --- helper accounts (Codex / Gemini logins) -----------------------------------
-# A helper account is one ChatGPT (Codex) or Google (Gemini) login: $HUB/helpers/<tool>/<name>/, the CLI's home
-# folder (~/.codex, ~/.gemini). Listed apart from Claude accounts; each Claude account uses at most one per tool
-# (accounts/<alias>/helpers: codex=<name>, gemini=<name>), and several Claude accounts may share one. The login is
-# one file that the CLI refreshes in place, so it is shared by mounting the same folder, never by copying it.
+# --- helper accounts (Codex logins) --------------------------------------------
+# A helper account is one ChatGPT (Codex) login: $HUB/helpers/<tool>/<name>/, the CLI's home folder (~/.codex).
+# Listed apart from Claude accounts; each Claude account uses at most one per tool (accounts/<alias>/helpers:
+# codex=<name>), and several Claude accounts may share one. The login is one file that the CLI refreshes in place, so
+# it is shared by mounting the same folder, never by copying it. Codex is the only tool (Gemini was removed).
 
-HELPER_TOOLS="codex gemini"
+HELPER_TOOLS="codex"
 helper_dir() { printf '%s/helpers/%s/%s' "$HUB" "$1" "$2"; }   # helper_dir <tool> <name>
-valid_tool() { case "$1" in codex|gemini) return 0 ;; *) return 1 ;; esac; }
+valid_tool() { [ "$1" = codex ]; }
 helper_link() { # helper_link <alias> <tool>: the helper account the Claude account uses, empty for none
   local f; f="$(account_dir "$1")/helpers"
   [ ! -f "$f" ] || sed -n "s/^$2=//p" "$f" | tail -1
@@ -197,10 +182,7 @@ helper_set_link() { # helper_set_link <alias> <tool> <name|"">
 }
 helper_state() { # helper_state <tool> <name>: yes when the CLI's credential file is there
   local d; d="$(helper_dir "$1" "$2")"
-  case "$1" in
-    codex) [ -s "$d/auth.json" ] ;;
-    gemini) [ -s "$d/oauth_creds.json" ] ;;
-  esac && echo yes || echo no
+  [ -s "$d/auth.json" ] && echo yes || echo no
 }
 helper_names() { # helper_names <tool>: helper accounts of one tool, one per line
   local d
@@ -230,7 +212,7 @@ helper_need() { # helper_need <project> <tool>: dies unless the project's accoun
   [ "$(helper_state "$2" "$h")" = yes ] || die "$2 account $h is not logged in: proj helper login $2 $h (in a terminal)"
 }
 
-helpers_migrate() { # logins kept in accounts/<alias>/codex|gemini (before helper accounts) become helper accounts <alias>
+helpers_migrate() { # logins kept in accounts/<alias>/codex (before helper accounts) become helper accounts <alias>
   local d a t moved="" accts=""
   for d in "$HUB"/accounts/*/; do
     [ -d "$d" ] || continue
@@ -246,7 +228,7 @@ helpers_migrate() { # logins kept in accounts/<alias>/codex|gemini (before helpe
     done
   done
   [ -n "$moved" ] || return 0
-  echo "proj: moved Codex/Gemini logins to helper accounts:$moved (proj helper ls)" >&2
+  echo "proj: moved Codex logins to helper accounts:$moved (proj helper ls)" >&2
   for a in $accts; do remount_account "$a" >&2; done
 }
 
@@ -254,11 +236,11 @@ cmd_helper() {
   local sub="${1:-ls}"; shift || true
   case "$sub" in
     ls) helper_ls ;;
-    login) valid_tool "${1:-}" && valid_name "${2:-}" || die "usage: proj helper login codex|gemini <name>"; helper_login "$1" "$2" ;;
+    login) valid_tool "${1:-}" && valid_name "${2:-}" || die "usage: proj helper login codex <name>"; helper_login "$1" "$2" ;;
     logout) helper_logout "$@" ;;
     rm) helper_rm "$@" ;;
     use) helper_use "$@" ;;
-    *) die "usage: proj helper ls | login codex|gemini <name> | logout codex|gemini <name> | rm codex|gemini <name> | use <alias> codex|gemini <name>|-" ;;
+    *) die "usage: proj helper ls | login codex <name> | logout codex <name> | rm codex <name> | use <alias> codex <name>|-" ;;
   esac
 }
 
@@ -280,46 +262,27 @@ helper_login() { # helper_login <tool> <name>: signs the helper account in, in a
   dir="$(helper_dir "$t" "$h")"
   docker image inspect "$img" >/dev/null 2>&1 || die "$img is missing: proj build"
   ( umask 077; mkdir -p "$dir" )
-  # Only this login folder is mounted: the login never touches the host's ~/.codex (imagegen's) or ~/.gemini.
-  if [ "$t" = codex ]; then
-    echo "Open the URL, sign in to ChatGPT for '$h' and enter the code (device code login must be allowed in ChatGPT settings)."
-    docker run --rm -it -v "$dir:/home/node/.codex" "$img" codex login --device-auth
-  else
-    # Gemini skips system settings that are group/other-writable (an image built from such a checkout): then it has
-    # no login method and asks for an API key. The image must be fixed first (proj build).
-    local st
-    st="$(docker run --rm "$img" stat -c '%u %a' /etc/gemini-cli /etc/gemini-cli/settings.json 2>/dev/null | tr '\n' ' ')"
-    case "$st" in "0 "*[0145][0145]" 0 "*[0145][0145]" ") ;;
-      *) die "$img's Gemini system settings would be skipped (owner/mode: ${st:-unknown}); run proj build, then try again" ;; esac
-    # The login method also in the account's own settings: Google login, never an API key (e.g. one picked by mistake).
-    ( umask 077; f="$dir/settings.json"; [ -s "$f" ] || echo '{}' > "$f"
-      jq '.security.auth.selectedType = "oauth-personal"' "$f" > "$f.tmp" && mv "$f.tmp" "$f" ) \
-      || die "could not write $(tilde "$dir")/settings.json"
-    echo "Open the URL, sign in for '$h' with Google, paste the code back; when the prompt appears, type /quit."
-    docker run --rm -it -e NO_BROWSER=true -w /home/node -v "$dir:/home/node/.gemini" "$img" gemini
-  fi
+  # Only this login folder is mounted: the login never touches the host's ~/.codex (imagegen's).
+  echo "Open the URL, sign in to ChatGPT for '$h' and enter the code (device code login must be allowed in ChatGPT settings)."
+  docker run --rm -it -v "$dir:/home/node/.codex" "$img" codex login --device-auth
   echo "$t account '$h': login=$(helper_state "$t" "$h"); used by: $(helper_users "$t" "$h" | sed 's/^$/none (proj helper use <alias> '"$t $h"')/')"
 }
 
 helper_logout() { # helper_logout <tool> <name>: removes the login, keeps the account and who uses it
   local t="${1:-}" h="${2:-}" dir
-  valid_tool "$t" && valid_name "$h" && [ -d "$(helper_dir "$t" "$h")" ] || die "usage: proj helper logout codex|gemini <name> (proj helper ls)"
+  valid_tool "$t" && valid_name "$h" && [ -d "$(helper_dir "$t" "$h")" ] || die "usage: proj helper logout codex <name> (proj helper ls)"
   dir="$(helper_dir "$t" "$h")"
-  if [ "$t" = codex ]; then
-    # codex logout also revokes the token at OpenAI; the file goes in any case.
-    ! docker image inspect agent-hub:base >/dev/null 2>&1 \
-      || docker run --rm -v "$dir:/home/node/.codex" agent-hub:base codex logout >/dev/null 2>&1 || true
-    rm -f "$dir/auth.json"
-  else
-    rm -f "$dir/oauth_creds.json" "$dir/google_accounts.json"
-  fi
+  # codex logout also revokes the token at OpenAI; the file goes in any case.
+  ! docker image inspect agent-hub:base >/dev/null 2>&1 \
+    || docker run --rm -v "$dir:/home/node/.codex" agent-hub:base codex logout >/dev/null 2>&1 || true
+  rm -f "$dir/auth.json"
   rm -f "$HUB/usage/helpers/$t.$h.jsonl"
   echo "$t account '$h' logged out (still used by: $(helper_users "$t" "$h" | sed 's/^$/-/')). Sign in again: proj helper login $t $h"
 }
 
 helper_rm() { # helper_rm <tool> <name>: deletes a helper account no Claude account uses
   local t="${1:-}" h="${2:-}" u
-  valid_tool "$t" && valid_name "$h" && [ -d "$(helper_dir "$t" "$h")" ] || die "usage: proj helper rm codex|gemini <name> (proj helper ls)"
+  valid_tool "$t" && valid_name "$h" && [ -d "$(helper_dir "$t" "$h")" ] || die "usage: proj helper rm codex <name> (proj helper ls)"
   u="$(helper_users "$t" "$h")"
   [ -z "$u" ] || die "$t account $h is used by: $u. First: proj helper use <alias> $t <other>|-"
   [ "$(helper_state "$t" "$h")" = no ] || helper_logout "$t" "$h" >/dev/null
@@ -329,7 +292,7 @@ helper_rm() { # helper_rm <tool> <name>: deletes a helper account no Claude acco
 
 helper_use() { # helper_use <alias> <tool> <name>|-: which helper account a Claude account uses; recreates idle projects
   local a="${1:-}" t="${2:-}" h="${3:-}"
-  local use="usage: proj helper use <alias> codex|gemini <name>|-"
+  local use="usage: proj helper use <alias> codex <name>|-"
   valid_name "$a" && [ -d "$(account_dir "$a")" ] && valid_tool "$t" && [ -n "$h" ] || die "$use"
   if [ "$h" = - ]; then h=""; else
     valid_name "$h" || die "$use"
@@ -373,10 +336,10 @@ account_ls() {
   for d in "$HUB"/accounts/*/; do
     [ -d "$d" ] || continue
     a="$(basename "$d")"
-    printf '%-12s claude=%s github=%s codex=%s gemini=%s nanobanana=%s  %s%s\n' "$a" \
+    printf '%-12s claude=%s github=%s codex=%s  %s%s\n' "$a" \
       "$([ -s "$d/claude.token" ] && echo yes || echo no)" \
       "$([ -s "$d/gh.token" ] && echo yes || echo no)" \
-      "$(helper_label "$a" codex)" "$(helper_label "$a" gemini)" "$([ -s "$d/nanobanana.key" ] && echo yes || echo no)" \
+      "$(helper_label "$a" codex)" \
       "$(usage_line "$a")" \
       "$([ "$a" = "$DEFAULT_ACCOUNT" ] && echo '  (default)' || true)"
   done
@@ -1308,7 +1271,7 @@ helper_usage_refresh() { # helper_usage_refresh <tool> <name>: the helper accoun
   local t="$1" h="$2" f img=agent-hub:base err
   f="$(helper_usage_file "$t" "$h")"; mkdir -p "$(dirname "$f")"
   [ "$(helper_state "$t" "$h")" = yes ] || { rm -f "$f"; return 0; }
-  # A throwaway container with only this login, like proj helper login (Gemini may refresh its token there).
+  # A throwaway container with only this login, like proj helper login.
   if docker image inspect "$img" >/dev/null 2>&1; then
     docker run --rm -v "$(helper_dir "$t" "$h"):/home/node/.$t" "$img" agent-usage "$t" > "$f.tmp" 2> "$f.err" || true
   else
@@ -1330,7 +1293,7 @@ helper_usage_line() { # helper_usage_line <tool> <name>: "(plus)  5h 12% (until 
     [ "$(helper_state "$1" "$2")" = no ] || echo "not checked yet (proj usage --refresh)"
     return 0
   fi
-  # Windows past their reset count as 0, like Claude's; Gemini shows its three most used models.
+  # Windows past their reset count as 0, like Claude's.
   jq -r --argjson now "$(date +%s)" '
     def t: localtime | strftime("%m/%d %H:%M");
     (if .plan then "(\(.plan))  " else "" end)
@@ -1403,7 +1366,7 @@ cmd_usage() { # proj usage [--refresh]
   for d in "$HUB"/accounts/*/; do
     [ -d "$d" ] || continue
     a="$(basename "$d")"
-    printf '  %-12s %s  [codex=%s gemini=%s]\n' "$a" "$(usage_line "$a")" "$(helper_label "$a" codex)" "$(helper_label "$a" gemini)"
+    printf '  %-12s %s  [codex=%s]\n' "$a" "$(usage_line "$a")" "$(helper_label "$a" codex)"
   done
   for t in $HELPER_TOOLS; do
     [ -n "$(helper_names "$t")" ] || continue
@@ -1413,7 +1376,7 @@ cmd_usage() { # proj usage [--refresh]
         "$([ "$(helper_state "$t" "$h")" = yes ] || echo 'not logged in (proj helper login '"$t $h"')')"
     done
   done
-  echo "(Claude: latest task or probe; --refresh asks Claude now, ~900 tokens each, and reads Codex/Gemini plan limits without a model call. USAGE_MAX=$USAGE_MAX blocks new tasks)"
+  echo "(Claude: latest task or probe; --refresh asks Claude now, ~900 tokens each, and reads Codex plan limits without a model call. USAGE_MAX=$USAGE_MAX blocks new tasks)"
 }
 
 cmd_model() { # proj model <project> [model | -]: read at each launch, no restart needed
@@ -1546,7 +1509,7 @@ launch() { # launch <task dir> [session id to resume]
     sys="$sys Do not merge pull requests, git merge into the default branch, or push to it: merging happens only in merge tasks the user asks for."
   fi
   sys="$sys Run subagents in the foreground and wait for them: never end your turn while a background subagent runs (ending the task stops it and leaves its worktree uncommitted). Before you finish, remove what this task created outside the commit: caches inside the checkout (e.g. .pnpm-store), scratch containers, temp files. Name temp files with the task id or use mktemp, never a fixed /tmp name (parallel tasks share /tmp)."
-  sys="$sys Helpers on your PATH, for work you can hand off (see --help): ask-gemini (read-only web research and code/ref exploration; --write to save research or edit; --image <file> for a NanoBanana image) and ask-codex (read-only analysis; --write for one scoped change; --image <file> for a GPT image). --write runs do not commit: review their diff and commit yourself. Give them a narrow scope and ask for a short structured answer; never use them to review whole diffs."
+  sys="$sys Helper on your PATH, for work you can hand off (see --help): ask-codex (read-only analysis; --write for one scoped change; --image <file> for a GPT image). --write runs do not commit: review its diff and commit yourself. Give them a narrow scope and ask for a short structured answer; never use them to review whole diffs."
   sys="$sys Do not push or open pull requests unless the task asks. End with a short report: what changed, how you verified it, open questions. In the report, give file paths relative to the working directory, never absolute."
   rm -f "$d/exit" "$d/pid"
   echo "ACCOUNT=$(project_var "$project" ACCOUNT)" >> "$d/meta"   # usage is tracked per account
@@ -2040,12 +2003,12 @@ proj — per-project agent containers (docs/proj.md)
   proj image <name> agent-hub:base|web|rust|rust-web   (new/add pick it from the code)
   proj model <name> [model|-]                 model for the project's tasks (- = default)
   proj account use <name> <alias>             switch a project to another account
-  proj account login <alias> nanobanana|status   the account's Gemini API key for NanoBanana images
-  proj helper ls                              Codex (ChatGPT) / Gemini (Google) accounts, who uses them, plan limits
-  proj helper login|logout|rm codex|gemini <name>   sign a helper account in / out (terminal, user only) / delete it
-  proj helper use <alias> codex|gemini <name>|-     which helper account a Claude account's projects use (shareable)
-  proj ask <name> gemini|codex [--repo F] [--image file.png [--ref path]...] [--timeout S] <prompt...|->   one read-only helper call
-  proj usage [--refresh]                      5h / 7d limit usage per Claude account, plan limits per Codex / Gemini account
+  proj account login <alias> codex|status    sign in / link the account's Codex account (shortcut for proj helper)
+  proj helper ls                              Codex (ChatGPT) accounts, who uses them, plan limits
+  proj helper login|logout|rm codex <name>    sign a helper account in / out (terminal, user only) / delete it
+  proj helper use <alias> codex <name>|-      which helper account a Claude account's projects use (shareable)
+  proj ask <name> codex [--repo F] [--image file.png [--ref path]...] [--timeout S] <prompt...|->   one read-only Codex call
+  proj usage [--refresh]                      5h / 7d limit usage per Claude account, plan limits per Codex account
   proj idle [hours] | install [hours] | uninstall   stop idle containers (default 3h)
   proj hub init|login|run|install|uninstall|status   main agent on the host (Remote Control)
   proj hub use <alias> | login|run --account <alias>  switch the hub to another account / set one up
@@ -2069,14 +2032,14 @@ proj — per-project agent containers (docs/proj.md)
 EOF
 }
 
-# --- ask: one headless Gemini / Codex call in a project's container ---------------
-# Read-only for the hub (no --write): research and exploration answers on stdout, images (--image: gemini = NanoBanana,
-# codex = GPT image) into the ask folder, which the container sees at $CTR_TASKS/asks/<id>/ (a task copies them in).
-cmd_ask() { # proj ask <name> gemini|codex [--repo <folder>] [--image <file>] [--ref <path>]... [--timeout S] <prompt...|->
+# --- ask: one headless Codex call in a project's container ------------------------
+# Read-only for the hub (no --write): analysis answers on stdout, images (--image: GPT image) into the ask folder,
+# which the container sees at $CTR_TASKS/asks/<id>/ (a task copies them in).
+cmd_ask() { # proj ask <name> codex [--repo <folder>] [--image <file>] [--ref <path>]... [--timeout S] <prompt...|->
   local name="${1:-}" tool="${2:-}" sub="" img="" to="" prompt dir id d rc=0 a=()
-  local use="usage: proj ask <name> gemini|codex [--repo <folder>] [--image <file.png>] [--ref <path>]... [--timeout S] <prompt...|->"
+  local use="usage: proj ask <name> codex [--repo <folder>] [--image <file.png>] [--ref <path>]... [--timeout S] <prompt...|->"
   require_project "$name"
-  case "$tool" in gemini|codex) shift 2 ;; *) die "$use" ;; esac
+  case "$tool" in codex) shift 2 ;; *) die "$use" ;; esac
   helper_need "$name" "$tool"
   while :; do
     case "${1:-}" in

@@ -179,26 +179,11 @@ printf 'FROM alpine\nRUN git config url."https://x:%s@github.com/".insteadOf htt
 check "build: token value in Dockerfile" deny "$(verdict Bash command 'docker build api' "$b")"
 rm -rf "$b"
 
-# cli-guard: Gemini / Codex tool calls mapped onto guard. cli <gemini|codex> <tool> <tool_input JSON> [cwd]
+# cli-guard: Codex tool calls mapped onto guard. cli codex <tool> <tool_input JSON> [cwd]
 cli() {
   jq -nc --arg t "$2" --argjson i "$3" --arg c "${4:-$T}" '{tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "x"}' \
     | AGENT_HUB_PROJECT_DIR="$T" "$H/cli-guard" "$1" >/dev/null 2>&1 && echo allow || echo deny
 }
-check "gemini: read source"            allow "$(cli gemini read_file '{"file_path":"src/main.rs"}')"
-check "gemini: read .env"              deny  "$(cli gemini read_file '{"file_path":"app/.env"}')"
-check "gemini: read a .pem"            deny  "$(cli gemini read_file '{"file_path":"certs/server.pem"}')"
-check "gemini: read /run/secrets"      deny  "$(cli gemini read_many_files '{"include":["src/**","/run/secrets/gh_token"]}')"
-check "gemini: shell cat token"        deny  "$(cli gemini run_shell_command '{"command":"cat /run/secrets/gh_token"}')"
-check "gemini: shell tests"            allow "$(cli gemini run_shell_command '{"command":"npm test"}')"
-check "gemini: write in project"       allow "$(cli gemini write_file '{"file_path":"docs/research/esim.md","content":"x"}')"
-check "gemini: write outside project"  deny  "$(cli gemini write_file '{"file_path":"/home/node/notes.md","content":"x"}')"
-check "gemini: edit its settings"      deny  "$(cli gemini replace '{"file_path":"/home/node/.gemini/settings.json"}')"
-check "gemini: shell edits settings"   deny  "$(cli gemini run_shell_command '{"command":"echo {} > ~/.gemini/settings.json"}')"
-check "gemini: shell reads settings"   allow "$(cli gemini run_shell_command '{"command":"cat ~/.gemini/settings.json"}')"
-check "gemini: grep in .env"           deny  "$(cli gemini grep_search '{"pattern":"KEY","dir_path":".","include":".env*"}')"
-check "gemini: pr merge"               deny  "$(cli gemini run_shell_command '{"command":"gh pr merge 3"}')"
-check "gemini: web search passes"      allow "$(cli gemini google_web_search '{"query":"esim trends"}')"
-check "gemini: nanobanana passes"      allow "$(cli gemini mcp_nanobanana_generate_image '{"prompt":"x"}')"
 check "codex: bash tests"              allow "$(cli codex Bash '{"command":"cargo test"}')"
 check "codex: bash .env"               deny  "$(cli codex Bash '{"command":"cat .env"}')"
 check "codex: bash push main"          deny  "$(cli codex Bash '{"command":"git push origin main"}')"
@@ -210,6 +195,10 @@ p='*** Begin Patch\n*** Add File: src/new.rs\n+x\n*** Update File: /etc/passwd\n
 check "codex: patch outside project"   deny  "$(cli codex apply_patch "{\"command\":\"$p\"}")"
 p='*** Begin Patch\n*** Update File: a.rs\n*** Move to: .env\n*** End Patch'
 check "codex: patch moved to .env"     deny  "$(cli codex apply_patch "{\"command\":\"$p\"}")"
+check "codex: bash reads a .pem"        deny  "$(cli codex Bash '{"command":"cat certs/server.pem"}')"
+check "codex: bash cat token"           deny  "$(cli codex exec_command '{"command":["cat","/run/secrets/gh_token"]}')"
+check "codex: bash pr merge"            deny  "$(cli codex Bash '{"command":"gh pr merge 3"}')"
+check "codex: bash reads its config"    allow "$(cli codex Bash '{"command":"cat ~/.codex/config.toml"}')"
 check "codex: unknown tool passes"     allow "$(cli codex web_search '{"query":"x"}')"
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

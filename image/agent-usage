@@ -1,12 +1,10 @@
 #!/usr/bin/env node
-// agent-usage [codex] [gemini]: the helper CLIs' plan limits for the logins in ~/.codex and ~/.gemini, one JSON line
-// per CLI on stdout: {"tool","checked_at","plan","windows":[{"name","used","resets_at"}],"error"}. No model request.
-//   codex   `codex app-server` JSON-RPC account/rateLimits/read (the ChatGPT plan's 5h / weekly windows)
-//   gemini  `gemini --list-models` refreshes the Google login (no model call), then the Code Assist quota API that
-//           Gemini CLI itself uses (per model: remaining fraction, reset time)
+// agent-usage [codex]: the Codex plan limits for the login in ~/.codex, one JSON line on stdout:
+// {"tool","checked_at","plan","windows":[{"name","used","resets_at"}],"error"}. No model request:
+// `codex app-server` JSON-RPC account/rateLimits/read (the ChatGPT plan's 5h / weekly windows).
 // Run by `proj usage --refresh` in a throwaway container with one helper account's login folder mounted.
 'use strict';
-const { spawn, spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -47,48 +45,4 @@ function codex() {
   });
 }
 
-async function gemini() {
-  const creds = path.join(os.homedir(), '.gemini', 'oauth_creds.json');
-  if (!fs.existsSync(creds)) return out({ tool: 'gemini', error: 'not logged in' });
-  const read = () => { try { return JSON.parse(fs.readFileSync(creds, 'utf8')); } catch { return {}; } };
-  let c = read();
-  // Starting Gemini CLI is the slow part: only when the access token expires within 5 minutes. It refreshes and saves
-  // the token (listing models makes no model request).
-  if (!c.access_token || !(c.expiry_date > Date.now() + 300000)) {
-    spawnSync('gemini', ['--list-models', '-o', 'json'], { stdio: 'ignore', timeout: 60000,
-      cwd: os.tmpdir(), env: { ...process.env, GEMINI_CLI_TRUST_WORKSPACE: 'true' } });
-    c = read();
-  }
-  const token = c.access_token;
-  if (!token) return out({ tool: 'gemini', error: 'no access token (proj helper login gemini <name>)' });
-  const call = async (method, body) => {
-    const r = await fetch(`${process.env.AGENT_USAGE_GEMINI_API || 'https://cloudcode-pa.googleapis.com/v1internal'}:${method}`, {
-      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
-    if (!r.ok) throw new Error(`${method}: HTTP ${r.status}`);
-    return r.json();
-  };
-  try {
-    const load = await call('loadCodeAssist', { metadata: { ideType: 'IDE_UNSPECIFIED', platform: 'PLATFORM_UNSPECIFIED', pluginType: 'GEMINI' } });
-    const project = load.cloudaicompanionProject;
-    if (!project) return out({ tool: 'gemini', error: 'no Code Assist project for this login' });
-    const plan = (load.paidTier && (load.paidTier.name || load.paidTier.id)) || (load.currentTier && (load.currentTier.name || load.currentTier.id)) || null;
-    const q = await call('retrieveUserQuota', { project });
-    const byModel = {};
-    for (const b of q.buckets || []) {
-      if (!b.modelId || b.remainingFraction == null) continue;
-      const w = { name: b.modelId.replace(/^gemini-/, ''), used: Math.max(0, 1 - b.remainingFraction),
-        resets_at: b.resetTime ? Math.floor(Date.parse(b.resetTime) / 1000) : null };
-      if (!byModel[w.name] || w.used > byModel[w.name].used) byModel[w.name] = w;   // one line per model: the tighter bucket
-    }
-    out({ tool: 'gemini', plan, windows: Object.values(byModel).sort((a, b) => b.used - a.used) });
-  } catch (e) {
-    out({ tool: 'gemini', error: String(e.message || e) });
-  }
-}
-
-(async () => {
-  const want = process.argv.slice(2).length ? process.argv.slice(2) : ['codex', 'gemini'];
-  if (want.includes('codex')) await codex();
-  if (want.includes('gemini')) await gemini();
-})();
+codex();
