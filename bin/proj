@@ -285,7 +285,17 @@ helper_login() { # helper_login <tool> <name>: signs the helper account in, in a
     echo "Open the URL, sign in to ChatGPT for '$h' and enter the code (device code login must be allowed in ChatGPT settings)."
     docker run --rm -it -v "$dir:/home/node/.codex" "$img" codex login --device-auth
   else
-    echo "Pick 'Login with Google', open the URL, sign in for '$h', paste the code back; then type /quit."
+    # Gemini skips system settings that are group/other-writable (an image built from such a checkout): then it has
+    # no login method and asks for an API key. The image must be fixed first (proj build).
+    local st
+    st="$(docker run --rm "$img" stat -c '%u %a' /etc/gemini-cli /etc/gemini-cli/settings.json 2>/dev/null | tr '\n' ' ')"
+    case "$st" in "0 "*[0145][0145]" 0 "*[0145][0145]" ") ;;
+      *) die "$img's Gemini system settings would be skipped (owner/mode: ${st:-unknown}); run proj build, then try again" ;; esac
+    # The login method also in the account's own settings: Google login, never an API key (e.g. one picked by mistake).
+    ( umask 077; f="$dir/settings.json"; [ -s "$f" ] || echo '{}' > "$f"
+      jq '.security.auth.selectedType = "oauth-personal"' "$f" > "$f.tmp" && mv "$f.tmp" "$f" ) \
+      || die "could not write $(tilde "$dir")/settings.json"
+    echo "Open the URL, sign in for '$h' with Google, paste the code back; when the prompt appears, type /quit."
     docker run --rm -it -e NO_BROWSER=true -w /home/node -v "$dir:/home/node/.gemini" "$img" gemini
   fi
   echo "$t account '$h': login=$(helper_state "$t" "$h"); used by: $(helper_users "$t" "$h" | sed 's/^$/none (proj helper use <alias> '"$t $h"')/')"
@@ -1380,8 +1390,11 @@ EOF
 cmd_usage() { # proj usage [--refresh]
   local d a t h
   if [ "${1:-}" = --refresh ]; then
-    for d in "$HUB"/accounts/*/; do [ -d "$d" ] && usage_probe "$(basename "$d")"; done
-    for t in $HELPER_TOOLS; do for h in $(helper_names "$t"); do helper_usage_refresh "$t" "$h"; done; done
+    # All at once: each writes only its own file (usage/<alias>.jsonl, usage/helpers/<tool>.<name>.jsonl).
+    mkdir -p "$HUB/usage/helpers"
+    for d in "$HUB"/accounts/*/; do [ ! -d "$d" ] || usage_probe "$(basename "$d")" & done
+    for t in $HELPER_TOOLS; do for h in $(helper_names "$t"); do helper_usage_refresh "$t" "$h" & done; done
+    wait
   fi
   echo "claude"
   for d in "$HUB"/accounts/*/; do

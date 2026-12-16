@@ -156,6 +156,10 @@ check "failed check is shown as an error" yes "$(helper_usage_line gemini fresh 
   helper_usage_refresh gemini fresh )
 check "check output kept, noise dropped" free "$(jq -r .plan "$(helper_usage_file gemini fresh)")"
 check "proj usage lists helper accounts apart" 1 "$(cmd_usage | sed -n '/^gemini$/,$p' | grep -c '^  fresh  *(free)')"
+# --refresh runs every check at once: three 1-second checks take about 1 second, not 3.
+( usage_probe() { sleep 1; }; helper_usage_refresh() { sleep 1; }
+  s0=$(date +%s); cmd_usage --refresh >/dev/null; echo $(( $(date +%s) - s0 )) > "$AGENT_HUB_HOME/elapsed" )
+check "usage --refresh runs the checks in parallel" yes "$([ "$(cat "$AGENT_HUB_HOME/elapsed")" -le 2 ] && echo yes || echo no)"
 check "proj usage shows the Claude account's helpers" 1 "$(cmd_usage | grep -c '^  acct .*\[codex=main gemini=-\]')"
 
 check "tilde shortens home paths" "~/Storage/agents/x" "$(tilde "$HOME/Storage/agents/x")"

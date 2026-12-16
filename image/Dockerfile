@@ -50,6 +50,10 @@ COPY gemini-policy.toml gemini-image-policy.toml /etc/agent-hub/
 # (hooks/cli-guard), NanoBanana MCP. Codex: managed guard hook; user and project hooks are ignored.
 COPY gemini-settings.json /etc/gemini-cli/settings.json
 COPY codex-requirements.toml /etc/codex/requirements.toml
+# COPY keeps the checkout's file mode: a group-writable checkout (umask 002) would make Gemini skip its system settings
+# without a word (Google login, guard hook, NanoBanana gone; it then asks for an API key). Set the modes it requires.
+RUN chown -R root:root /etc/gemini-cli /etc/codex /etc/agent-hub \
+ && chmod 755 /etc/gemini-cli /etc/codex /etc/agent-hub && chmod 644 /etc/gemini-cli/settings.json /etc/codex/requirements.toml /etc/agent-hub/*
 # Hooks the settings profiles point at (image/settings/common.json).
 COPY hooks/ /usr/local/lib/agent-hub/hooks/
 RUN chmod 755 /usr/local/bin/agent-run /usr/local/bin/ask-gemini /usr/local/bin/ask-codex /usr/local/bin/agent-usage /usr/local/lib/agent-hub/plugin-dirs /usr/local/lib/agent-hub/install-web /usr/local/lib/agent-hub/hooks/* \
