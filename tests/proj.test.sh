@@ -102,6 +102,15 @@ mkdir -p "$AGENT_HUB_HOME/usage"; sleep 1
 printf '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.02,"resetsAt":%s,"status":"allowed"}}}}\n' "$future" > "$AGENT_HUB_HOME/usage/acct.jsonl"
 check "newer probe result wins over task log" yes "$(usage_line acct | grep -q '5h 2%' && echo yes || echo no)"
 
+# A task counts for the account of its last run; an empty newer log does not hide older data.
+sleep 1; m="$AGENT_HUB_HOME/tasks/demo/m1"; mkdir -p "$m"; printf 'PROJECT=demo\nACCOUNT=acct\nACCOUNT=moved\n' > "$m/meta"
+printf '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.55,"resetsAt":%s,"status":"allowed"}}}}\n' "$future" > "$m/log.jsonl"
+check "task counts for its last run's account" yes "$(usage_line moved | grep -q '5h 55%' && echo yes || echo no)"
+check "and not for the earlier one" yes "$(usage_line acct | grep -q '5h 2%' && echo yes || echo no)"
+e="$AGENT_HUB_HOME/tasks/demo/e1"; mkdir -p "$e"; printf 'PROJECT=demo\nACCOUNT=moved\n' > "$e/meta"; : > "$e/log.jsonl"
+check "empty newer log is skipped" yes "$(usage_line moved | grep -q '5h 55%' && echo yes || echo no)"
+rm -rf "$m" "$e"
+
 # A Codex task's log has no Claude limits and must not hide the account's last Claude data.
 sleep 1; c="$AGENT_HUB_HOME/tasks/demo/c1"; mkdir -p "$c"; printf 'PROJECT=demo\nACCOUNT=acct\nAGENT=codex\n' > "$c/meta"
 echo '{"type":"thread.started","thread_id":"th"}' > "$c/log.jsonl"
