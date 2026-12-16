@@ -17,7 +17,7 @@ services:
     env_file:
       - path: ${ACCOUNT_DIR:?}/git.env
         required: false
-    secrets: [claude_token, gh_token, knowledge_token, nanobanana_key]
+    secrets: [claude_token, gh_token, knowledge_token]
     volumes:
       - ${PROJECT_DIR}:${PROJECT_DIR}
       - ${HARNESS_DIR:?}:/opt/harness:ro
@@ -26,10 +26,9 @@ services:
       - ${MANAGED_SETTINGS:?}:/etc/claude-code/managed-settings.json:ro
       - ${TASKS_DIR:?}:/var/agent-hub/tasks
       - claude-config:/home/node/.claude
-      # The Gemini / Codex helper accounts the project's Claude account uses (proj helper use). Writable: both CLIs
-      # refresh their tokens in place, so accounts share a login by mounting the same folder. bin/proj sets both paths
-      # and creates the folders so Docker does not make them root-owned.
-      - ${GEMINI_DIR:?}:/home/node/.gemini
+      # The Codex helper account the project's Claude account uses (proj helper use). Writable: Codex refreshes its
+      # token in place, so accounts share a login by mounting the same folder. bin/proj sets the path and creates the
+      # folder so Docker does not make it root-owned.
       - ${CODEX_DIR:?}:/home/node/.codex
       - ${SESSIONS_DIR:?}:/home/node/.claude/projects  # session transcripts, readable on the host (bin/proj sets it)
       - cargo-registry:/usr/local/cargo/registry
@@ -65,7 +64,3 @@ secrets:
   # This project's knowledge MCP token (proj knowledge <name> on); an empty file while knowledge is off. bin/proj sets it.
   knowledge_token:
     file: ${KNOWLEDGE_TOKEN_FILE:?}
-  # The account's Gemini API key for NanoBanana images (proj account login <alias> nanobanana); read only by
-  # ask-gemini. bin/proj creates an empty file when there is none.
-  nanobanana_key:
-    file: ${ACCOUNT_DIR}/nanobanana.key

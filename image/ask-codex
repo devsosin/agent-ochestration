@@ -95,7 +95,7 @@ sandbox=(-s danger-full-access)
 if [ "$mode" = read ]; then
   sandbox=(-s read-only)
   codex sandbox -- true >/dev/null 2>&1 \
-    || die 4 "Codex's sandbox does not work in this container; read-only runs are refused (use ask-gemini to explore)"
+    || die 4 "Codex's sandbox does not work in this container; read-only runs are refused (explore with Claude instead)"
 fi
 {
   printf '%s\n' "You are a helper called by another agent, which reviews your work. Keep to the scope of the request."

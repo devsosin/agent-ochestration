@@ -117,7 +117,7 @@ echo '{"type":"thread.started","thread_id":"th"}' > "$c/log.jsonl"
 check "codex task log is not a Claude usage source" yes "$(usage_line acct | grep -q '5h 2%' && echo yes || echo no)"
 rm -rf "$c"
 
-# Helper accounts (Codex / Gemini logins), listed apart and linked from Claude accounts.
+# Helper accounts (Codex logins), listed apart and linked from Claude accounts.
 mkdir -p "$AGENT_HUB_HOME/accounts/acct" "$AGENT_HUB_HOME/accounts/two" "$AGENT_HUB_HOME/helpers/codex/main"
 check "no helper account: label -" - "$(helper_label acct codex)"
 helper_set_link acct codex main; helper_set_link two codex main
@@ -132,44 +132,44 @@ check "unlink keeps other tools" 0 "$(grep -c . "$AGENT_HUB_HOME/accounts/two/he
 printf 'PROJECT_NAME=hp\nACCOUNT=acct\n' > "$(env_file hp)"; printf 'PROJECT_NAME=hq\nACCOUNT=two\n' > "$(env_file hq)"
 check "project mounts its account's Codex account" "$AGENT_HUB_HOME/helpers/codex/main" "$(helper_mount hp codex)"
 check "project without one gets its own empty folder" "$AGENT_HUB_HOME/helpers/none/hq/codex" "$(helper_mount hq codex)"
-check "helper_need refuses an unlinked tool" "has no gemini account" "$( (helper_need hp gemini) 2>&1 | grep -o 'has no gemini account')"
+check "helper_need refuses an account without one" "has no codex account" "$( (helper_need hq codex) 2>&1 | grep -o 'has no codex account')"
 check "helper rm refuses while in use" "is used by: acct" "$( (helper_rm codex main) 2>&1 | grep -o 'is used by: acct')"
 rm -f "$(env_file hp)" "$(env_file hq)"
 
-# Logins kept in accounts/<alias>/codex|gemini before helper accounts move to helpers/<tool>/<alias>.
-mkdir -p "$AGENT_HUB_HOME/accounts/old/gemini" "$AGENT_HUB_HOME/accounts/old/codex"
-echo '{}' > "$AGENT_HUB_HOME/accounts/old/gemini/oauth_creds.json"
+# Logins kept in accounts/<alias>/codex before helper accounts move to helpers/codex/<alias>.
+mkdir -p "$AGENT_HUB_HOME/accounts/old/codex" "$AGENT_HUB_HOME/accounts/empty/codex"
+echo '{}' > "$AGENT_HUB_HOME/accounts/old/codex/auth.json"
 helpers_migrate 2>/dev/null
-check "migrate: login moved" yes "$(helper_state gemini old)"
-check "migrate: account linked" old "$(helper_link old gemini)"
-check "migrate: empty folder dropped, not linked" "no -" "$([ -e "$AGENT_HUB_HOME/accounts/old/codex" ] && echo yes || echo no) $(helper_label old codex)"
+check "migrate: login moved" yes "$(helper_state codex old)"
+check "migrate: account linked" old "$(helper_link old codex)"
+check "migrate: empty folder dropped, not linked" "no -" "$([ -e "$AGENT_HUB_HOME/accounts/empty/codex" ] && echo yes || echo no) $(helper_label empty codex)"
 check "migrate: runs once" "" "$(helpers_migrate 2>&1)"
 
 # Plan limits per helper account (agent-usage output kept by helper_usage_refresh).
 mkdir -p "$AGENT_HUB_HOME/usage/helpers"
 printf '%s\n' "{\"tool\":\"codex\",\"checked_at\":$future,\"plan\":\"plus\",\"windows\":[{\"name\":\"5h\",\"used\":0.29,\"resets_at\":$future},{\"name\":\"7d\",\"used\":0.4,\"resets_at\":1}],\"error\":null}" > "$(helper_usage_file codex main)"
-printf '%s\n' "{\"tool\":\"gemini\",\"checked_at\":$future,\"plan\":null,\"windows\":[],\"error\":\"loadCodeAssist: HTTP 401\"}" > "$(helper_usage_file gemini old)"
+printf '%s\n' "{\"tool\":\"codex\",\"checked_at\":$future,\"plan\":null,\"windows\":[],\"error\":\"rateLimits: HTTP 401\"}" > "$(helper_usage_file codex old)"
 check "codex line shows plan and percent" yes "$(helper_usage_line codex main | grep -q '^(plus)  5h 29% (until' && echo yes || echo no)"
 check "expired helper window is dropped" no "$(helper_usage_line codex main | grep -q '7d' && echo yes || echo no)"
-check "gemini error is shown" yes "$(helper_usage_line gemini old | grep -q '^error: loadCodeAssist: HTTP 401' && echo yes || echo no)"
-mkdir -p "$AGENT_HUB_HOME/helpers/gemini/fresh"; echo '{}' > "$AGENT_HUB_HOME/helpers/gemini/fresh/oauth_creds.json"
-check "logged in, never checked: says so" "not checked yet (proj usage --refresh)" "$(helper_usage_line gemini fresh)"
+check "check error is shown" yes "$(helper_usage_line codex old | grep -q '^error: rateLimits: HTTP 401' && echo yes || echo no)"
+mkdir -p "$AGENT_HUB_HOME/helpers/codex/fresh"; echo '{}' > "$AGENT_HUB_HOME/helpers/codex/fresh/auth.json"
+check "logged in, never checked: says so" "not checked yet (proj usage --refresh)" "$(helper_usage_line codex fresh)"
 check "no login, no data: nothing" "" "$(helper_usage_line codex nobody)"
 check "codex under USAGE_MAX passes" ok "$( (USAGE_MAX=0.95; helper_usage_ok codex main) >/dev/null 2>&1 && echo ok || echo blocked)"
 check "codex over USAGE_MAX blocks" blocked "$( (USAGE_MAX=0.2; helper_usage_ok codex main) >/dev/null 2>&1 && echo ok || echo blocked)"
 # A failed check (old image without agent-usage, docker error) becomes an error line instead of nothing.
 ( docker() { case "$1" in image) return 0 ;; run) echo 'exec: "agent-usage": executable file not found in $PATH' >&2; return 127 ;; esac; }
-  helper_usage_refresh gemini fresh )
-check "failed check is shown as an error" yes "$(helper_usage_line gemini fresh | grep -q 'error: agent-usage failed: exec: "agent-usage": executable file not found' && echo yes || echo no)"
-( docker() { case "$1" in image) return 0 ;; run) echo '{"tool":"gemini","checked_at":1,"plan":"free","windows":[],"error":null}'; echo noise ;; esac; }
-  helper_usage_refresh gemini fresh )
-check "check output kept, noise dropped" free "$(jq -r .plan "$(helper_usage_file gemini fresh)")"
-check "proj usage lists helper accounts apart" 1 "$(cmd_usage | sed -n '/^gemini$/,$p' | grep -c '^  fresh  *(free)')"
+  helper_usage_refresh codex fresh )
+check "failed check is shown as an error" yes "$(helper_usage_line codex fresh | grep -q 'error: agent-usage failed: exec: "agent-usage": executable file not found' && echo yes || echo no)"
+( docker() { case "$1" in image) return 0 ;; run) echo '{"tool":"codex","checked_at":1,"plan":"free","windows":[],"error":null}'; echo noise ;; esac; }
+  helper_usage_refresh codex fresh )
+check "check output kept, noise dropped" free "$(jq -r .plan "$(helper_usage_file codex fresh)")"
+check "proj usage lists helper accounts apart" 1 "$(cmd_usage | sed -n '/^codex$/,$p' | grep -c '^  fresh  *(free)')"
 # --refresh runs every check at once: three 1-second checks take about 1 second, not 3.
 ( usage_probe() { sleep 1; }; helper_usage_refresh() { sleep 1; }
   s0=$(date +%s); cmd_usage --refresh >/dev/null; echo $(( $(date +%s) - s0 )) > "$AGENT_HUB_HOME/elapsed" )
 check "usage --refresh runs the checks in parallel" yes "$([ "$(cat "$AGENT_HUB_HOME/elapsed")" -le 2 ] && echo yes || echo no)"
-check "proj usage shows the Claude account's helpers" 1 "$(cmd_usage | grep -c '^  acct .*\[codex=main gemini=-\]')"
+check "proj usage shows the Claude account's helpers" 1 "$(cmd_usage | grep -c '^  acct .*\[codex=main\]')"
 
 check "tilde shortens home paths" "~/Storage/agents/x" "$(tilde "$HOME/Storage/agents/x")"
 check "tilde keeps other paths" "/Volumes/other/x" "$(tilde /Volumes/other/x)"
