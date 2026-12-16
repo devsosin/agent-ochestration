@@ -7,8 +7,13 @@
 | 명령 | 하는 일 |
 |---|---|
 | `proj build` | 이미지 `agent-hub:base`, `web`, `rust`, `rust-web`, `dockerproxy` 빌드 (Claude Code 업데이트도 이것으로). 코드에 맞지 않는 이미지를 쓰는 프로젝트는 `proj image` 명령을 안내 (아래 "이미지"). 이미지에 `agent-hub.image-rev`(빌드한 `image/` 폴더의 git tree) 라벨을 붙임 → 작업 시작과 `proj plugin <name> ls`가 컨테이너 이미지가 이 checkout보다 오래됐으면 경고(`git pull` 뒤 `image/`가 바뀌었으면 `proj build` 후 `proj up <name>`) |
-| `proj account add <alias>` / `ls` | 계정 토큰 저장 / 목록 ([accounts.md](accounts.md)). `ls`는 Gemini·Codex 로그인과 NanoBanana 키 여부도 표시 |
-| `proj account login <alias> gemini\|codex\|nanobanana\|status` | 그 계정의 Google·ChatGPT 로그인(`ask-gemini`·`ask-codex`용)을 임시 컨테이너에서 받아 `accounts/<alias>/gemini`·`codex`에 저장. `nanobanana`는 Gemini API 키를 호스트에서 짧은 요청으로 확인한 뒤 `nanobanana.key`에 저장(빈 값은 삭제). 터미널에서 사용자만 ([cli-auth-setup.md](cli-auth-setup.md)) |
+| `proj account add <alias>` / `ls` | 계정 토큰 저장 / 목록 ([accounts.md](accounts.md)). `ls`는 그 계정이 쓰는 Codex·Gemini 계정(`codex=<이름>`, 로그인 없으면 `(no login)`, 없으면 `-`)과 NanoBanana 키 여부도 표시 |
+| `proj account login <alias> nanobanana\|codex\|gemini\|status` | `nanobanana`: Gemini API 키를 호스트에서 짧은 요청으로 확인한 뒤 `accounts/<alias>/nanobanana.key`에 저장(빈 값은 삭제). `codex`·`gemini`: 줄임 — 그 계정이 쓰는 헬퍼 계정(없으면 `<alias>`)에 `proj helper login` 후 `proj helper use`. 터미널에서 사용자만 ([cli-auth-setup.md](cli-auth-setup.md)) |
+| `proj helper ls` | Codex(ChatGPT)·Gemini(Google) 계정 목록: 로그인 여부, 쓰는 Claude 계정, 마지막으로 읽은 플랜 한도 |
+| `proj helper login codex\|gemini <이름>` | 헬퍼 계정 로그인(없으면 만듦). 그 폴더만 마운트한 임시 컨테이너에서 device code / Google 로그인 → `~/.agent-hub/helpers/<tool>/<이름>/`. 터미널에서 사용자만 |
+| `proj helper logout codex\|gemini <이름>` | 로그인 파일 삭제(Codex는 `codex logout`으로 토큰도 폐기). 계정·연결은 남음. 쓰던 프로젝트는 다음 호출부터 `exit 3` |
+| `proj helper rm codex\|gemini <이름>` | 헬퍼 계정 삭제. 쓰는 Claude 계정이 있으면 거부 |
+| `proj helper use <alias> codex\|gemini <이름>\|-` | Claude 계정이 쓸 헬퍼 계정 지정(`-`는 해제). 여러 Claude 계정이 하나를 함께 써도 됨(같은 폴더를 마운트, 복사 안 함). 그 계정의 실행 중 프로젝트는 작업이 없으면 컨테이너를 다시 만들고, 있으면 `proj up` 안내 |
 | `proj ask <name> gemini\|codex [--repo <folder>] [--image <file.png> [--ref <path>]…] [--timeout 초] <지시…\|->` | 그 프로젝트 컨테이너에서 `ask-gemini`/`ask-codex`를 읽기 전용으로 한 번 실행하고 답을 출력(작업 아님, `MAX_TASKS`·Claude 한도와 무관). `--image`는 이미지를 만들어(gemini = NanoBanana, codex = GPT 이미지) ask 폴더에 저장(컨테이너에서 `/var/agent-hub/tasks/asks/<id>/`). 헬퍼의 도구 호출은 guard 훅을 거침. 기록 `tasks/<name>/asks/<id>/`, `~/.agent-hub/ask.log` |
 | `proj new <name> [--repo URL\|owner/name] [--alias 별칭] [--account A] [--image I] [--mem 6g] [--profile dev\|marketing]` | `$WORKSPACE_ROOT/<name>`을 clone(`owner/name`은 호스트 `gh`로, 비공개 포함)·새로 만들기(빈 초기 커밋)·기존 폴더 등록 후 컨테이너 시작. 이미지를 안 주면 코드로 고름(아래 "이미지"), 마케팅 프로필은 `base`. 프로필 기본 `dev` (아래 "권한·훅 프로필") |
 | `proj new <name> --create [--public]` | 위와 같이 새로 만들고, 호스트 `gh`로 GitHub 저장소(기본 비공개)를 만들어 `origin`으로 push |
@@ -16,7 +21,7 @@
 | `proj add <ws> <folder> [--repo URL\|owner/name \| --create [--public]]` | 워크스페이스에 저장소 추가: clone 또는 새로 만들기(+GitHub). 그 저장소에 필요한 이미지로 넓힘(예: rust + 프론트 → `rust-web`, 실행 중 작업이 없을 때) |
 | `proj image <name> <image>` | 이미지 바꾸고 컨테이너 재생성 (실행 중 작업이 있으면 거부). rust 계열이면 rust-analyzer LSP 플러그인을 켜고, 아니면 끔 |
 | `proj model <name> [model\|-]` | 그 프로젝트 작업에 쓸 모델 (`-`는 기본값). 다음 작업부터 적용, 재시작 없음 |
-| `proj usage [--refresh]` | 계정별 5시간·7일 한도 사용률과 초기화 시각. 아래 줄에 그 계정의 Codex(ChatGPT 플랜 5h·주간)·Gemini(모델별, 많이 쓴 3개) 한도. `--refresh`는 계정마다 Claude에 아주 짧은 요청(Haiku, 약 900토큰)을 보내고, Codex·Gemini는 모델 호출 없이 한도만 읽음(`agent-usage`를 임시 컨테이너에서, 로그인이 있는 것만). 결과 `~/.agent-hub/usage/<alias>.helpers.jsonl` |
+| `proj usage [--refresh]` | `claude`: Claude 계정별 5시간·7일 한도 사용률과 초기화 시각, 끝에 쓰는 헬퍼 계정 `[codex=… gemini=…]`. `codex`·`gemini`: 헬퍼 계정별 한도(Codex는 ChatGPT 플랜 5h·주간, Gemini는 모델별 많이 쓴 3개). 로그인했지만 아직 안 읽었으면 `not checked yet`, 읽기 실패(오래된 이미지 등)는 `error:`로 표시. `--refresh`는 Claude 계정마다 아주 짧은 요청(Haiku, 약 900토큰), 헬퍼 계정은 모델 호출 없이 한도만 읽음(`agent-usage`를 임시 컨테이너에서, 로그인이 있는 것만). 결과 `~/.agent-hub/usage/helpers/<tool>.<이름>.jsonl` |
 | `proj idle [시간]` / `idle install [시간]` / `idle uninstall` | 작업·셸·활동이 없는 지 N시간(기본 3) 지난 컨테이너 중지. 에이전트가 띄운 컨테이너(DB 등)는 활동으로 보지 않고 함께 멈춤. `install`은 30분마다 실행하도록 launchd 등록. 멈춘 컨테이너는 다음 작업이나 `proj up`에서 다시 켜짐 |
 | `proj hub init` / `login` / `run` / `install` / `uninstall` / `status` | 메인 에이전트 관리 (아래 "메인 에이전트") |
 | `proj imagegen install` / `uninstall` / `status` | 이미지 생성 MCP 서버를 launchd로 등록·해제·확인 (아래 "이미지 생성") |
@@ -33,14 +38,30 @@
 | `proj ls` | 프로젝트, 종류(`repo`/`ws`, 폴더가 없으면 `gone`), 계정, 컨테이너 상태, 실행 중 작업 수, 별칭 |
 | `proj up` / `down` / `shell <name>` | 시작 / 중지(컨테이너 삭제, 볼륨 유지. 에이전트가 띄운 컨테이너는 멈추기만) / 컨테이너 셸 |
 | `proj rm <name> [--purge] [--yes]` | 컨테이너와 Claude 설정 볼륨, 에이전트가 띄운 컨테이너·네트워크·볼륨(라벨 `agent-hub.project=<name>`, DB 데이터 포함) 삭제, 폴더·작업 기록은 남김. `--purge`는 폴더·작업 기록·대화 기록(`sessions/<name>`)까지 삭제하되 커밋 안 된 변경이나 원격에 없는 커밋이 있으면 거부. 확인은 터미널에서 직접 답하거나 `--yes` (파이프로 넣은 `y`는 거부) |
-| `proj task <name> [--repo <folder>] [--worktree] [--from <task\|branch>] [--merge] <지시…\|->` | 체크아웃에 기본 브랜치(`--from`이면 그 작업의 브랜치)에서 새 브랜치 `agent/<id>`를 만들고 `claude -p` 백그라운드 실행. `--worktree`는 `.worktrees/<id>`에서 실행(병렬용). 워크스페이스는 `--repo`로 저장소를 고르고, 없으면 루트에서 실행. 그 폴더(또는 프로젝트 폴더)가 없으면 컨테이너를 띄우기 전에 폴더 이름과 남은 저장소 목록으로 거부. `proj status <task>`는 없어진 작업 폴더에 `(gone)` 표시. `-`는 표준입력에서 지시를 읽음. `--merge`는 사용자가 병합을 요청한 작업(PR 병합, 원격 없는 저장소는 기본 브랜치로 로컬 `git merge` 허용). |
+| `proj task <name> [--repo <folder>] [--worktree] [--from <task\|branch>] [--merge \| --codex] <지시…\|->` | 체크아웃에 기본 브랜치(`--from`이면 그 작업의 브랜치)에서 새 브랜치 `agent/<id>`를 만들고 `claude -p` 백그라운드 실행. `--worktree`는 `.worktrees/<id>`에서 실행(병렬용). 워크스페이스는 `--repo`로 저장소를 고르고, 없으면 루트에서 실행. 그 폴더(또는 프로젝트 폴더)가 없으면 컨테이너를 띄우기 전에 폴더 이름과 남은 저장소 목록으로 거부. `proj status <task>`는 없어진 작업 폴더에 `(gone)` 표시. `-`는 표준입력에서 지시를 읽음. `--merge`는 사용자가 병합을 요청한 작업(PR 병합, 원격 없는 저장소는 기본 브랜치로 로컬 `git merge` 허용). `--codex`는 Claude 대신 Codex가 작업(아래 "Codex 작업") |
 | `proj reply <task> <지시…\|->` | 같은 세션을 이어서 실행 (`--resume`). 체크아웃이 다른 브랜치로 옮겨 갔으면 변경이 없을 때 작업 브랜치로 다시 전환. 세션 파일이나 작업 폴더가 없으면 실행하지 않고 `--from`을 안내 |
 | `proj status [task\|name]` | 첫 줄에 전체 실행 중 작업 수와 한도(`tasks running 1/4 (MAX_TASKS)`), 이어서 작업 목록(삭제된 프로젝트 제외) 또는 한 작업의 상태·비용·결과 보고. 끝난 작업의 `transcript.md`가 없거나 종료보다 오래됐으면 이때 다시 만듦 |
 | `proj wait <task> [초]` | 작업이 끝날 때까지 기다렸다가 `status` 출력 (기본 1800초, 넘으면 종료 코드 3). 메인 에이전트는 이것으로 기다림 |
-| `proj logs <task> [-f]` | Claude의 메시지와 도구 호출 요약 (`-f` 실시간, 작업이 끝나면 멈춤) |
+| `proj logs <task> [-f]` | 에이전트(Claude 또는 Codex)의 메시지와 도구 호출 요약 (`-f` 실시간, 작업이 끝나면 멈춤) |
 | `proj transcript <task>` | 대화 기록 `transcript.md`를 지금 다시 만듦 (진행 중이면 그 시점까지). 아래 "대화 기록" |
 | `proj diff <task>` | 커밋 안 된 변경, base 이후 작업 브랜치 커밋, diffstat, VS Code로 여는 경로 |
 | `proj close <task>` | 체크아웃 작업: 아무것도 지우지 않음. 작업 브랜치에 있고 변경이 없으면 기본 브랜치로 돌아감. worktree 작업: worktree 삭제(브랜치 유지), 커밋 안 된 변경이 있으면 거부 |
+
+## Codex 작업
+
+`proj task <name> --codex <지시>`: 허브가 작은 작업을 Claude 한도를 쓰지 않고 Codex에 바로 맡긴다.
+
+| 항목 | 내용 |
+|---|---|
+| 실행 | 프로젝트 컨테이너에서 `ask-codex --task`(`codex exec`, 전체 권한, 컨테이너가 샌드박스). 모든 도구 호출은 guard 훅을 거침 |
+| 계정 | 그 프로젝트의 Claude 계정이 쓰는 Codex 계정(`proj helper use`). 없거나 로그아웃이면 흔적 없이 거부 |
+| 브랜치 | Claude 작업과 같음: `agent/<id>`(또는 `--worktree`, `--from`, `--repo`). Codex가 그 브랜치에 commit. 병합·push·PR은 하지 않음, `--merge`와 같이 못 씀 |
+| 한도 | Claude `USAGE_MAX` 검사 대신 그 Codex 계정의 플랜 한도(30분보다 오래되면 먼저 다시 읽음)가 `USAGE_MAX` 이상이면 거부. `MAX_TASKS`에는 포함 |
+| 기록 | `meta`에 `AGENT=codex`, `HELPER=<Codex 계정>`. `log.jsonl`은 Codex JSON 이벤트, 마지막 답은 `result.md`. `status`는 토큰 수와 답, `logs`는 명령·편집·메시지, `transcript.md`는 지시와 단계 |
+| 이어가기 | `proj reply <task>`가 같은 Codex 스레드를 이어감(`codex exec resume`). 스레드는 그 Codex 계정 폴더에 저장 |
+| 시간 | 기본 3600초(`ASK_CODEX_TASK_TIMEOUT`) |
+
+프로젝트 에이전트(Claude)는 작업 안에서 `ask-codex`(읽기 전용, `--write`, `--image`)로 Codex를 부른다 — 같은 Codex 계정.
 
 ## 프로젝트 종류
 

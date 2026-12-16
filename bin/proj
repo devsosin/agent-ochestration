@@ -63,9 +63,11 @@ dc() { # dc <name> <compose args...>
   ensure_settings "$name"; mkdir -p "$PLUGINS_DIR"   # missing bind sources would become empty directories
   # Claude Code's session files (bind-mounted ~/.claude/projects) for transcript.md; made here so Docker does not create it.
   export SESSIONS_DIR="$HUB/sessions/$name"; mkdir -p "$SESSIONS_DIR"
-  # The account's Gemini / Codex logins (proj account login), bind-mounted writable; made here so Docker does not.
+  # The Codex / Gemini helper accounts the project's Claude account uses (proj helper), bind-mounted writable at
+  # ~/.codex and ~/.gemini; made here so Docker does not. The NanoBanana key stays with the Claude account.
   local acct; acct="$(project_var "$name" ACCOUNT_DIR)"
-  [ -z "$acct" ] || ( umask 077; mkdir -p "$acct/gemini" "$acct/codex"; [ -f "$acct/nanobanana.key" ] || : > "$acct/nanobanana.key" )
+  export CODEX_DIR GEMINI_DIR; CODEX_DIR="$(helper_mount "$name" codex)"; GEMINI_DIR="$(helper_mount "$name" gemini)"
+  ( umask 077; mkdir -p "$CODEX_DIR" "$GEMINI_DIR"; [ -z "$acct" ] || [ -f "$acct/nanobanana.key" ] || : > "$acct/nanobanana.key" )
   local refs rc=0; refs="$(refs_override "$name")"   # read-only reference repos (proj ref), if any
   # The knowledge secret must exist even while knowledge is off (empty token).
   export KNOWLEDGE_TOKEN_FILE; KNOWLEDGE_TOKEN_FILE="$(knowledge_token_file "$name")"
@@ -108,7 +110,7 @@ cmd_account() {
     ls) account_ls ;;
     use) account_use "$@" ;;
     login) account_login "$@" ;;
-    *) die "usage: proj account add <alias> | ls | use <project> <alias> | login <alias> gemini|codex|nanobanana|status" ;;
+    *) die "usage: proj account add <alias> | ls | use <project> <alias> | login <alias> nanobanana|codex|gemini|status" ;;
   esac
 }
 
@@ -147,16 +149,20 @@ account_add() {
   echo "saved account '$alias'. Running projects pick up new tokens on the next task."
 }
 
-account_login() { # proj account login <alias> gemini|codex|nanobanana|status: the account's helper-CLI logins (user only)
-  local alias="${1:-}" tool="${2:-status}" dir key img=agent-hub:base
-  local use="usage: proj account login <alias> gemini|codex|nanobanana|status"
+account_login() { # proj account login <alias> nanobanana|codex|gemini|status (user only)
+  # codex|gemini: shortcut for proj helper login <tool> <the account's helper, else <alias>> + proj helper use.
+  local alias="${1:-}" tool="${2:-status}" dir key h
+  local use="usage: proj account login <alias> nanobanana|codex|gemini|status"
   valid_name "$alias" && [ -d "$(account_dir "$alias")" ] || die "$use (proj account ls)"
   dir="$(account_dir "$alias")"
-  ( umask 077; mkdir -p "$dir/gemini" "$dir/codex"; [ -f "$dir/nanobanana.key" ] || : > "$dir/nanobanana.key" )
+  ( umask 077; [ -f "$dir/nanobanana.key" ] || : > "$dir/nanobanana.key" )
   case "$tool" in
-    status) printf 'gemini=%s codex=%s nanobanana=%s\n' "$(login_state "$dir" gemini)" "$(login_state "$dir" codex)" \
-              "$(login_state "$dir" nanobanana)"; return ;;
-    gemini|codex) ;;
+    status) printf 'codex=%s gemini=%s nanobanana=%s\n' "$(helper_label "$alias" codex)" "$(helper_label "$alias" gemini)" \
+              "$([ -s "$dir/nanobanana.key" ] && echo yes || echo no)"; return ;;
+    codex|gemini)
+      h="$(helper_link "$alias" "$tool")"; h="${h:-$alias}"
+      helper_login "$tool" "$h"
+      [ "$(helper_link "$alias" "$tool")" = "$h" ] || helper_use "$alias" "$tool" "$h" ;;
     nanobanana)
       # NanoBanana takes only an API key (Google AI Studio, billing on for image models), not the Google login.
       read -rsp "Gemini API key for NanoBanana (aistudio.google.com/apikey; empty removes it): " key; echo
@@ -167,27 +173,174 @@ account_login() { # proj account login <alias> gemini|codex|nanobanana|status: t
           "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1" || die "Google rejected the key; nothing saved"
       fi
       ( umask 077; printf '%s' "$key" > "$dir/nanobanana.key" )   # in place: running containers read it at the next call
-      echo "nanobanana for '$alias': $(login_state "$dir" nanobanana)"; return ;;
+      echo "nanobanana for '$alias': $([ -s "$dir/nanobanana.key" ] && echo yes || echo no)" ;;
     *) die "$use" ;;
   esac
-  docker image inspect "$img" >/dev/null 2>&1 || die "$img is missing: proj build"
-  # A throwaway container with only this login folder: the login never touches the host's ~/.gemini or ~/.codex
-  # (the host's Codex login belongs to imagegen).
-  if [ "$tool" = codex ]; then
-    echo "Open the URL, sign in to ChatGPT for '$alias' and enter the code (device code login must be allowed in ChatGPT settings)."
-    docker run --rm -it -v "$dir/codex:/home/node/.codex" "$img" codex login --device-auth
-  else
-    echo "Pick 'Login with Google', open the URL, sign in for '$alias', paste the code back; then type /quit."
-    docker run --rm -it -e NO_BROWSER=true -w /home/node -v "$dir/gemini:/home/node/.gemini" "$img" gemini
-  fi
-  echo "$tool for '$alias': $(login_state "$dir" "$tool"). Projects on this account use it from their next call."
 }
-login_state() { # login_state <account dir> gemini|codex: yes when the CLI's credential file is there
-  case "$2" in
-    gemini) [ -s "$1/gemini/oauth_creds.json" ] && echo yes || echo no ;;
-    codex) [ -s "$1/codex/auth.json" ] && echo yes || echo no ;;
-    nanobanana) [ -s "$1/nanobanana.key" ] && echo yes || echo no ;;
+
+# --- helper accounts (Codex / Gemini logins) -----------------------------------
+# A helper account is one ChatGPT (Codex) or Google (Gemini) login: $HUB/helpers/<tool>/<name>/, the CLI's home
+# folder (~/.codex, ~/.gemini). Listed apart from Claude accounts; each Claude account uses at most one per tool
+# (accounts/<alias>/helpers: codex=<name>, gemini=<name>), and several Claude accounts may share one. The login is
+# one file that the CLI refreshes in place, so it is shared by mounting the same folder, never by copying it.
+
+HELPER_TOOLS="codex gemini"
+helper_dir() { printf '%s/helpers/%s/%s' "$HUB" "$1" "$2"; }   # helper_dir <tool> <name>
+valid_tool() { case "$1" in codex|gemini) return 0 ;; *) return 1 ;; esac; }
+helper_link() { # helper_link <alias> <tool>: the helper account the Claude account uses, empty for none
+  local f; f="$(account_dir "$1")/helpers"
+  [ ! -f "$f" ] || sed -n "s/^$2=//p" "$f" | tail -1
+}
+helper_set_link() { # helper_set_link <alias> <tool> <name|"">
+  local f; f="$(account_dir "$1")/helpers"
+  { [ ! -f "$f" ] || grep -v "^$2=" "$f" || true; [ -z "$3" ] || echo "$2=$3"; } > "$f.tmp" && mv "$f.tmp" "$f"
+}
+helper_state() { # helper_state <tool> <name>: yes when the CLI's credential file is there
+  local d; d="$(helper_dir "$1" "$2")"
+  case "$1" in
+    codex) [ -s "$d/auth.json" ] ;;
+    gemini) [ -s "$d/oauth_creds.json" ] ;;
+  esac && echo yes || echo no
+}
+helper_names() { # helper_names <tool>: helper accounts of one tool, one per line
+  local d
+  for d in "$HUB/helpers/$1"/*/; do [ -d "$d" ] && basename "$d"; done
+  return 0
+}
+helper_users() { # helper_users <tool> <name>: Claude accounts using it, space-separated
+  local d out=""
+  for d in "$HUB"/accounts/*/; do
+    [ -d "$d" ] || continue
+    [ "$(helper_link "$(basename "$d")" "$1")" != "$2" ] || out="$out${out:+ }$(basename "$d")"
+  done
+  echo "$out"
+}
+helper_label() { # helper_label <alias> <tool>: "<name>", "<name>(no login)" or "-"
+  local h; h="$(helper_link "$1" "$2")"
+  if [ -z "$h" ]; then echo -; elif [ "$(helper_state "$2" "$h")" = yes ]; then echo "$h"; else echo "$h(no login)"; fi
+}
+helper_mount() { # helper_mount <project> <tool>: host folder mounted at the CLI's home in the project's container
+  local h; h="$(helper_link "$(project_var "$1" ACCOUNT)" "$2")"
+  # No helper account: a folder of the project's own, so a login can never come from another account by accident.
+  if [ -n "$h" ]; then helper_dir "$2" "$h"; else printf '%s/helpers/none/%s/%s' "$HUB" "$1" "$2"; fi
+}
+helper_need() { # helper_need <project> <tool>: dies unless the project's account uses a logged-in helper account
+  local a h; a="$(project_var "$1" ACCOUNT)"; h="$(helper_link "$a" "$2")"
+  [ -n "$h" ] || die "account $a has no $2 account: proj helper use $a $2 <name> (proj helper ls)"
+  [ "$(helper_state "$2" "$h")" = yes ] || die "$2 account $h is not logged in: proj helper login $2 $h (in a terminal)"
+}
+
+helpers_migrate() { # logins kept in accounts/<alias>/codex|gemini (before helper accounts) become helper accounts <alias>
+  local d a t moved="" accts=""
+  for d in "$HUB"/accounts/*/; do
+    [ -d "$d" ] || continue
+    a="$(basename "$d")"
+    for t in $HELPER_TOOLS; do
+      [ -d "$d$t" ] && [ ! -L "$d$t" ] || continue
+      if [ -z "$(ls -A "$d$t" 2>/dev/null)" ]; then rmdir "$d$t" 2>/dev/null || true; continue; fi
+      [ ! -e "$(helper_dir "$t" "$a")" ] || continue   # a helper account of that name exists: leave both for the user
+      ( umask 077; mkdir -p "$HUB/helpers/$t" ) && mv "$d$t" "$(helper_dir "$t" "$a")" || continue
+      [ -n "$(helper_link "$a" "$t")" ] || helper_set_link "$a" "$t" "$a"
+      moved="$moved $t/$a"
+      case " $accts " in *" $a "*) ;; *) accts="$accts $a" ;; esac
+    done
+  done
+  [ -n "$moved" ] || return 0
+  echo "proj: moved Codex/Gemini logins to helper accounts:$moved (proj helper ls)" >&2
+  for a in $accts; do remount_account "$a" >&2; done
+}
+
+cmd_helper() {
+  local sub="${1:-ls}"; shift || true
+  case "$sub" in
+    ls) helper_ls ;;
+    login) valid_tool "${1:-}" && valid_name "${2:-}" || die "usage: proj helper login codex|gemini <name>"; helper_login "$1" "$2" ;;
+    logout) helper_logout "$@" ;;
+    rm) helper_rm "$@" ;;
+    use) helper_use "$@" ;;
+    *) die "usage: proj helper ls | login codex|gemini <name> | logout codex|gemini <name> | rm codex|gemini <name> | use <alias> codex|gemini <name>|-" ;;
   esac
+}
+
+helper_ls() {
+  local t h any
+  for t in $HELPER_TOOLS; do
+    echo "$t"; any=""
+    for h in $(helper_names "$t"); do
+      any=1
+      printf '  %-12s login=%-3s used by: %-16s %s\n' "$h" "$(helper_state "$t" "$h")" "$(helper_users "$t" "$h" | sed 's/^$/-/')" \
+        "$(helper_usage_line "$t" "$h")"
+    done
+    [ -n "$any" ] || echo "  (none: proj helper login $t <name>)"
+  done
+}
+
+helper_login() { # helper_login <tool> <name>: signs the helper account in, in a throwaway container (user only)
+  local t="$1" h="$2" dir img=agent-hub:base
+  dir="$(helper_dir "$t" "$h")"
+  docker image inspect "$img" >/dev/null 2>&1 || die "$img is missing: proj build"
+  ( umask 077; mkdir -p "$dir" )
+  # Only this login folder is mounted: the login never touches the host's ~/.codex (imagegen's) or ~/.gemini.
+  if [ "$t" = codex ]; then
+    echo "Open the URL, sign in to ChatGPT for '$h' and enter the code (device code login must be allowed in ChatGPT settings)."
+    docker run --rm -it -v "$dir:/home/node/.codex" "$img" codex login --device-auth
+  else
+    echo "Pick 'Login with Google', open the URL, sign in for '$h', paste the code back; then type /quit."
+    docker run --rm -it -e NO_BROWSER=true -w /home/node -v "$dir:/home/node/.gemini" "$img" gemini
+  fi
+  echo "$t account '$h': login=$(helper_state "$t" "$h"); used by: $(helper_users "$t" "$h" | sed 's/^$/none (proj helper use <alias> '"$t $h"')/')"
+}
+
+helper_logout() { # helper_logout <tool> <name>: removes the login, keeps the account and who uses it
+  local t="${1:-}" h="${2:-}" dir
+  valid_tool "$t" && valid_name "$h" && [ -d "$(helper_dir "$t" "$h")" ] || die "usage: proj helper logout codex|gemini <name> (proj helper ls)"
+  dir="$(helper_dir "$t" "$h")"
+  if [ "$t" = codex ]; then
+    # codex logout also revokes the token at OpenAI; the file goes in any case.
+    ! docker image inspect agent-hub:base >/dev/null 2>&1 \
+      || docker run --rm -v "$dir:/home/node/.codex" agent-hub:base codex logout >/dev/null 2>&1 || true
+    rm -f "$dir/auth.json"
+  else
+    rm -f "$dir/oauth_creds.json" "$dir/google_accounts.json"
+  fi
+  rm -f "$HUB/usage/helpers/$t.$h.jsonl"
+  echo "$t account '$h' logged out (still used by: $(helper_users "$t" "$h" | sed 's/^$/-/')). Sign in again: proj helper login $t $h"
+}
+
+helper_rm() { # helper_rm <tool> <name>: deletes a helper account no Claude account uses
+  local t="${1:-}" h="${2:-}" u
+  valid_tool "$t" && valid_name "$h" && [ -d "$(helper_dir "$t" "$h")" ] || die "usage: proj helper rm codex|gemini <name> (proj helper ls)"
+  u="$(helper_users "$t" "$h")"
+  [ -z "$u" ] || die "$t account $h is used by: $u. First: proj helper use <alias> $t <other>|-"
+  [ "$(helper_state "$t" "$h")" = no ] || helper_logout "$t" "$h" >/dev/null
+  rm -rf "$(helper_dir "$t" "$h")"; rm -f "$HUB/usage/helpers/$t.$h.jsonl"
+  echo "removed $t account $h"
+}
+
+helper_use() { # helper_use <alias> <tool> <name>|-: which helper account a Claude account uses; recreates idle projects
+  local a="${1:-}" t="${2:-}" h="${3:-}"
+  local use="usage: proj helper use <alias> codex|gemini <name>|-"
+  valid_name "$a" && [ -d "$(account_dir "$a")" ] && valid_tool "$t" && [ -n "$h" ] || die "$use"
+  if [ "$h" = - ]; then h=""; else
+    valid_name "$h" || die "$use"
+    [ -d "$(helper_dir "$t" "$h")" ] || die "no $t account $h: proj helper login $t $h (proj helper ls)"
+  fi
+  helper_set_link "$a" "$t" "$h"
+  echo "account $a: $t=$(helper_label "$a" "$t")"
+  remount_account "$a"
+}
+
+remount_account() { # remount_account <alias>: re-creates the running containers of the account's projects (helper folders
+  # are bind mounts, fixed when a container is created); projects with running tasks are named instead.
+  local f n busy=""
+  for f in "$HUB"/projects/*.env; do
+    [ -f "$f" ] || continue
+    n="$(basename "$f" .env)"
+    [ "$(project_var "$n" ACCOUNT)" = "$1" ] || continue
+    [ "$(docker inspect -f '{{.State.Running}}' "$(container "$n")" 2>/dev/null)" = true ] || continue   # next start mounts it
+    if [ -n "$(running_tasks "$n")" ]; then busy="$busy $n"; else dc "$n" up -d >/dev/null 2>&1 && echo "  $n: re-created"; fi
+  done
+  [ -z "$busy" ] || echo "  running tasks in:$busy — after they finish: proj up <name>"
 }
 
 account_use() { # proj account use <project> <alias>: the token is a container secret, so this recreates the container
@@ -210,10 +363,10 @@ account_ls() {
   for d in "$HUB"/accounts/*/; do
     [ -d "$d" ] || continue
     a="$(basename "$d")"
-    printf '%-12s claude=%s github=%s gemini=%s codex=%s nanobanana=%s  %s%s\n' "$a" \
+    printf '%-12s claude=%s github=%s codex=%s gemini=%s nanobanana=%s  %s%s\n' "$a" \
       "$([ -s "$d/claude.token" ] && echo yes || echo no)" \
       "$([ -s "$d/gh.token" ] && echo yes || echo no)" \
-      "$(login_state "$d" gemini)" "$(login_state "$d" codex)" "$(login_state "$d" nanobanana)" \
+      "$(helper_label "$a" codex)" "$(helper_label "$a" gemini)" "$([ -s "$d/nanobanana.key" ] && echo yes || echo no)" \
       "$(usage_line "$a")" \
       "$([ "$a" = "$DEFAULT_ACCOUNT" ] && echo '  (default)' || true)"
   done
@@ -1117,7 +1270,8 @@ usage_source() { # newest file holding the account's rate-limit data (task log o
   local f m newest="" best=0
   for f in "$HUB"/tasks/*/*/log.jsonl "$HUB/usage/$1.jsonl"; do
     [ -s "$f" ] || continue
-    case "$f" in */usage/*) ;; *) [ "$(meta "$(dirname "$f")" ACCOUNT)" = "$1" ] || continue ;; esac
+    # Codex tasks log no Claude limits; their logs would hide the account's last Claude data.
+    case "$f" in */usage/*) ;; *) [ "$(meta "$(dirname "$f")" ACCOUNT)" = "$1" ] && [ "$(meta "$(dirname "$f")" AGENT)" != codex ] || continue ;; esac
     m="$(stat -f %m "$f")"
     if [ "$m" -gt "$best" ]; then best="$m"; newest="$f"; fi
   done
@@ -1135,32 +1289,54 @@ usage_probe() { # one minimal request (no tools, tiny prompt, Haiku: ~900 tokens
   if [ -s "$HUB/usage/$1.jsonl.tmp" ]; then mv "$HUB/usage/$1.jsonl.tmp" "$HUB/usage/$1.jsonl"; else rm -f "$HUB/usage/$1.jsonl.tmp"; fi
 }
 
-usage_helpers() { # usage_helpers <alias>: plan limits of the account's Codex / Gemini logins (image/agent-usage, no model call)
-  local dir tools="" img=agent-hub:base f
-  dir="$(account_dir "$1")"; f="$HUB/usage/$1.helpers.jsonl"
-  [ "$(login_state "$dir" codex)" = no ] || tools=codex
-  [ "$(login_state "$dir" gemini)" = no ] || tools="$tools gemini"
-  [ -n "$tools" ] && docker image inspect "$img" >/dev/null 2>&1 || return 0
-  mkdir -p "$HUB/usage"
-  # A throwaway container with only this account's logins, like proj account login (Gemini may refresh its token there).
-  docker run --rm -v "$dir/codex:/home/node/.codex" -v "$dir/gemini:/home/node/.gemini" "$img" agent-usage $tools \
-    > "$f.tmp" 2>/dev/null || true
-  if [ -s "$f.tmp" ]; then mv "$f.tmp" "$f"; else rm -f "$f.tmp"; fi
+helper_usage_file() { printf '%s/usage/helpers/%s.%s.jsonl' "$HUB" "$1" "$2"; }   # helper_usage_file <tool> <name>
+
+helper_usage_refresh() { # helper_usage_refresh <tool> <name>: the helper account's plan limits (image/agent-usage, no model call)
+  local t="$1" h="$2" f img=agent-hub:base err
+  f="$(helper_usage_file "$t" "$h")"; mkdir -p "$(dirname "$f")"
+  [ "$(helper_state "$t" "$h")" = yes ] || { rm -f "$f"; return 0; }
+  # A throwaway container with only this login, like proj helper login (Gemini may refresh its token there).
+  if docker image inspect "$img" >/dev/null 2>&1; then
+    docker run --rm -v "$(helper_dir "$t" "$h"):/home/node/.$t" "$img" agent-usage "$t" > "$f.tmp" 2> "$f.err" || true
+  else
+    echo "no $img image" > "$f.err"
+  fi
+  # Keep only the tool's JSON line; anything else (no agent-usage in an old image, docker errors) becomes an error line.
+  grep -E '^\{.*"tool":"'"$t"'"' "$f.tmp" > "$f.line" 2>/dev/null || true
+  if [ -s "$f.line" ]; then mv "$f.line" "$f"; else
+    err="$({ grep -hv '^[[:space:]]*$' "$f.err" "$f.tmp" 2>/dev/null || true; } | tail -1 | cut -c1-200)"
+    jq -nc --arg t "$t" --arg e "agent-usage failed: ${err:-no output} (proj build, then proj usage --refresh)" --argjson now "$(date +%s)" \
+      '{tool: $t, checked_at: $now, plan: null, windows: [], error: $e}' > "$f"
+  fi
+  rm -f "$f.tmp" "$f.err" "$f.line"
 }
 
-helper_lines() { # helper_lines <alias>: one line per helper CLI from the last usage_helpers, e.g. "  codex (plus) 5h 12% …"
-  local f="$HUB/usage/$1.helpers.jsonl"
-  [ -s "$f" ] || return 0
+helper_usage_line() { # helper_usage_line <tool> <name>: "(plus)  5h 12% (until …)  7d 40%  [checked …]" from the last refresh
+  local f; f="$(helper_usage_file "$1" "$2")"
+  if [ ! -s "$f" ]; then
+    [ "$(helper_state "$1" "$2")" = no ] || echo "not checked yet (proj usage --refresh)"
+    return 0
+  fi
   # Windows past their reset count as 0, like Claude's; Gemini shows its three most used models.
   jq -r --argjson now "$(date +%s)" '
     def t: localtime | strftime("%m/%d %H:%M");
-    "  \(.tool)\(if .plan then " (\(.plan))" else "" end)  "
+    (if .plan then "(\(.plan))  " else "" end)
     + (if .error then "error: \(.error)" else
         ([.windows[] | select(.resets_at == null or .resets_at > $now)] | .[:3]
          | map("\(.name) \(.used * 100 | round)%" + (if .used > 0 and .resets_at then " (until \(.resets_at | t))" else "" end))
          | if length == 0 then "0%" else join("  ") end)
       end)
-    + "  [checked \(.checked_at | t)]"' "$f" 2>/dev/null || true
+    + "  [checked \(.checked_at | t)]"' "$f" 2>/dev/null | head -1 || true
+}
+
+helper_usage_ok() { # helper_usage_ok <tool> <name>: dies when a window is at or over USAGE_MAX; refreshes data older than USAGE_STALE
+  local f u; f="$(helper_usage_file "$1" "$2")"
+  [ -s "$f" ] && [ $(( $(date +%s) - $(stat -f %m "$f") )) -lt "$USAGE_STALE" ] || helper_usage_refresh "$1" "$2"
+  [ -s "$f" ] || return 0
+  u="$(jq -r --argjson now "$(date +%s)" --argjson max "$USAGE_MAX" \
+    '[.windows[] | select(.used >= $max and (.resets_at == null or .resets_at > $now))] | first
+     | if . then "\(.name) \(.used * 100 | round)%" + (if .resets_at then " until \(.resets_at | localtime | strftime("%m/%d %H:%M"))" else "" end) else empty end' "$f" 2>/dev/null || true)"
+  [ -z "$u" ] || die "$1 account $2 is at $u (USAGE_MAX=$USAGE_MAX). Switch: proj helper use <alias> $1 <other>, or wait"
 }
 
 usage_windows() { # usage_windows <alias> -> lines "five_hour 0.81 <resetsAt> allowed"
@@ -1202,16 +1378,26 @@ EOF
 }
 
 cmd_usage() { # proj usage [--refresh]
-  local d
+  local d a t h
   if [ "${1:-}" = --refresh ]; then
-    for d in "$HUB"/accounts/*/; do [ -d "$d" ] && { usage_probe "$(basename "$d")"; usage_helpers "$(basename "$d")"; }; done
+    for d in "$HUB"/accounts/*/; do [ -d "$d" ] && usage_probe "$(basename "$d")"; done
+    for t in $HELPER_TOOLS; do for h in $(helper_names "$t"); do helper_usage_refresh "$t" "$h"; done; done
   fi
+  echo "claude"
   for d in "$HUB"/accounts/*/; do
     [ -d "$d" ] || continue
-    printf '%-12s %s\n' "$(basename "$d")" "$(usage_line "$(basename "$d")")"
-    helper_lines "$(basename "$d")"
+    a="$(basename "$d")"
+    printf '  %-12s %s  [codex=%s gemini=%s]\n' "$a" "$(usage_line "$a")" "$(helper_label "$a" codex)" "$(helper_label "$a" gemini)"
   done
-  echo "(Claude: latest task or probe; --refresh asks Claude now, ~900 tokens each, and reads Codex/Gemini plan limits without a model call. USAGE_MAX=$USAGE_MAX blocks new Claude tasks)"
+  for t in $HELPER_TOOLS; do
+    [ -n "$(helper_names "$t")" ] || continue
+    echo "$t"
+    for h in $(helper_names "$t"); do
+      printf '  %-12s %s%s\n' "$h" "$(helper_usage_line "$t" "$h")" \
+        "$([ "$(helper_state "$t" "$h")" = yes ] || echo 'not logged in (proj helper login '"$t $h"')')"
+    done
+  done
+  echo "(Claude: latest task or probe; --refresh asks Claude now, ~900 tokens each, and reads Codex/Gemini plan limits without a model call. USAGE_MAX=$USAGE_MAX blocks new tasks)"
 }
 
 cmd_model() { # proj model <project> [model | -]: read at each launch, no restart needed
@@ -1300,19 +1486,29 @@ result_field() { # last result event's field from log.jsonl
   jq -rs --arg k "$2" '[.[] | select(.type == "result")] | last | .[$k] // empty' "$1/log.jsonl" 2>/dev/null || true
 }
 
-session_id() {
+session_id() { # Claude's session id, or the Codex thread id of a --codex task
   [ -s "$1/log.jsonl" ] || return 0
-  jq -r 'select(.type == "system" and .subtype == "init") | .session_id' "$1/log.jsonl" 2>/dev/null | tail -1
+  jq -r 'if .type == "system" and .subtype == "init" then .session_id elif .type == "thread.started" then .thread_id else empty end' \
+    "$1/log.jsonl" 2>/dev/null | tail -1
+}
+task_result() { # the final answer: Claude's result event, or the last Codex message (result.md)
+  if [ "$(meta "$1" AGENT)" = codex ]; then [ ! -f "$1/result.md" ] || cat "$1/result.md"; else result_field "$1" result; fi
 }
 
-can_launch() { # checks that must pass before a task leaves any trace (branch, worktree, record)
+can_launch() { # can_launch <project> [claude|codex]: checks that must pass before a task leaves any trace (branch, worktree, record)
   [ "$(running_tasks | wc -l | tr -d ' ')" -lt "$MAX_TASKS" ] || die "MAX_TASKS=$MAX_TASKS tasks already running (proj status)"
-  usage_ok "$(project_var "$1" ACCOUNT)"
+  if [ "${2:-claude}" = codex ]; then
+    helper_need "$1" codex
+    helper_usage_ok codex "$(helper_link "$(project_var "$1" ACCOUNT)" codex)"
+  else
+    usage_ok "$(project_var "$1" ACCOUNT)"
+  fi
 }
 
 launch() { # launch <task dir> [session id to resume]
   local d="$1" resume="${2:-}" id project workdir sys model merge
   id="$(basename "$d")"; project="$(meta "$d" PROJECT)"; workdir="$(meta "$d" WORKDIR)"
+  if [ "$(meta "$d" AGENT)" = codex ]; then launch_codex "$d" "$resume"; return; fi
   can_launch "$project"
   refresh_harness "$project" "$d"; refresh_refs "$project"; knowledge_ready "$project"
   model="$(project_var "$project" MODEL || true)"
@@ -1349,6 +1545,40 @@ launch() { # launch <task dir> [session id to resume]
       --append-system-prompt "$s" "$@" < "$t/prompt.txt" >> "$t/log.jsonl" 2>> "$t/stderr.log"
     echo $? > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" "$sys" ${model:+--model "$model"} ${resume:+--resume "$resume"}
   echo "$id started ($project). proj status $id · proj logs $id -f"
+}
+
+launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs Codex (ask-codex --task) instead of Claude
+  local d="$1" resume="${2:-}" id project workdir sys
+  id="$(basename "$d")"; project="$(meta "$d" PROJECT)"; workdir="$(meta "$d" WORKDIR)"
+  can_launch "$project" codex
+  refresh_refs "$project"
+  # Codex exec has no system prompt option: the rules go in front of the first prompt (a resumed thread has them).
+  if [ -z "$resume" ]; then
+    sys="You are the task agent of an agent-hub project container (not a helper). Task $id, working directory $workdir"
+    if [ -n "$(meta "$d" BRANCH)" ]; then
+      sys="$sys on branch $(meta "$d" BRANCH) (from $(meta "$d" BASE)). Commit your changes on this branch with clear messages; do not switch branches."
+      [ -z "$(meta "$d" FROM)" ] || sys="$sys $(meta "$d" BASE) holds earlier work on this topic: read its git log and its diff against the default branch before you continue."
+    else
+      sys="$sys on the checked-out branch. Do not commit unless the task asks."
+    fi
+    is_repo "$workdir" || sys="$sys This is a multi-repo workspace: each subfolder with its own .git is a separate repository. Commit in the repository you changed, on a new branch, never on its default branch."
+    sys="$sys Do not merge, push, open pull requests, or read .env files. Run the project's checks for what you changed. Remove what this task created outside the commit (caches, temp files). End with a short report: what changed, how you verified it, open questions; file paths relative to the working directory."
+    printf '%s\n\nTask:\n%s\n' "$sys" "$(cat "$d/prompt.txt")" > "$d/codex-prompt.txt"
+  else
+    cp "$d/prompt.txt" "$d/codex-prompt.txt"
+  fi
+  rm -f "$d/exit" "$d/pid" "$d/result.md"
+  printf 'ACCOUNT=%s\nHELPER=%s\n' "$(project_var "$project" ACCOUNT)" "$(helper_link "$(project_var "$project" ACCOUNT)" codex)" >> "$d/meta"
+  ensure_up "$project"
+  image_stale "$project"
+  # The guard judges writes against the whole project folder, as for Claude tasks.
+  docker exec -d -e AGENT_HUB_PROJECT_DIR="$(project_var "$project" PROJECT_DIR)" "$(container "$project")" sh -c '
+    t="$1"; w="$2"; shift 2
+    echo $$ > "$t/pid"
+    cd "$w" || { echo 127 > "$t/exit"; exit 0; }
+    ask-codex --task --last "$t/result.md" "$@" - < "$t/codex-prompt.txt" >> "$t/log.jsonl" 2>> "$t/stderr.log"
+    echo $? > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" ${resume:+--resume "$resume"}
+  echo "$id started ($project, codex). proj status $id · proj logs $id -f"
 }
 
 new_task_id() { # new_task_id <project> -> yymmdd-HHMMSS-NNNN (random NNNN), unique in all projects (task_dir looks ids up globally).
@@ -1437,10 +1667,11 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
 }
 
 cmd_task() {
-  local name="${1:-}" wt=0 sub="" from="" merge="" id dir d prompt WORKDIR BRANCH BASE
+  local name="${1:-}" wt=0 sub="" from="" merge="" agent=claude id dir d prompt WORKDIR BRANCH BASE
   require_project "$name"; shift
   while :; do
     case "${1:-}" in
+      --codex) agent=codex; shift ;;   # Codex does the task (the project's Codex account), not Claude
       --worktree) wt=1; shift ;;
       --repo) sub="${2:-}"; shift 2 ;;
       --from) from="${2:-}"; shift 2 ;;   # task id or branch: new session on a new branch cut from it
@@ -1450,7 +1681,8 @@ cmd_task() {
     esac
   done
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
-  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--merge] <prompt...|->"
+  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--merge | --codex] <prompt...|->"
+  [ "$agent" = claude ] || [ -z "$merge" ] || die "--merge tasks run Claude only"
   if [ -n "$from" ] && [ -d "$(task_dir "$from" 2>/dev/null || true)" ]; then
     from="$(meta "$(task_dir "$from")" BRANCH)"
     [ -n "$from" ] || die "task has no branch to continue from"
@@ -1462,7 +1694,7 @@ cmd_task() {
     is_repo "$dir/$sub" || die "$sub is not a git repository in $name (proj add $name $sub …); repos: $(ws_repos "$dir")"
     dir="$dir/$sub"
   fi
-  can_launch "$name"
+  can_launch "$name" "$agent"
   id="$(new_task_id "$name")"
   d="$HUB/tasks/$name/$id"
   trap "rmdir $(printf %q "$d") 2>/dev/null || true" EXIT   # a failed check drops the empty reservation
@@ -1473,6 +1705,7 @@ cmd_task() {
     "$name" "$WORKDIR" "$BRANCH" "$BASE" "$(date '+%F %T')" > "$d/meta"
   [ -z "$from" ] || echo "FROM=$from" >> "$d/meta"
   [ -z "$merge" ] || echo "MERGE=1" >> "$d/meta"
+  [ "$agent" = claude ] || echo "AGENT=$agent" >> "$d/meta"
   trap - EXIT
   launch "$d"
 }
@@ -1488,7 +1721,7 @@ cmd_reply() {
   [ -n "$sid" ] || die "$id has no session to resume (see $d/stderr.log)"
   w="$(meta "$d" WORKDIR)"; b="$(meta "$d" BRANCH)"
   # Resume needs the session file and the folder it ran in; otherwise start fresh from the task's branch.
-  [ -d "$w" ] && [ -n "$(find "$HUB/sessions/$(meta "$d" PROJECT)" -name "$sid.jsonl" 2>/dev/null | head -1)" ] \
+  [ -d "$w" ] && { [ "$(meta "$d" AGENT)" = codex ] || [ -n "$(find "$HUB/sessions/$(meta "$d" PROJECT)" -name "$sid.jsonl" 2>/dev/null | head -1)" ]; } \
     || die "cannot resume $id: its session or folder is gone. Start a new session from its branch: proj task $(meta "$d" PROJECT) --from $id <prompt>"
   if [ -n "$b" ] && [ -d "$w" ] && [ "$(git -C "$w" rev-parse --abbrev-ref HEAD)" != "$b" ]; then
     # Checkout task whose checkout moved on (proj close or a later task): resume on its own branch.
@@ -1513,8 +1746,14 @@ cmd_status() {
     "$1" "$(meta "$d" PROJECT)" "$(task_state "$d")" "$(meta "$d" BRANCH)" \
     "$(tilde "$(meta "$d" WORKDIR)")$([ -d "$(meta "$d" WORKDIR)" ] || echo ' (gone)')" "$(meta "$d" CREATED)"
   [ ! -f "$d/transcript.md" ] || printf 'transcript %s\n' "$(tilde "$d/transcript.md")"
-  printf 'cost     %s USD, %s turns\n\n' "$(result_field "$d" total_cost_usd)" "$(result_field "$d" num_turns)"
-  result_field "$d" result
+  if [ "$(meta "$d" AGENT)" = codex ]; then
+    printf 'agent    codex (account %s), %s tokens in / %s out\n\n' "$(meta "$d" HELPER)" \
+      "$(jq -s '[.[] | select(.type == "turn.completed") | .usage.input_tokens // 0] | add // 0' "$d/log.jsonl" 2>/dev/null)" \
+      "$(jq -s '[.[] | select(.type == "turn.completed") | .usage.output_tokens // 0] | add // 0' "$d/log.jsonl" 2>/dev/null)"
+  else
+    printf 'cost     %s USD, %s turns\n\n' "$(result_field "$d" total_cost_usd)" "$(result_field "$d" num_turns)"
+  fi
+  task_result "$d"
   if [ -s "$d/stderr.log" ]; then echo; echo "--- stderr (tail)"; tail -5 "$d/stderr.log"; fi
 }
 
@@ -1532,14 +1771,28 @@ status_list() {
   done
 }
 
+# One line per step of a task log: Claude stream-json, or Codex --json events (--codex tasks).
+LOG_JQ='if .type == "assistant" then .message.content[]?
+    | if .type == "text" then .text
+      elif .type == "tool_use" then "→ \(.name) \(.input | tostring | .[0:160])"
+      else empty end
+  elif .type == "item.completed" then .item
+    | if .type == "agent_message" then .text
+      elif .type == "command_execution" then "→ shell \(.command | tostring | .[0:160]) (exit \(.exit_code // "?"))"
+      elif .type == "file_change" then "→ edit \([.changes[]?.path] | join(", "))"
+      elif .type == "mcp_tool_call" then "→ \(.server // "mcp").\(.tool // "?")"
+      elif .type == "web_search" then "→ web search \(.query // "")"
+      elif .type == "error" then "error: \(.message)"
+      else empty end
+  elif .type == "turn.failed" then "turn failed: \(.error.message // "?")"
+  elif .type == "error" then "error: \(.message // "?")"
+  else empty end'
+
 cmd_logs() {
   local d filter
   [ -n "${1:-}" ] || die "usage: proj logs <task> [-f]"
   d="$(task_dir "$1")"
-  filter='select(.type == "assistant") | .message.content[]?
-    | if .type == "text" then .text
-      elif .type == "tool_use" then "→ \(.name) \(.input | tostring | .[0:160])"
-      else empty end'
+  filter="$LOG_JQ"
   if [ "${2:-}" = -f ]; then
     # Stops when the task ends, so callers (the hub agent) are never left with an endless process.
     ( tail -n +1 -F "$d/log.jsonl" 2>/dev/null | jq --unbuffered -r "$filter" ) 2>/dev/null &
@@ -1583,6 +1836,14 @@ TRANSCRIPT_JQ='
 
 transcript_md() { # transcript_md <task dir>: prints the Markdown; fails when no session file is found
   local d="$1" dir sids s
+  if [ "$(meta "$d" AGENT)" = codex ]; then   # Codex keeps its threads in its own account: the task log is the record
+    [ -s "$d/log.jsonl" ] || return 1
+    printf '# Task %s (%s, codex)\n\n## Prompts\n\n' "$(basename "$d")" "$(meta "$d" PROJECT)"
+    cat "$d/prompts.log" 2>/dev/null || true
+    printf '## Steps\n\n'
+    jq -r "$LOG_JQ" "$d/log.jsonl" 2>/dev/null | sed -E 's/(sk-ant-|ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_-]+/[REDACTED]/g'
+    return 0
+  fi
   dir="$HUB/sessions/$(meta "$d" PROJECT)"
   # Every run (first and each proj reply) logs its session id; a resume may keep or change it.
   sids="$(jq -r 'select(.type == "system" and .subtype == "init") | .session_id' "$d/log.jsonl" 2>/dev/null | sort -u)"
@@ -1763,9 +2024,12 @@ proj — per-project agent containers (docs/proj.md)
   proj image <name> agent-hub:base|web|rust|rust-web   (new/add pick it from the code)
   proj model <name> [model|-]                 model for the project's tasks (- = default)
   proj account use <name> <alias>             switch a project to another account
-  proj account login <alias> gemini|codex|status   the account's Google / ChatGPT login for ask-gemini / ask-codex
+  proj account login <alias> nanobanana|status   the account's Gemini API key for NanoBanana images
+  proj helper ls                              Codex (ChatGPT) / Gemini (Google) accounts, who uses them, plan limits
+  proj helper login|logout|rm codex|gemini <name>   sign a helper account in / out (terminal, user only) / delete it
+  proj helper use <alias> codex|gemini <name>|-     which helper account a Claude account's projects use (shareable)
   proj ask <name> gemini|codex [--repo F] [--image file.png [--ref path]...] [--timeout S] <prompt...|->   one read-only helper call
-  proj usage [--refresh]                      5h / 7d limit usage per account (+ Codex / Gemini plan limits)
+  proj usage [--refresh]                      5h / 7d limit usage per Claude account, plan limits per Codex / Gemini account
   proj idle [hours] | install [hours] | uninstall   stop idle containers (default 3h)
   proj hub init|login|run|install|uninstall|status   main agent on the host (Remote Control)
   proj hub use <alias> | login|run --account <alias>  switch the hub to another account / set one up
@@ -1782,7 +2046,7 @@ proj — per-project agent containers (docs/proj.md)
   proj knowledge <name> on [--max internal|confidential] [--propose] | off | rotate   a project's access (token)
   proj ls | up <name> | down <name> | shell <name>
   proj rm <name> [--purge] [--yes]         also deletes what the agent started in Docker; --purge: folder, task records
-  proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--merge] <prompt...|->  run claude on a new branch agent/<id> in the checkout (--worktree: in .worktrees/<id>, for parallel work)
+  proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--merge | --codex] <prompt...|->  run claude on a new branch agent/<id> in the checkout (--worktree: in .worktrees/<id>, for parallel work; --codex: Codex does the task instead, on the project's Codex account)
   proj reply <task> <prompt...|->          continue the task's session
   proj status [task|name] | wait <task> [secs] | logs <task> [-f] | diff <task> | close <task>
   proj transcript <task>                   (re)build the task's transcript.md (also done by status/wait once it ends)
@@ -1797,6 +2061,7 @@ cmd_ask() { # proj ask <name> gemini|codex [--repo <folder>] [--image <file>] [-
   local use="usage: proj ask <name> gemini|codex [--repo <folder>] [--image <file.png>] [--ref <path>]... [--timeout S] <prompt...|->"
   require_project "$name"
   case "$tool" in gemini|codex) shift 2 ;; *) die "$use" ;; esac
+  helper_need "$name" "$tool"
   while :; do
     case "${1:-}" in
       --repo) sub="${2:-}"; shift 2 ;;
@@ -1858,8 +2123,9 @@ cmd_imagegen() { # proj imagegen run [codex] | install | uninstall | status
 
 main() {
   local cmd="${1:-help}"; shift || true
+  helpers_migrate
   case "$cmd" in
-    build|account|new|add|image|alias|model|usage|idle|ls|up|down|rm|shell|task|reply|status|wait|logs|transcript|diff|close|hub|imagegen|plugin|profile|ref|knowledge|actions|ask) "cmd_$cmd" "$@" ;;
+    build|account|helper|new|add|image|alias|model|usage|idle|ls|up|down|rm|shell|task|reply|status|wait|logs|transcript|diff|close|hub|imagegen|plugin|profile|ref|knowledge|actions|ask) "cmd_$cmd" "$@" ;;
     help|-h|--help) usage ;;
     *) usage >&2; exit 1 ;;
   esac

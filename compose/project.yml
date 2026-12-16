@@ -26,10 +26,11 @@ services:
       - ${MANAGED_SETTINGS:?}:/etc/claude-code/managed-settings.json:ro
       - ${TASKS_DIR:?}:/var/agent-hub/tasks
       - claude-config:/home/node/.claude
-      # The account's Gemini / Codex logins (proj account login <alias> gemini|codex). Writable: both CLIs refresh
-      # their tokens in place. bin/proj creates the folders so Docker does not make them root-owned.
-      - ${ACCOUNT_DIR}/gemini:/home/node/.gemini
-      - ${ACCOUNT_DIR}/codex:/home/node/.codex
+      # The Gemini / Codex helper accounts the project's Claude account uses (proj helper use). Writable: both CLIs
+      # refresh their tokens in place, so accounts share a login by mounting the same folder. bin/proj sets both paths
+      # and creates the folders so Docker does not make them root-owned.
+      - ${GEMINI_DIR:?}:/home/node/.gemini
+      - ${CODEX_DIR:?}:/home/node/.codex
       - ${SESSIONS_DIR:?}:/home/node/.claude/projects  # session transcripts, readable on the host (bin/proj sets it)
       - cargo-registry:/usr/local/cargo/registry
       - cargo-git:/usr/local/cargo/git

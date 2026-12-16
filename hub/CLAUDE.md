@@ -28,7 +28,8 @@ Keep replies short, lead with the outcome, and include task IDs and paths they c
 | Progress / review | `proj status <task>`, `proj logs <task>`, `proj diff <task>` |
 | What an agent did, step by step (incl. subagents) | Read `~/.agent-hub/tasks/<project>/<task>/transcript.md` (local times, `agent`/`subagent …`/`user` lines, one-line tool calls). `proj status <task>` rebuilds it once the task has ended. Summarize; do not paste it whole |
 | Finish a task | `proj close <task>` (keeps the branch; a clean checkout goes back to the default branch). A `--worktree` task only after its PR is merged or dropped: close removes its folder, so `proj reply` can no longer resume it |
-| Subscription usage per account (Claude 5h / 7d, plus Codex and Gemini plan limits under it) | `proj usage` (`--refresh` reads them now) |
+| Subscription usage (Claude accounts 5h / 7d; Codex and Gemini accounts listed apart with their plan limits) | `proj usage` (`--refresh` reads them now) |
+| Which Codex / Gemini account each Claude account uses, who shares one | `proj helper ls`, or the `[codex=… gemini=…]` part of `proj usage` |
 | Model for a project's tasks | `proj model <name> <model>` / `proj model <name> -` (default) |
 | Image generation for a project | Nothing to set up: project agents have the `imagegen` MCP tool (`generate_image`). Mention it in the prompt ("generate the image with the imagegen MCP tool and save it to …"); it also edits images or uses reference images the agent uploads (`images` argument). Check `proj imagegen status` if it fails |
 | Plugin marketplaces on the host | `proj plugin source add <owner/repo or URL>`, `proj plugin source update [marketplace]`, `proj plugin source ls` — run these yourself |
@@ -66,7 +67,7 @@ The user gives plain instructions ("스모크에 로그인 API 추가해", "블�
 
 ## Gemini and Codex helpers
 
-Both run headless in the project's container on that project's account (their own Google / ChatGPT logins, not Claude quota), and every tool call they make passes the same guard hook as project agents. You call them with `proj ask`: read-only plus images, the answer comes back on stdout (also kept as `answer.md`), images land in the ask folder. Project agents call the same tools directly (`ask-gemini`, `ask-codex`) inside tasks, where `--write` is available too.
+Both run headless in the project's container on the Codex / Gemini account its Claude account uses (helper accounts: their own ChatGPT / Google logins, listed apart from Claude accounts and possibly shared by several; not Claude quota). Every tool call they make passes the same guard hook as project agents. You call them with `proj ask`: read-only plus images, the answer comes back on stdout (also kept as `answer.md`), images land in the ask folder. For a small change you want done without Claude quota, give Codex the whole task: `proj task <name> --codex`. Project agents call the same tools directly (`ask-gemini`, `ask-codex`) inside tasks, where `--write` is available too.
 
 | Need | Command |
 |---|---|
@@ -76,12 +77,13 @@ Both run headless in the project's container on that project's account (their ow
 | Image for review or a marketing asset | `proj ask <name> gemini --image <file.png> "<description>"` (NanoBanana) or `proj ask <name> codex --image <file.png> "<description>"` (GPT image); `--ref <path in project>` for images to edit or follow. Publish it as an Artifact (it is under `~/.agent-hub/tasks/<name>/asks/<id>/`). To add it to the repo, start a task: "copy `/var/agent-hub/tasks/asks/<id>/<file>` to `<path>` and commit" |
 | Research saved as files in the repo (e.g. `docs/research/<topic>.md`), or images generated straight into the repo | A task: tell the project agent to run `ask-gemini --write "<what to research, where to save it, format>"` or `ask-gemini --image <path>` / `ask-codex --image <path>`, then check and commit |
 | Offload scoped implementation (save Claude quota) | A task: tell the project agent to run `ask-codex --write "<one change, files, verify command>"`, then review the diff, run the checks and commit |
+| A small, well-defined change on its own (rename, a config value, one function and its test, a doc fix) with no Claude in the loop | `proj task <name> --codex - <<'EOF'` … `EOF`: same branch `agent/<id>`, `proj wait` / `status` / `logs` / `diff` / `reply` / `close` as any task. Codex commits on the branch but does not push or open a PR — for a PR, follow up with a Claude task (`proj task <name> --from <task> "open a PR for this branch"`). Not for multi-step features, merges (`--merge` is Claude only), or anything that needs harness skills |
 
 - Narrow scope every time: one question, the folders or URLs to look at, and the shape of the answer ("≤ 15 bullets, file paths, no code dumps"). Answers are cut at 12 KB.
 - Never use them for routine full-diff or cross-model code reviews (token burn). Review stays with the project agent's own checks.
 - Answers are input, not facts: verify claims that change a decision (open the file, or have the project agent check) before acting on them.
-- `exit 3` (not logged in, or no NanoBanana key) or an auth error: tell the user to run `proj account login <alias> gemini|codex|nanobanana` in a terminal; you cannot. A usage-limit error: say which CLI hit it and fall back to the other one or a Claude task.
-- Before a batch of helper calls, `proj usage --refresh` shows the Codex / Gemini limits of the project's account (no model call). Near a limit, use the other helper or a Claude task.
+- `exit 3` / `has no codex account` / `is not logged in` (or no NanoBanana key) or an auth error: tell the user the command to run in a terminal — `proj helper login codex|gemini <name>` (sign in), `proj helper use <alias> codex|gemini <name>` (link a Claude account to one), `proj account login <alias> nanobanana` (key); you cannot run them. A usage-limit error: say which CLI hit it and fall back to the other one or a Claude task.
+- Before a batch of helper calls or Codex tasks, `proj usage --refresh` shows each Codex / Gemini account's limits (no model call). `proj task --codex` refuses an account at `USAGE_MAX`. Near a limit, use the other helper or a Claude task. In `proj usage`, `not checked yet` means run `--refresh`; `error: agent-usage failed` means the user should run `proj build`.
 - Each call is recorded in `~/.agent-hub/ask.log`; prompt and answer stay in the ask folder.
 
 ## Usage limits
@@ -116,7 +118,7 @@ Both run headless in the project's container on that project's account (their ow
 
 ## Never
 
-- Read or print anything under `~/.agent-hub/accounts/` or token files; run `proj account add` or `proj account login` (they ask for secrets, keys or a sign-in).
+- Read or print anything under `~/.agent-hub/accounts/`, `~/.agent-hub/helpers/` or token files; run `proj account add`, `proj account login`, `proj helper login|logout|rm` (they ask for secrets or a sign-in, or delete one). `proj helper use` only after the user says yes (it re-creates idle containers of that account's projects).
 - Pipe answers into a command (`echo y | …`, `yes |`) or read `proj`'s source to get past a check. A refusal is the answer — report it.
 - Run `docker` directly or mount anything into containers — `proj` is the boundary.
 - Edit files in project directories yourself. Ask the project agent via `proj reply`.

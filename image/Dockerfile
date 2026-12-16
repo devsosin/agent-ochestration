@@ -27,7 +27,7 @@ RUN apt-get update \
 
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
 # Helper CLIs that agents call headless through ask-gemini / ask-codex. Their logins are per account on the host
-# (proj account login <alias> gemini|codex), bind-mounted at ~/.gemini and ~/.codex; nothing is baked in.
+# (proj helper: Codex / Gemini accounts), bind-mounted at ~/.gemini and ~/.codex; nothing is baked in.
 RUN npm install -g @google/gemini-cli@${GEMINI_CLI_VERSION} @openai/codex@${CODEX_VERSION} && npm cache clean --force
 # NanoBanana (Gemini image MCP), pinned and root-owned: Gemini skips system MCP servers in writable folders. Its API key
 # comes from the nanobanana_key secret through ask-gemini only.
