@@ -1277,15 +1277,18 @@ cmd_shell() {
 # as fresh as the account's last task. Windows whose reset time has passed count as 0.
 
 usage_source() { # newest file holding the account's rate-limit data (task log or probe); prints "<mtime> <path>"
-  local f m newest="" best=0
-  for f in "$HUB"/tasks/*/*/log.jsonl "$HUB/usage/$1.jsonl"; do
-    [ -s "$f" ] || continue
-    # Codex tasks log no Claude limits; their logs would hide the account's last Claude data.
-    case "$f" in */usage/*) ;; *) [ "$(meta "$(dirname "$f")" ACCOUNT)" = "$1" ] && [ "$(meta "$(dirname "$f")" AGENT)" != codex ] || continue ;; esac
-    m="$(stat -f %m "$f")"
-    if [ "$m" -gt "$best" ]; then best="$m"; newest="$f"; fi
-  done
-  [ -z "$newest" ] || echo "$best $newest"
+  # One awk over all task records and one stat, not a few processes per task: proj usage lists every account.
+  # A task counts for the account of its last run (ACCOUNT is appended per run); Codex tasks log no Claude limits.
+  { awk -F= -v a="$1" '
+      function out() { if (prev != "" && acc == a && ag != "codex") { sub(/meta$/, "log.jsonl", prev); print prev } }
+      FNR == 1 { out(); acc = ""; ag = "" }
+      { prev = FILENAME }
+      $1 == "ACCOUNT" { acc = $2 }
+      $1 == "AGENT" { ag = $2 }
+      END { out() }' "$HUB"/tasks/*/*/meta 2>/dev/null || true
+    echo "$HUB/usage/$1.jsonl"; } \
+    | while IFS= read -r f; do [ ! -s "$f" ] || printf '%s\0' "$f"; done \
+    | xargs -0 stat -f '%m %N' 2>/dev/null | sort -n | tail -1 || true   # no file: no output, not an error
 }
 
 usage_probe() { # one minimal request (no tools, tiny prompt, Haiku: ~900 tokens) just to read the account's limits
