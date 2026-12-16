@@ -50,8 +50,12 @@
     ],
     "deny": [
       "Read(~/.agent-hub/accounts/**)",
+      "Read(~/.agent-hub/helpers/**)",
       "Bash(proj account add*)",
       "Bash(proj account login*)",
+      "Bash(proj helper login*)",
+      "Bash(proj helper logout*)",
+      "Bash(proj helper rm*)",
       "Bash(docker*)",
       "Bash(echo y*)",
       "Bash(yes*)",

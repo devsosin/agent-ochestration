@@ -111,16 +111,36 @@ check "codex --image does not overwrite" 2 "$(FAKE_IMAGE=1 "$C" --image assets/h
 check "codex --image needs an image name" 2 "$("$C" --image notes.txt x 2>/dev/null; echo $?)"
 check "codex --image without a result fails" 1 "$("$C" --image b.png x 2>/dev/null; echo $?)"
 
+# ask-codex --task (proj task --codex): the prompt as given, JSON events, thread kept, resumable.
+echo "the task prompt" | "$C" --task --last "$t/last.md" - > "$t/events" 2>/dev/null
+has "codex --task has full access" "danger-full-access" "$ARGS"
+has "codex --task streams JSON events" "--json" "$ARGS"
+hasnt "codex --task keeps the thread (not ephemeral)" "--ephemeral" "$ARGS"
+hasnt "codex --task adds no helper preamble" "helper called by another agent" "$STDIN"
+has "codex --task gets the prompt" "the task prompt" "$STDIN"
+check "codex --task writes the last message" "codex answer" "$(cat "$t/last.md")"
+echo "more" | "$C" --task --resume th-9 - >/dev/null 2>&1
+check "codex --task --resume continues the thread" "resume th-9 -" "$(tail -3 "$ARGS" | tr '\n' ' ' | sed 's/ $//')"
+check "codex --resume needs --task" 2 "$("$C" --resume th-9 x 2>/dev/null; echo $?)"
+
 # proj ask: argument checks and the docker exec it runs (docker faked).
-export AGENT_HUB_HOME="$t/hub"; mkdir -p "$AGENT_HUB_HOME/projects"
-printf 'PROJECT_DIR=%s\nACCOUNT_DIR=%s\n' "$t/work" "$t/acct" > "$AGENT_HUB_HOME/projects/demo.env"
+export AGENT_HUB_HOME="$t/hub"; mkdir -p "$AGENT_HUB_HOME/projects" "$AGENT_HUB_HOME/accounts/acct"
+printf 'PROJECT_NAME=demo\nPROJECT_DIR=%s\nACCOUNT=acct\nACCOUNT_DIR=%s\n' "$t/work" "$AGENT_HUB_HOME/accounts/acct" > "$AGENT_HUB_HOME/projects/demo.env"
 cat > "$t/bin/docker" <<'EOF'
 #!/bin/bash
-case "$1" in inspect) echo true ;; exec) printf '%s\n' "$@" > "$ARGS.docker"; cat > /dev/null; echo "the answer" ;; esac
+case "$1" in
+  inspect) echo true ;;
+  exec) printf '%s\n' "$@" > "$ARGS.docker"; [ "$2" = -d ] || { cat > /dev/null; echo "the answer"; } ;;
+esac
 EOF
 chmod +x "$t/bin/docker"
 P="$root/bin/proj"
 check "proj ask needs a tool" 1 "$("$P" ask demo claude x >/dev/null 2>&1; echo $?)"
+check "proj ask without a Codex account says so" "has no codex account" "$("$P" ask demo codex x 2>&1 | grep -o 'has no codex account')"
+mkdir -p "$AGENT_HUB_HOME/helpers/codex/c1" "$AGENT_HUB_HOME/helpers/gemini/g1"
+printf 'codex=c1\ngemini=g1\n' > "$AGENT_HUB_HOME/accounts/acct/helpers"
+check "proj ask with a logged-out Codex account says so" "is not logged in" "$("$P" ask demo codex x 2>&1 | grep -o 'is not logged in')"
+echo '{}' > "$AGENT_HUB_HOME/helpers/codex/c1/auth.json"; echo '{}' > "$AGENT_HUB_HOME/helpers/gemini/g1/oauth_creds.json"
 check "proj ask --image takes a file name" 1 "$("$P" ask demo codex --image ../a.png x >/dev/null 2>&1; echo $?)"
 check "proj ask has no --write" 1 "$("$P" ask demo codex --write x >/dev/null 2>&1; echo $?)"
 check "proj ask prints the answer" "the answer" "$("$P" ask demo gemini "trends" 2>/dev/null)"
@@ -134,6 +154,30 @@ has "proj ask --image works with gemini" "ask-gemini" "$ARGS.docker"
 check "proj ask keeps prompt and answer" 3 "$(ls "$AGENT_HUB_HOME"/tasks/demo/asks/*/answer.md | wc -l | tr -d ' ')"
 check "proj ask logs one line per call" 3 "$(wc -l < "$AGENT_HUB_HOME/ask.log" | tr -d ' ')"
 check "asks do not show up as tasks" "" "$(ls "$AGENT_HUB_HOME"/tasks/demo/*/meta 2>/dev/null)"
+
+# proj task --codex: same task record, Codex runs it through ask-codex --task.
+check "codex task refuses --merge" "Claude only" "$("$P" task demo --codex --merge x 2>&1 | grep -o 'Claude only')"
+"$P" task demo --codex "rename the helper" > "$t/task.out" 2>&1
+td="$(ls -d "$AGENT_HUB_HOME"/tasks/demo/*/ | grep -v '/asks/$' | head -1)"; td="${td%/}"
+has "codex task starts" "started (demo, codex)" "$t/task.out"
+has "codex task is marked in meta" "AGENT=codex" "$td/meta"
+has "codex task records the Codex account" "HELPER=c1" "$td/meta"
+has "codex task runs ask-codex --task" "ask-codex --task" "$ARGS.docker"
+has "codex task tells the guard the project folder" "AGENT_HUB_PROJECT_DIR=$t/work" "$ARGS.docker"
+has "codex task prompt carries the rules" "Do not merge, push" "$td/codex-prompt.txt"
+has "codex task prompt carries the task" "rename the helper" "$td/codex-prompt.txt"
+printf '%s\n' '{"type":"thread.started","thread_id":"th-7"}' \
+  '{"type":"item.completed","item":{"type":"command_execution","command":"bash -lc ls","exit_code":0}}' \
+  '{"type":"item.completed","item":{"type":"agent_message","text":"renamed it"}}' \
+  '{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":7}}' > "$td/log.jsonl"
+echo "renamed it" > "$td/result.md"; echo 0 > "$td/exit"
+check "codex task logs: shell step" "→ shell bash -lc ls (exit 0)" "$("$P" logs "$(basename "$td")" | head -1)"
+check "codex task status shows the answer" "renamed it" "$("$P" status "$(basename "$td")" | tail -1)"
+has "codex task status shows tokens" "100 tokens in / 7 out" <("$P" status "$(basename "$td")")
+has "codex task transcript from its log" "renamed it" <("$P" transcript "$(basename "$td")" >/dev/null; cat "$td/transcript.md")
+"$P" reply "$(basename "$td")" "also the docs" >/dev/null 2>&1
+has "codex reply resumes the thread" "th-7" "$ARGS.docker"
+check "codex reply sends only the new prompt" "also the docs" "$(cat "$td/codex-prompt.txt")"
 
 # image/agent-usage: Codex app-server and Gemini quota API faked (no network).
 U="$root/image/agent-usage"

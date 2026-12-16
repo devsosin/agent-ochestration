@@ -4,7 +4,7 @@
 //   codex   `codex app-server` JSON-RPC account/rateLimits/read (the ChatGPT plan's 5h / weekly windows)
 //   gemini  `gemini --list-models` refreshes the Google login (no model call), then the Code Assist quota API that
 //           Gemini CLI itself uses (per model: remaining fraction, reset time)
-// Run by `proj usage --refresh` in a throwaway container with one account's login folders mounted.
+// Run by `proj usage --refresh` in a throwaway container with one helper account's login folder mounted.
 'use strict';
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
@@ -55,7 +55,7 @@ async function gemini() {
     cwd: os.tmpdir(), env: { ...process.env, GEMINI_CLI_TRUST_WORKSPACE: 'true' } });
   let token;
   try { token = JSON.parse(fs.readFileSync(creds, 'utf8')).access_token; } catch { /* below */ }
-  if (!token) return out({ tool: 'gemini', error: 'no access token (proj account login <alias> gemini)' });
+  if (!token) return out({ tool: 'gemini', error: 'no access token (proj helper login gemini <name>)' });
   const call = async (method, body) => {
     const r = await fetch(`${process.env.AGENT_USAGE_GEMINI_API || 'https://cloudcode-pa.googleapis.com/v1internal'}:${method}`, {
       method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

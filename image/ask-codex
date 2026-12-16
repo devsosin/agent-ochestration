@@ -1,25 +1,30 @@
 #!/bin/bash
 # ask-codex [--write | --image <out.png> [--ref <image>]...] [--timeout S] [--model M] [--max-bytes N] <prompt...|->
-# One headless Codex CLI run with the project account's ChatGPT login (~/.codex, proj account login <alias> codex).
+# One headless Codex CLI run with the project's Codex account (~/.codex; on the host: proj helper ls).
 #   (default)  read-only sandbox: exploration, analysis, debugging hypotheses. Prints only the final message.
 #   --write    full access in the current directory (shell, edits, network): one scoped change. Does not commit;
 #              the caller reviews the diff, runs the checks and commits.
 #   --image    generates one image (no shell, no files read) and saves it to <out> (.png/.jpg/.webp, not overwritten);
 #              --ref attaches existing images to edit or use as references.
+#   --task     (proj task --codex) Codex is the task agent: full access, the prompt as given, JSON events on stdout,
+#              the last message in --last <file>; --resume <thread id> continues the task's thread.
 # Every tool call goes through the agents' guard hook (hooks/cli-guard, managed in /etc/codex/requirements.toml).
 set -uo pipefail
 die() { echo "ask-codex: $2" >&2; exit "$1"; }
 nz() { if [ "$1" = 0 ]; then echo 1; else echo "$1"; fi; }  # exit status for a failure
-mode=read timeout_s="" model="${ASK_CODEX_MODEL:-}" max="${ASK_MAX_BYTES:-12000}" out="" refs=()
+mode=read timeout_s="" model="${ASK_CODEX_MODEL:-}" max="${ASK_MAX_BYTES:-12000}" out="" refs=() last="" resume=""
 while :; do
   case "${1:-}" in
     --write) mode=write; shift ;;
+    --task) mode=task; shift ;;
+    --last) last="${2:?}"; shift 2 ;;
+    --resume) resume="${2:?}"; shift 2 ;;
     --image) mode=image; out="${2:?}"; shift 2 ;;
     --ref) [ -f "${2:?}" ] || die 2 "no such image: $2"; refs+=(--image "$(realpath "$2")"); shift 2 ;;
     --timeout) timeout_s="${2:?}"; shift 2 ;;
     --model) model="${2:?}"; shift 2 ;;
     --max-bytes) max="${2:?}"; shift 2 ;;
-    -h|--help) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 0 ;;
     --*) die 2 "unknown option: $1" ;;
     *) break ;;
   esac
@@ -27,12 +32,14 @@ done
 if [ "${1:-}" = - ] || [ $# = 0 ]; then prompt="$(cat)"; else prompt="$*"; fi
 [ -n "$prompt" ] || die 2 "empty prompt (usage: ask-codex [--write | --image <out>] <prompt...|->)"
 [ ${#refs[@]} = 0 ] || [ "$mode" = image ] || die 2 "--ref goes with --image"
+[ -z "$last$resume" ] || [ "$mode" = task ] || die 2 "--last and --resume go with --task"
 export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
 [ -s "$CODEX_HOME/auth.json" ] \
-  || die 3 "Codex is not logged in for this project's account: on the host, proj account login <alias> codex"
+  || die 3 "no logged-in Codex account for this project: on the host, proj helper use <alias> codex <name> / proj helper login codex <name>"
 case "$mode" in
   read) timeout_s="${timeout_s:-${ASK_CODEX_TIMEOUT:-600}}" ;;
   write) timeout_s="${timeout_s:-${ASK_CODEX_WRITE_TIMEOUT:-1200}}" ;;
+  task) timeout_s="${timeout_s:-${ASK_CODEX_TASK_TIMEOUT:-3600}}" ;;
   image)
     timeout_s="${timeout_s:-${ASK_CODEX_IMAGE_TIMEOUT:-300}}"
     case "$out" in *.png|*.jpg|*.jpeg|*.webp) ;; *) die 2 "--image <out> must end in .png, .jpg or .webp" ;; esac
@@ -69,6 +76,17 @@ if [ "$mode" = image ]; then
   mv "$src" "$out" && rm -rf "$CODEX_HOME/generated_images/$thread"
   echo "$out"
   exit 0
+fi
+
+if [ "$mode" = task ]; then
+  # Like a Claude task: the container is the sandbox, the guard hook sees every call, the thread is kept for proj reply.
+  printf '%s\n' "$prompt" > "$tmp/prompt"
+  set -- --json -s danger-full-access -C "$PWD" ${last:+-o "$last"}
+  if [ -n "$resume" ]; then set -- "$@" resume "$resume" -; else set -- "$@" -; fi
+  timeout -k 10 "$timeout_s" codex exec --color never --skip-git-repo-check ${model:+-m "$model"} "$@" < "$tmp/prompt"
+  rc=$?
+  [ "$rc" != 124 ] || echo "ask-codex: timed out after ${timeout_s}s" >&2
+  exit "$rc"
 fi
 
 # A write run has the container as its sandbox, like Claude's own tasks, with the guard hook on every call.
