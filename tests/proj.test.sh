@@ -76,9 +76,13 @@ rm -rf "$w" "$o"
 # rm refuses piped consent.
 check "rm refuses piped y" "confirmation needed" "$(echo y | (cmd_rm demo 2>&1) | grep -o 'confirmation needed' || true)"
 
-# Task ids stay unique across projects within the same second.
-mkdir -p "$AGENT_HUB_HOME/tasks/other/$(date +%y%m%d-%H%M%S)"
-check "id taken in another project gets a suffix" yes "$(new_task_id | grep -qE -- '-[23]$' && echo yes || echo no)"
+# Task ids: yymmdd-HHMMSS-NNNN, reserved by their dir, unique even for many tasks in the same second.
+i1="$(new_task_id demo)"
+check "task id format" yes "$(echo "$i1" | grep -qE '^[0-9]{6}-[0-9]{6}-[0-9]{4}$' && echo yes || echo no)"
+check "task id dir is reserved" yes "$([ -d "$AGENT_HUB_HOME/tasks/demo/$i1" ] && echo yes || echo no)"
+ids="$(for _ in 1 2 3 4 5 6 7 8; do new_task_id demo & done; wait)"
+check "parallel task ids are unique" 8 "$(echo "$ids" | sort -u | grep -c .)"
+for i in $i1 $ids; do rmdir "$AGENT_HUB_HOME/tasks/demo/$i"; done
 
 # Usage comes from the newest rate_limit_event of the account's tasks; past windows count as 0.
 u="$AGENT_HUB_HOME/tasks/demo/u1"; mkdir -p "$u"; printf 'PROJECT=demo\nACCOUNT=acct\n' > "$u/meta"

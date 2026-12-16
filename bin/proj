@@ -1351,11 +1351,15 @@ launch() { # launch <task dir> [session id to resume]
   echo "$id started ($project). proj status $id · proj logs $id -f"
 }
 
-new_task_id() { # yymmdd-HHMMSS, plus -2, -3… when that second is taken in any project (task_dir looks ids up globally)
-  local base n=1 id
-  base="$(date +%y%m%d-%H%M%S)"; id="$base"
-  while ls -d "$HUB"/tasks/*/"$id" >/dev/null 2>&1; do n=$((n + 1)); id="$base-$n"; done
-  echo "$id"
+new_task_id() { # new_task_id <project> -> yymmdd-HHMMSS-NNNN (random NNNN), unique in all projects (task_dir looks ids up globally).
+  # The id is reserved by creating its task dir (mkdir is atomic), so tasks started in the same second never share one.
+  local id
+  mkdir -p "$HUB/tasks/$1"
+  while :; do
+    id="$(date +%y%m%d-%H%M%S)-$(printf '%04d' $((RANDOM % 10000)))"
+    ls -d "$HUB"/tasks/*/"$id" >/dev/null 2>&1 && continue
+    mkdir "$HUB/tasks/$1/$id" 2>/dev/null && { echo "$id"; return; }
+  done
 }
 
 default_branch() { # origin's default branch, else main, else the current branch
@@ -1459,17 +1463,17 @@ cmd_task() {
     dir="$dir/$sub"
   fi
   can_launch "$name"
-  id="$(new_task_id)"
+  id="$(new_task_id "$name")"
   d="$HUB/tasks/$name/$id"
+  trap "rmdir $(printf %q "$d") 2>/dev/null || true" EXIT   # a failed check drops the empty reservation
   task_workdir "$dir" "$id" "$wt" "$from"
-
-  mkdir -p "$d"
   printf '%s\n' "$prompt" > "$d/prompt.txt"
   printf '## %s\n%s\n\n' "$(date '+%F %T')" "$prompt" > "$d/prompts.log"
   printf 'PROJECT=%s\nWORKDIR=%s\nBRANCH=%s\nBASE=%s\nCREATED=%s\n' \
     "$name" "$WORKDIR" "$BRANCH" "$BASE" "$(date '+%F %T')" > "$d/meta"
   [ -z "$from" ] || echo "FROM=$from" >> "$d/meta"
   [ -z "$merge" ] || echo "MERGE=1" >> "$d/meta"
+  trap - EXIT
   launch "$d"
 }
 
@@ -1517,13 +1521,13 @@ cmd_status() {
 status_list() {
   local d
   printf 'tasks running %s/%s (MAX_TASKS)\n' "$(running_tasks | wc -l | tr -d ' ')" "$MAX_TASKS"
-  printf '%-14s %-20s %-8s %s\n' TASK PROJECT STATE PROMPT
+  printf '%-19s %-20s %-8s %s\n' TASK PROJECT STATE PROMPT
   for d in "$HUB"/tasks/$1/*/; do
     [ -f "$d/meta" ] || continue
     d="${d%/}"
     [ -f "$(env_file "$(meta "$d" PROJECT)")" ] || continue   # project removed with `proj rm`
     transcript_fresh "$d"
-    printf '%-14s %-20s %-8s %s\n' "$(basename "$d")" "$(meta "$d" PROJECT)" "$(task_state "$d")" \
+    printf '%-19s %-20s %-8s %s\n' "$(basename "$d")" "$(meta "$d" PROJECT)" "$(task_state "$d")" \
       "$(head -1 "$d/prompt.txt" | cut -c1-60)"
   done
 }
@@ -1813,9 +1817,12 @@ cmd_ask() { # proj ask <name> gemini|codex [--repo <folder>] [--image <file>] [-
     [ -d "$dir/$sub" ] || die "no folder $sub in $name; repos: $(ws_repos "$dir")"
     dir="$dir/$sub"
   fi
-  id="$(date +%y%m%d-%H%M%S)-$tool"; d="$HUB/tasks/$name/asks/$id"
-  local n=1; while [ -e "$d" ]; do n=$((n + 1)); d="$HUB/tasks/$name/asks/$id-$n"; done; id="$(basename "$d")"
-  mkdir -p "$d"; printf '%s\n' "$prompt" > "$d/prompt.txt"
+  mkdir -p "$HUB/tasks/$name/asks"
+  while :; do   # same scheme as task ids; mkdir reserves the id atomically
+    id="$(date +%y%m%d-%H%M%S)-$(printf '%04d' $((RANDOM % 10000)))-$tool"; d="$HUB/tasks/$name/asks/$id"
+    mkdir "$d" 2>/dev/null && break
+  done
+  printf '%s\n' "$prompt" > "$d/prompt.txt"
   ensure_up "$name"
   [ -z "$to" ] || a+=(--timeout "$to")
   [ -z "$img" ] || a+=(--image "$CTR_TASKS/asks/$id/$img")
