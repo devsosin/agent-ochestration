@@ -1,6 +1,6 @@
 # Codex CLI (헬퍼)
 
-프로젝트 컨테이너에서 headless로 부르는 보조 CLI. 용도: 폴더 구조 조사 보고, 버그·파일 하나에 대한 읽기 전용 검토, GPT 이미지 생성, Claude 작업 중 범위가 좁은 구현 위임, 작은 작업 통째로(`proj task --codex`). 사용 규칙은 [hub/CLAUDE.md](../hub/CLAUDE.md) "Codex helper". Gemini CLI·NanoBanana는 2026-12-16에 뺐다([decisions.md](decisions.md)). 웹 자료조사는 Claude 작업으로.
+프로젝트 컨테이너에서 headless로 부르는 보조 CLI. 용도: 폴더 구조 조사 보고, 버그·파일 하나에 대한 읽기 전용 검토, GPT 이미지 생성, Claude 작업 중 범위가 좁은 구현 위임, 작은 작업 통째로(`proj task --codex`). 사용 규칙은 [hub/CLAUDE.md](../hub/CLAUDE.md) "Codex helper".
 
 ## 구성
 
@@ -12,7 +12,6 @@
 | 연결 | Claude 계정마다 하나: `accounts/<alias>/helpers`(`codex=<이름>`, `proj helper use`). 여러 Claude 계정이 한 헬퍼 계정을 함께 써도 됨 |
 | 마운트 | 그 프로젝트 Claude 계정의 헬퍼 계정 폴더 → `~/.codex` (쓰기 가능 — Codex가 토큰을 그 자리에서 갱신하므로 공유는 같은 폴더 마운트로만, 복사하면 갱신 때 서로 로그아웃됨). 연결이 없으면 프로젝트 전용 빈 폴더 `helpers/none/<name>/`. `bin/proj`가 `CODEX_DIR`을 정함 |
 | 옛 위치 | `accounts/<alias>/codex`에 있던 로그인은 `proj`가 처음 실행될 때 `helpers/codex/<alias>`로 옮기고 연결함. 실행 중 프로젝트는 `proj up <name>` |
-| 남은 Gemini 파일 | `~/.agent-hub/helpers/gemini/`, `accounts/<alias>/nanobanana.key`, `helpers` 파일의 `gemini=` 줄은 더 이상 쓰지 않음. 코드가 지우지 않으니 필요하면 직접 삭제 |
 | 호스트 imagegen | 별개. 호스트 `~/.codex` 로그인은 imagegen MCP 전용으로 그대로 |
 
 ## 권한과 훅

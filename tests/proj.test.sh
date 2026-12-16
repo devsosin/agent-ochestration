@@ -133,7 +133,6 @@ printf 'PROJECT_NAME=hp\nACCOUNT=acct\n' > "$(env_file hp)"; printf 'PROJECT_NAM
 check "project mounts its account's Codex account" "$AGENT_HUB_HOME/helpers/codex/main" "$(helper_mount hp codex)"
 check "project without one gets its own empty folder" "$AGENT_HUB_HOME/helpers/none/hq/codex" "$(helper_mount hq codex)"
 check "helper_need refuses an account without one" "has no codex account" "$( (helper_need hq codex) 2>&1 | grep -o 'has no codex account')"
-check "gemini is no helper tool" no "$(valid_tool gemini && echo yes || echo no)"
 check "helper rm refuses while in use" "is used by: acct" "$( (helper_rm codex main) 2>&1 | grep -o 'is used by: acct')"
 rm -f "$(env_file hp)" "$(env_file hq)"
 

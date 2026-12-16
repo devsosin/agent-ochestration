@@ -167,7 +167,7 @@ account_login() { # proj account login <alias> codex|status (user only)
 # A helper account is one ChatGPT (Codex) login: $HUB/helpers/<tool>/<name>/, the CLI's home folder (~/.codex).
 # Listed apart from Claude accounts; each Claude account uses at most one per tool (accounts/<alias>/helpers:
 # codex=<name>), and several Claude accounts may share one. The login is one file that the CLI refreshes in place, so
-# it is shared by mounting the same folder, never by copying it. Codex is the only tool (Gemini was removed).
+# it is shared by mounting the same folder, never by copying it.
 
 HELPER_TOOLS="codex"
 helper_dir() { printf '%s/helpers/%s/%s' "$HUB" "$1" "$2"; }   # helper_dir <tool> <name>
