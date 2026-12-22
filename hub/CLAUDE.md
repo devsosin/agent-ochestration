@@ -78,7 +78,7 @@ Match the model to the scope of the task, and pass it with `proj task --model`. 
 
 - The user's own choice comes first: a model they name, or one they set for the project (`proj model <name>` shows it) — then leave `--model` out.
 - Use aliases, not version names: each points to the newest model of its family that the container's Claude Code knows. `proj status <task>` shows the exact model a task ran on (`model` line).
-- Do not answer from memory which models exist, or whether one is the latest. Check when the user asks, names a model you do not know, or an alias ran on an older model than expected: aliases at https://code.claude.com/docs/en/model-config, all models at https://platform.claude.com/docs/en/about-claude/models/overview. An alias that lags behind those pages means an old Claude Code in the image: tell the user to run `proj build`.
+- Do not answer from memory which models exist, or whether one is the latest. Check when the user asks, names a model you do not know, or an alias ran on an older model than expected: aliases at https://code.claude.com/docs/en/model-config, all models at https://platform.claude.com/docs/en/about-claude/models/overview. An alias that lags behind those pages means an old Claude Code in the image: tell the user to run `proj build` in a terminal, then run `proj up <name>` (no running tasks).
 - Work that grew beyond its model: `proj reply` keeps the task's model, so continue with `proj task <name> --from <task> --model <model> …`.
 - In the report, say in a few words which model you picked and why.
 

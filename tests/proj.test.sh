@@ -464,6 +464,10 @@ check "project name refs is reserved" reserved "$( (cmd_new Refs) 2>&1 | grep -o
 eval "$(declare -f dc_real | sed '1s/^dc_real /dc /')"; rm -rf "$o" "$(dirname "$REFS_DIR")"
 
 check "task refuses an unknown option" "unknown option: --here" "$( (cmd_task demo --here hi) 2>&1 | grep -o 'unknown option: --here' || true)"
+# proj build passes an exact Claude Code version, so a cached "latest" layer is not reused.
+check "claude code version from npm" 9.8.7 "$( (curl() { echo '{"version":"9.8.7"}'; }; claude_code_latest) )"
+check "claude code version: latest when npm fails" latest "$( (curl() { return 22; }; claude_code_latest) )"
+check "build passes the version to every image" 4 "$( (docker() { echo "$*"; }; claude_code_latest() { echo 9.8.7; }; cmd_build) | grep -c 'CLAUDE_CODE_VERSION=9.8.7' || true)"
 check "task --model needs a value" "--model takes" "$( (cmd_task demo --model) 2>&1 | grep -o -- '--model takes' || true)"
 check "task --model does not take the next option" "--model takes" "$( (cmd_task demo --model --worktree hi) 2>&1 | grep -o -- '--model takes' || true)"
 check "task --model is refused with --codex" "does not go with --codex" "$( (cmd_task demo --codex --model opus hi) 2>&1 | grep -o 'does not go with --codex' || true)"

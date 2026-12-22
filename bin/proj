@@ -368,11 +368,19 @@ image_stale() { # image_stale <name>: warns (stderr) when the project's containe
   fi
 }
 
+claude_code_latest() { # the newest Claude Code version on npm, or "latest" when npm cannot be read
+  local v
+  v="$(curl -fsS --max-time 10 https://registry.npmjs.org/@anthropic-ai/claude-code/latest 2>/dev/null | jq -r '.version // empty' 2>/dev/null || true)"
+  echo "${v:-latest}"
+}
+
 cmd_build() {
   docker build -t agent-hub:dockerproxy "$REPO_DIR/dockerproxy"
-  local tg f name want
+  local tg f name want ver
+  # An exact version, not "latest": Docker would reuse the cached install layer and keep the old CLI (and its model aliases).
+  ver="$(claude_code_latest)"
   for tg in base web rust rust-web; do
-    docker build --target "$tg" --label "$IMAGE_REV_LABEL=$(image_rev)" -t "agent-hub:$tg" "$REPO_DIR/image"
+    docker build --target "$tg" --build-arg "CLAUDE_CODE_VERSION=$ver" --label "$IMAGE_REV_LABEL=$(image_rev)" -t "agent-hub:$tg" "$REPO_DIR/image"
   done
   # Images before the web split had Playwright in base: point out projects whose code now needs another image.
   for f in "$HUB"/projects/*.env; do

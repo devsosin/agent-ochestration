@@ -6,7 +6,7 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `proj build` | 이미지 `agent-hub:base`, `web`, `rust`, `rust-web`, `dockerproxy` 빌드 (Claude Code 업데이트도 이것으로). 코드에 맞지 않는 이미지를 쓰는 프로젝트는 `proj image` 명령을 안내 (아래 "이미지"). 이미지에 `agent-hub.image-rev`(빌드한 `image/` 폴더의 git tree) 라벨을 붙임 → 작업 시작과 `proj plugin <name> ls`가 컨테이너 이미지가 이 checkout보다 오래됐으면 경고(`git pull` 뒤 `image/`가 바뀌었으면 `proj build` 후 `proj up <name>`) |
+| `proj build` | 이미지 `agent-hub:base`, `web`, `rust`, `rust-web`, `dockerproxy` 빌드 (Claude Code 업데이트도 이것으로: npm의 최신 버전 번호를 build arg로 넘겨 캐시된 옛 버전을 쓰지 않음. 반영은 `proj up <name>`). 코드에 맞지 않는 이미지를 쓰는 프로젝트는 `proj image` 명령을 안내 (아래 "이미지"). 이미지에 `agent-hub.image-rev`(빌드한 `image/` 폴더의 git tree) 라벨을 붙임 → 작업 시작과 `proj plugin <name> ls`가 컨테이너 이미지가 이 checkout보다 오래됐으면 경고(`git pull` 뒤 `image/`가 바뀌었으면 `proj build` 후 `proj up <name>`) |
 | `proj account add <alias>` / `ls` | 계정 토큰 저장 / 목록 ([accounts.md](accounts.md)). `ls`는 그 계정이 쓰는 Codex 계정(`codex=<이름>`, 로그인 없으면 `(no login)`, 없으면 `-`)도 표시 |
 | `proj account login <alias> codex\|status` | `codex`: 줄임 — 그 계정이 쓰는 헬퍼 계정(없으면 `<alias>`)에 `proj helper login` 후 `proj helper use`. `status`: 연결된 Codex 계정. 터미널에서 사용자만 ([cli-auth-setup.md](cli-auth-setup.md)) |
 | `proj helper ls` | Codex(ChatGPT) 계정 목록: 로그인 여부, 쓰는 Claude 계정, 마지막으로 읽은 플랜 한도 |
