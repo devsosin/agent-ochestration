@@ -58,7 +58,7 @@ run() {
 fail() { [ "$1" != 124 ] || echo "ask-codex: timed out after ${timeout_s}s" >&2; tail -20 "$tmp/err" >&2; }
 
 if [ "$mode" = image ]; then
-  # Same setup as the host's imagegen MCP (imagegen/server.py): everything but image generation off.
+  # Everything but image generation off.
   printf '%s\n' "Use your image generation tool exactly once to create the image described below." \
     "$([ ${#refs[@]} = 0 ] || echo 'The attached image(s) are the image to edit or references, as the description says.')" \
     "Do not run commands or read files. When the image is generated, reply with: done" "" "Image description:" "$prompt" \

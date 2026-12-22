@@ -262,7 +262,7 @@ helper_login() { # helper_login <tool> <name>: signs the helper account in, in a
   dir="$(helper_dir "$t" "$h")"
   docker image inspect "$img" >/dev/null 2>&1 || die "$img is missing: proj build"
   ( umask 077; mkdir -p "$dir" )
-  # Only this login folder is mounted: the login never touches the host's ~/.codex (imagegen's).
+  # Only this login folder is mounted: the login never touches the host's own ~/.codex.
   echo "Open the URL, sign in to ChatGPT for '$h' and enter the code (device code login must be allowed in ChatGPT settings)."
   docker run --rm -it -v "$dir:/home/node/.codex" "$img" codex login --device-auth
   echo "$t account '$h': login=$(helper_state "$t" "$h"); used by: $(helper_users "$t" "$h" | sed 's/^$/none (proj helper use <alias> '"$t $h"')/')"
@@ -2030,7 +2030,6 @@ proj — per-project agent containers (docs/proj.md)
   proj idle [hours] | install [hours] | uninstall   stop idle containers (default 3h)
   proj hub init|login|run|install|uninstall|status   main agent on the host (Remote Control)
   proj hub use <alias> | login|run --account <alias>  switch the hub to another account / set one up
-  proj imagegen install|uninstall|status|run         image MCP for containers (host Codex login)
   proj plugin source add <owner/repo|URL> | update [marketplace] | ls   plugin marketplaces on the host
   proj plugin <name> add <plugin@marketplace> [--env KEY=VALUE ...] | rm <plugin@marketplace> | ls
   proj plugin ls                              plugins on in every project
@@ -2095,34 +2094,11 @@ cmd_ask() { # proj ask <name> codex [--repo <folder>] [--image <file>] [--ref <p
   return "$rc"
 }
 
-# --- imagegen (MCP server on the host, uses the host's Codex ChatGPT login) ---------
-IMAGEGEN_PORT=7801  # same port in image/mcp.json and mcp-web.json
-cmd_imagegen() { # proj imagegen run [codex] | install | uninstall | status
-  case "${1:-status}" in
-    run)
-      IMAGEGEN_PORT="$IMAGEGEN_PORT" IMAGEGEN_DIR="$HUB/imagegen" CODEX_BIN="${2:-codex}" \
-        exec /usr/bin/python3 "$REPO_DIR/imagegen/server.py" ;;
-    install)
-      local codex; codex="$(command -v codex || true)"
-      [ -n "$codex" ] || die "codex CLI not found (install it, then: codex login)"
-      "$codex" login status 2>&1 | grep -q ChatGPT || die "codex is not logged in with ChatGPT: run codex login"
-      install_agent com.agent-hub.imagegen "$HUB/imagegen.log" \
-        '<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>30</integer>' \
-        "$REPO_DIR/bin/proj" imagegen run "$codex"
-      echo "imagegen on 127.0.0.1:$IMAGEGEN_PORT (containers: host.docker.internal). log: $HUB/imagegen.log" ;;
-    uninstall) uninstall_agent com.agent-hub.imagegen ;;
-    status)
-      curl -fsS -m 3 "http://127.0.0.1:$IMAGEGEN_PORT/health" >/dev/null 2>&1 && echo "imagegen: up (port $IMAGEGEN_PORT)" || echo "imagegen: down"
-      [ ! -f "$HUB/imagegen.log" ] || tail -5 "$HUB/imagegen.log" ;;
-    *) die "usage: proj imagegen run|install|uninstall|status" ;;
-  esac
-}
-
 main() {
   local cmd="${1:-help}"; shift || true
   helpers_migrate
   case "$cmd" in
-    build|account|helper|new|add|image|alias|model|usage|idle|ls|up|down|rm|shell|task|reply|status|wait|logs|transcript|diff|close|hub|imagegen|plugin|profile|ref|knowledge|actions|ask) "cmd_$cmd" "$@" ;;
+    build|account|helper|new|add|image|alias|model|usage|idle|ls|up|down|rm|shell|task|reply|status|wait|logs|transcript|diff|close|hub|plugin|profile|ref|knowledge|actions|ask) "cmd_$cmd" "$@" ;;
     help|-h|--help) usage ;;
     *) usage >&2; exit 1 ;;
   esac

@@ -32,7 +32,7 @@ Keep replies short, lead with the outcome, and include task IDs and paths they c
 | Which Codex account each Claude account uses, who shares one | `proj helper ls`, or the `[codex=…]` part of `proj usage` |
 | Model for one task (kept by its `proj reply`) | `proj task <name> --model <model> …` — see Choosing a model |
 | Model for all of a project's tasks (used when a task has no `--model`) | `proj model <name>` shows it; set it with `proj model <name> <model>` / `-` (default) only when the user wants a standing choice for that project |
-| Image generation for a project | Nothing to set up: project agents have the `imagegen` MCP tool (`generate_image`). Mention it in the prompt ("generate the image with the imagegen MCP tool and save it to …"); it also edits images or uses reference images the agent uploads (`images` argument). Check `proj imagegen status` if it fails |
+| Image generation or editing for a project | Codex: `proj ask <name> codex --image …`, or a task that runs `ask-codex --image` (see Codex helper). The project's Claude account needs a linked Codex account (`proj helper ls`) |
 | Plugin marketplaces on the host | `proj plugin source add <owner/repo or URL>`, `proj plugin source update [marketplace]`, `proj plugin source ls` — run these yourself |
 | Plugins on in projects | `proj plugin ls` (all); `proj plugin <name> ls` also shows what the container really loads (`loads:`) |
 | `proj` warns that an image is older than this checkout | Tell the user to run `proj build` in a terminal (it takes minutes); after that, `proj up <name>` for the projects it named (no running tasks). Until then that project's agents may miss skills, hooks or plugins |

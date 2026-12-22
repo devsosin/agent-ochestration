@@ -24,7 +24,6 @@
 | `proj usage [--refresh]` | `claude`: Claude 계정별 5시간·7일 한도 사용률과 초기화 시각, 끝에 쓰는 헬퍼 계정 `[codex=…]`. `codex`: 헬퍼 계정별 ChatGPT 플랜 한도(5h·주간). 로그인했지만 아직 안 읽었으면 `not checked yet`, 읽기 실패(오래된 이미지 등)는 `error:`로 표시. `--refresh`는 Claude 계정마다 아주 짧은 요청(Haiku, 약 900토큰), 헬퍼 계정은 모델 호출 없이 한도만 읽음(모든 계정을 동시에)(`agent-usage`를 임시 컨테이너에서, 로그인이 있는 것만). 결과 `~/.agent-hub/usage/helpers/<tool>.<이름>.jsonl` |
 | `proj idle [시간]` / `idle install [시간]` / `idle uninstall` | 작업·셸·활동이 없는 지 N시간(기본 3) 지난 컨테이너 중지. 에이전트가 띄운 컨테이너(DB 등)는 활동으로 보지 않고 함께 멈춤. `install`은 30분마다 실행하도록 launchd 등록. 멈춘 컨테이너는 다음 작업이나 `proj up`에서 다시 켜짐 |
 | `proj hub init` / `login` / `run` / `install` / `uninstall` / `status` | 메인 에이전트 관리 (아래 "메인 에이전트") |
-| `proj imagegen install` / `uninstall` / `status` | 이미지 생성 MCP 서버를 launchd로 등록·해제·확인 (아래 "이미지 생성") |
 | `proj plugin source add <owner/repo\|URL>` / `update [marketplace]` / `ls` | 플러그인 마켓플레이스 저장소를 `~/.agent-hub/plugins/<marketplace.json의 name>/`에 clone / `git pull --ff-only` / 목록 (아래 "플러그인") |
 | `proj profile <name> [dev\|marketing]` | 권한·훅 프로필 보기 / 바꾸기 (다음 작업부터) |
 | `proj plugin <name> add <plugin@marketplace> [--env KEY=VALUE …]` / `rm <plugin@marketplace>` / `ls` | 그 프로젝트에서 플러그인 켜기(옵션은 `env`, `KEY=`는 그 키 삭제) / 끄기 / 목록. `proj plugin ls`는 모든 프로젝트. `ls <name>`은 컨테이너가 떠 있으면 실제로 로드되는 폴더(`loads:`)도 보여 줌 |
@@ -110,18 +109,16 @@
 
 채팅 기록은 계정별로 따로 남고 옮기지 않는다. 새 계정의 hub는 `proj status`·작업 기록으로 이어 간다. `proj hub status`는 현재 계정과 사용량도 보여 준다.
 
-## 이미지 생성 (imagegen)
+## 이미지 생성
 
-| 항목 | 내용 |
+Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Codex 계정이 연결돼 있어야 한다(`proj helper use`).
+
+| 쓰는 곳 | 명령 |
 |---|---|
-| 구성 | 호스트의 `imagegen/server.py`(MCP, Python 표준 라이브러리)가 호스트 Codex CLI의 ChatGPT 로그인으로 이미지를 만든다. API 키 불필요 |
-| 접속 | `127.0.0.1:7801`. 컨테이너는 `host.docker.internal:7801`(이미지의 `/etc/agent-hub/mcp.json`, 작업마다 `--mcp-config`) |
-| 도구 | `generate_image(prompt, images?)` → 결과 URL. 에이전트가 `curl -o <경로> <URL>`로 프로젝트에 저장. 파일은 24시간 보관 (`~/.agent-hub/imagegen/`) |
-| 편집·참조 이미지 | `images`에 이 서버의 이미지 URL 목록(이전 결과, 또는 `curl --data-binary @<파일> http://host.docker.internal:7801/upload`로 올린 PNG·JPEG·WebP, 20MB 이하). Codex `--image`로 첨부. 없는 URL은 거부 |
-| 안전 | Codex는 읽기 전용 sandbox에 셸·앱·플러그인 도구를 끄고 실행 → 프롬프트로 할 수 있는 건 이미지 생성뿐. 한 번에 하나씩 |
-| 비용 | 한 장 약 20초, Codex 약 2.8만 토큰(대부분 캐시) + ChatGPT 플랜의 이미지 한도 |
-| 준비 | 호스트에서 `codex login`(ChatGPT) → `proj imagegen install`. 이미지에 MCP 설정이 들어가므로 처음 한 번 `proj build` 후 `proj up <name>` |
-| 로그 | `~/.agent-hub/imagegen.log` |
+| 허브 | `proj ask <name> codex --image <file.png> [--ref <path>]… <설명>` → ask 폴더 |
+| 프로젝트 에이전트 | `ask-codex --image <out.png> [--ref <img>]… <설명>` → 그 경로 (편집·참조 이미지는 `--ref`) |
+
+자세히: [cli-auth-setup.md](cli-auth-setup.md) "래퍼".
 
 ## 이미지
 
@@ -134,7 +131,7 @@
 
 - 판단: 프로젝트 폴더와 한 단계 아래(워크스페이스의 저장소). `proj add`는 넓히기만 하고 줄이지 않음. 직접 지정한 다른 이미지는 건드리지 않음.
 - rust-analyzer: rust 계열 이미지에서 Claude Code LSP 플러그인 `rust-analyzer-lsp@claude-plugins-official`을 켬(정의·참조 찾기). 호스트에 마켓플레이스가 있어야 함: `proj plugin source add anthropics/claude-plugins-official` 후 `proj image <name> <같은 이미지>`(또는 `proj new`·`add`가 자동).
-- MCP: 모든 이미지에 `imagegen`, web 계열에만 `playwright`(`image/mcp.json` / `image/mcp-web.json` → `/etc/agent-hub/mcp.json`).
+- MCP: 모든 이미지에 `knowledge`, web 계열에만 `playwright`(`image/mcp.json` / `image/mcp-web.json` → `/etc/agent-hub/mcp.json`).
 - 바꾼 뒤(#29 이전 프로젝트): `proj build`가 코드에 맞지 않는 프로젝트를 알려 줌 → `proj image <name> <image>`. 예전 base에는 Playwright가 있었으므로 프론트 프로젝트는 `web`으로 옮겨야 함.
 
 ## 브라우저 (Playwright)
@@ -190,7 +187,7 @@
 | 쓰기 | `--propose`인 프로젝트만 `propose_update` 도구(서버가 지식 저장소에 `kh/propose-*` PR을 열고 병합은 사용자, 시간당 5건). 서버용 GitHub 토큰은 `proj knowledge github-token`, 서버 컨테이너에만 |
 | 갱신 | knowledge를 켠 프로젝트의 `proj task`·`reply` 직전과 `proj knowledge update`에서 호스트가 pull. 서버가 다음 요청 때 `spaces/` 변경을 보고 스스로 재색인(재시작 없음). 새 파일이 검증에 실패하면 이전 인덱스를 계속 쓰고 `proj knowledge status`의 index 줄에 `rebuild_error` |
 | `db/` | 운영 DB ETL 결과(`analytics.sqlite`). 민감한 환경변수 때문에 사용자가 호스트에서 직접 실행하고 출력은 `KNOWLEDGE_ANALYTICS_DB=~/.agent-hub/knowledge/db/analytics.sqlite`. 파일을 rename으로 바꾸므로 폴더째 마운트 |
-| MCP가 꺼진 프로젝트 | `mcp.json`의 `knowledge` 항목은 연결 실패로만 보임(imagegen이 꺼졌을 때와 같음) |
+| MCP가 꺼진 프로젝트 | `mcp.json`의 `knowledge` 항목은 연결 실패로만 보임 |
 | 위험 | 기밀 사실을 받는 컨테이너가 외부 페이지(Playwright)를 읽고 GitHub에 push할 수 있으면 프롬프트 인젝션으로 새는 경로가 된다. `confidential` 프로젝트는 외부 탐색을 지시하지 않는다 |
 | 반영 | `proj build`(이미지의 `mcp.json`·`profile.sh`) 후 프로젝트마다 `proj up <name>`(새 secret) |
 
