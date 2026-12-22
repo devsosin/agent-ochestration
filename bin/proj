@@ -2010,43 +2010,77 @@ EOF2
   return "$bad"
 }
 
-usage() {
+usage_text() { # not inside $(...): bash 3.2 misreads the apostrophes in a heredoc there
   cat <<'EOF'
-proj — per-project agent containers (docs/proj.md)
+proj — per-project agent containers (docs/proj.md). One command: proj help <command>, or proj <command> --help
 
-  proj build                               build agent-hub:base, web, rust, rust-web, dockerproxy
-  proj account add <alias> | ls            store / list account tokens
-  proj new <name> [--repo URL|owner/name | --create [--public] | --workspace] [--alias 별칭] [--account A] [--image I] [--mem 6g] [--profile dev|marketing]
-  proj add <workspace> <folder> [--repo URL|owner/name | --create [--public]]   add a repo to a workspace
-  proj image <name> agent-hub:base|web|rust|rust-web   (new/add pick it from the code)
-  proj model <name> [model|-]                 model for the project's tasks (- = default); one task: proj task --model
+Tasks
+  proj task <name> [options] <prompt...|->    new task on a new branch agent/<id> (- reads the prompt from stdin)
+      --repo <folder>          a workspace's repo (without it: the workspace root)
+      --worktree               run in .worktrees/<id>, in parallel with the checkout's task
+      --from <task|branch>     new session on top of that branch
+      --model <model>          opus|sonnet|haiku or a full name, for this task and its replies
+      --merge                  the user asked to merge: lifts the merge guard
+      --codex                  Codex does the task, on the project's Codex account (not with --merge, --model)
+  proj reply <task> <prompt...|->             continue the task's session
+  proj wait <task> [secs]                     wait until it ends (default 1800 s), then show its status
+  proj status [task|name]                     running count and task list, or one task's state, model, cost, result
+  proj logs <task> [-f]                       messages and tool calls
+  proj diff <task>                            uncommitted changes, commits and diffstat of its branch
+  proj transcript <task>                      rebuild transcript.md (status and wait do it when a task has ended)
+  proj close <task>                           back to the default branch / remove the worktree; keeps the branch
+  proj ask <name> codex [options] <prompt...|->   one read-only Codex call, no task
+      --repo <folder>  --timeout <secs>
+      --image <file.png> [--ref <path>]...    generate or edit an image
+
+Projects
+  proj ls                                     projects, kind, account, container state, running tasks, aliases
+  proj new <name> [options]                   register a folder, clone a repo or create one
+      --repo <URL|owner/name> | --create [--public] | --workspace
+      --alias <별칭>  --account <alias>  --image <image>  --mem 6g  --profile dev|marketing
+  proj add <workspace> <folder> [--repo <URL|owner/name> | --create [--public]]   add a repo to a workspace
+  proj up|down|shell <name>                   start or re-create / stop / open a shell in the container
+  proj rm <name> [--purge] [--yes]            remove containers and what the agent started in Docker
+      --purge                  also the folder, task records and transcripts
+
+Project settings
+  proj alias <name> <별칭>                    name the hub matches (e.g. 스모크)
+  proj image <name> agent-hub:base|web|rust|rust-web   (new and add pick it from the code)
+  proj model <name> [model|-]                 model of all its tasks (- = default); one task: proj task --model
+  proj profile <name> [dev|marketing]         permission and hook profile
+  proj plugin ls | <name> ls                  plugins on in every project / one project, and what it really loads
+  proj plugin <name> add <plugin@marketplace> [--env KEY=VALUE]... | rm <plugin@marketplace>
+  proj plugin source add <owner/repo|URL> | update [marketplace] | ls   marketplaces on the host
+  proj ref ls [name] | update [repo]          reference repos (pulled before each task)
+  proj ref add <name> <owner/repo|URL> | rm <name> <repo>   mount one read-only at /refs/<repo>
+  proj knowledge <name> on [--max internal|confidential] [--propose] | off | rotate   a project's access
+  proj knowledge build|up|down|status|update|github-token   the knowledge MCP server
+  proj actions <name> [--repo <folder>]       Actions variable/secret names: read by workflows vs registered
+
+Accounts and usage
+  proj usage [--refresh]                      5h / 7d limits per Claude account, plan limits per Codex account
+  proj account ls | add <alias>               Claude and GitHub tokens (add: terminal, user only)
   proj account use <name> <alias>             switch a project to another account
-  proj account login <alias> codex|status    sign in / link the account's Codex account (shortcut for proj helper)
-  proj helper ls                              Codex (ChatGPT) accounts, who uses them, plan limits
-  proj helper login|logout|rm codex <name>    sign a helper account in / out (terminal, user only) / delete it
-  proj helper use <alias> codex <name>|-      which helper account a Claude account's projects use (shareable)
-  proj ask <name> codex [--repo F] [--image file.png [--ref path]...] [--timeout S] <prompt...|->   one read-only Codex call
-  proj usage [--refresh]                      5h / 7d limit usage per Claude account, plan limits per Codex account
+  proj account login <alias> codex|status     shortcut: proj helper login + use for that account
+  proj helper ls                              Codex (ChatGPT) accounts and who uses them
+  proj helper use <alias> codex <name>|-      Codex account of a Claude account's projects (shareable)
+  proj helper login|logout|rm codex <name>    sign in / sign out / delete (terminal, user only)
+
+This machine
+  proj build                                  build the images (also updates Claude Code); then proj up <name>
+  proj hub status | use <alias>               the main agent / switch its account
+  proj hub init|login|run|install|uninstall   set it up (login, run: --account <alias> for another account)
   proj idle [hours] | install [hours] | uninstall   stop idle containers (default 3h)
-  proj hub init|login|run|install|uninstall|status   main agent on the host (Remote Control)
-  proj hub use <alias> | login|run --account <alias>  switch the hub to another account / set one up
-  proj plugin source add <owner/repo|URL> | update [marketplace] | ls   plugin marketplaces on the host
-  proj plugin <name> add <plugin@marketplace> [--env KEY=VALUE ...] | rm <plugin@marketplace> | ls
-  proj plugin ls                              plugins on in every project
-  proj profile <name> [dev|marketing]         permission and hook profile (image/settings): show / switch
-  proj alias <name> <별칭>                  set the alias the hub matches (e.g. 스모크)
-  proj ref add <name> <owner/repo|URL> | rm <name> <repo>   reference repo mounted read-only at /refs/<repo>
-  proj ref ls [name] | update [repo]          clones in $WORKSPACE_ROOT/refs (pulled before each task run)
-  proj actions <name> [--repo <folder>]       Actions variable/secret names the workflows read vs registered (no values)
-  proj knowledge build|up|down|status|update|github-token   knowledge MCP server (KNOWLEDGE_REPO in config)
-  proj knowledge <name> on [--max internal|confidential] [--propose] | off | rotate   a project's access (token)
-  proj ls | up <name> | down <name> | shell <name>
-  proj rm <name> [--purge] [--yes]         also deletes what the agent started in Docker; --purge: folder, task records
-  proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--merge | --codex] <prompt...|->  run claude on a new branch agent/<id> in the checkout (--worktree: in .worktrees/<id>, for parallel work; --codex: Codex does the task instead, on the project's Codex account; --model: opus|sonnet|haiku or a full name, for this task and its replies)
-  proj reply <task> <prompt...|->          continue the task's session
-  proj status [task|name] | wait <task> [secs] | logs <task> [-f] | diff <task> | close <task>
-  proj transcript <task>                   (re)build the task's transcript.md (also done by status/wait once it ends)
 EOF
+}
+
+usage() { # usage [command]: everything, or one command's entries (a "  proj <command> …" line and the deeper lines under it)
+  if [ -z "${1:-}" ]; then usage_text; return; fi
+  usage_text | awk -v c="$1" '
+    /^  proj / { split($2, a, "|"); on = 0; for (i in a) if (a[i] == c) on = 1 }
+    !/^  / { on = 0 }
+    on { print; n++ }
+    END { exit !n }' || die "no such command: $1 (proj help)"
 }
 
 # --- ask: one headless Codex call in a project's container ------------------------
@@ -2096,10 +2130,11 @@ cmd_ask() { # proj ask <name> codex [--repo <folder>] [--image <file>] [--ref <p
 
 main() {
   local cmd="${1:-help}"; shift || true
+  case "${1:-}" in -h|--help) [ "$cmd" = help ] || { usage "$cmd"; return; } ;; esac
   helpers_migrate
   case "$cmd" in
     build|account|helper|new|add|image|alias|model|usage|idle|ls|up|down|rm|shell|task|reply|status|wait|logs|transcript|diff|close|hub|plugin|profile|ref|knowledge|actions|ask) "cmd_$cmd" "$@" ;;
-    help|-h|--help) usage ;;
+    help|-h|--help) usage "${1:-}" ;;
     *) usage >&2; exit 1 ;;
   esac
 }
