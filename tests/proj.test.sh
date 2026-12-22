@@ -464,6 +464,16 @@ check "project name refs is reserved" reserved "$( (cmd_new Refs) 2>&1 | grep -o
 eval "$(declare -f dc_real | sed '1s/^dc_real /dc /')"; rm -rf "$o" "$(dirname "$REFS_DIR")"
 
 check "task refuses an unknown option" "unknown option: --here" "$( (cmd_task demo --here hi) 2>&1 | grep -o 'unknown option: --here' || true)"
+# Help: one command's entries only, every command listed, --help never runs the command.
+check "help <command> shows only that command" "proj reply" "$(usage reply | awk '{print $1, $2}')"
+check "help <command> includes its options" 1 "$(usage task | grep -c -- '--worktree')"
+check "help stops at the next command" 0 "$(usage task | grep -c 'proj reply' || true)"
+check "help finds commands listed together" 1 "$(usage shell | wc -l | tr -d ' ')"
+check "help for an unknown command" "no such command: nope" "$( (usage nope) 2>&1 | grep -o 'no such command: nope' || true)"
+for c in $(declare -F | sed -n 's/^declare -f cmd_//p'); do
+  check "help lists $c" yes "$( (usage "$c") >/dev/null 2>&1 && echo yes || echo no)"
+done
+check "<command> --help prints help and runs nothing" "proj build" "$( (docker() { echo ran; }; main build --help) | awk '{print $1, $2}')"
 # proj build passes an exact Claude Code version, so a cached "latest" layer is not reused.
 check "claude code version from npm" 9.8.7 "$( (curl() { echo '{"version":"9.8.7"}'; }; claude_code_latest) )"
 check "claude code version: latest when npm fails" latest "$( (curl() { return 22; }; claude_code_latest) )"
