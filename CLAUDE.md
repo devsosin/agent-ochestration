@@ -18,17 +18,15 @@ mac-agent/
 │   ├── agent-usage          # Codex plan limits without a model call (proj usage --refresh)
 │   ├── codex-requirements.toml  # Codex system config: managed guard hook
 │   ├── plugin-dirs          # harness + local-source plugins → agent-run --plugin-dir (no plugin cache)
-│   ├── mcp.json             # imagegen MCP at host.docker.internal:7801; mcp-web.json adds playwright (web, rust-web)
+│   ├── mcp.json             # knowledge MCP; mcp-web.json adds playwright (web, rust-web)
 │   ├── install-web          # Playwright MCP + Chromium + Korean fonts (web layer)
 │   ├── profile.sh           # exports tokens from /run/secrets for shells
 │   └── gitconfig            # gh credential helper, ssh→https rewrite, safe.directory
 ├── compose/project.yml      # one compose project per registered project (proj-<name>)
 ├── compose/knowledge.yml    # knowledge MCP server (one container, joined to projects with knowledge on)
 ├── dockerproxy/           # Docker API proxy sidecar (compose service `docker`): server.py + Dockerfile, stdlib Python
-├── imagegen/server.py       # image MCP on the host (Codex CLI with the host's ChatGPT login), stdlib Python
 ├── hub/                     # main agent: CLAUDE.md (its operating guide, linked into ~/.agent-hub/hub) + settings.json (permissions)
 ├── tests/proj.test.sh       # unit checks for bin/proj helpers
-├── tests/imagegen.test.sh   # imagegen server against a fake codex
 ├── tests/hooks.test.sh      # agent hooks against fake hook input
 ├── tests/ask.test.sh        # ask-codex / proj ask against a fake codex
 ├── tests/dockerproxy_test.py  # proxy rules against a fake daemon
@@ -49,7 +47,6 @@ Runtime state lives outside the repo (never commit it):
 | `~/.agent-hub/tasks/<name>/<id>/` | `prompt.txt`, `log.jsonl`, `meta`, `pid`, `exit` (mounted at `/var/agent-hub/tasks` in that project's container), `transcript.md` (built on the host, `proj transcript`); `--codex` tasks: `AGENT=codex` in `meta`, Codex JSON events in `log.jsonl`, `codex-prompt.txt`, `result.md` |
 | `~/.agent-hub/sessions/<name>/` | Claude Code session files of that project's container (bind mount of `/home/node/.claude/projects`), source of `transcript.md` |
 | `~/.agent-hub/usage/<alias>.jsonl`, `usage/helpers/<tool>.<name>.jsonl` | latest Claude rate-limit probe per Claude account; Codex plan limits per helper account (`proj usage --refresh`, `image/agent-usage`) |
-| `~/.agent-hub/imagegen/`, `imagegen.log` | generated images (24 h) and log of `proj imagegen run` (launchd `com.agent-hub.imagegen`) |
 | `~/.agent-hub/idle.log` | `proj idle` runs from launchd (`com.agent-hub.idle`) |
 | `~/.agent-hub/hub-settings.json` | `hub/settings.json` with paths rewritten for `WORKSPACE_ROOT`/`AGENT_HUB_HOME` (`proj hub run`) |
 | `~/.agent-hub/hub/` | hub working dir (`CLAUDE.md` symlink, `hub.log`); launchd: `~/Library/LaunchAgents/com.agent-hub.hub.plist` |
@@ -81,7 +78,6 @@ Runtime state lives outside the repo (never commit it):
 
 ```bash
 bash tests/proj.test.sh                 # helper unit checks
-bash tests/imagegen.test.sh             # imagegen MCP server (fake codex)
 bash tests/hooks.test.sh                # agent hooks (guard, worklog)
 bash tests/ask.test.sh                  # ask-codex / proj ask (fake codex)
 python3 tests/dockerproxy_test.py       # Docker proxy rules (fake daemon)

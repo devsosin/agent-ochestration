@@ -8,5 +8,4 @@ fi
 # Harness and the plugins turned on with proj plugin load from their checkouts (/opt/harness, /opt/plugins) on every
 # run, not from Claude's plugin cache, which keeps the first copy it installed (plugin-dirs).
 for d in $(/usr/local/lib/agent-hub/plugin-dirs); do set -- --plugin-dir "$d" "$@"; done
-# imagegen MCP on the host (proj imagegen); if it is down, claude just reports the server as failed.
 exec claude --mcp-config /etc/agent-hub/mcp.json "$@"

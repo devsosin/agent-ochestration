@@ -464,6 +464,36 @@ check "project name refs is reserved" reserved "$( (cmd_new Refs) 2>&1 | grep -o
 eval "$(declare -f dc_real | sed '1s/^dc_real /dc /')"; rm -rf "$o" "$(dirname "$REFS_DIR")"
 
 check "task refuses an unknown option" "unknown option: --here" "$( (cmd_task demo --here hi) 2>&1 | grep -o 'unknown option: --here' || true)"
+# proj build passes an exact Claude Code version, so a cached "latest" layer is not reused.
+check "claude code version from npm" 9.8.7 "$( (curl() { echo '{"version":"9.8.7"}'; }; claude_code_latest) )"
+check "claude code version: latest when npm fails" latest "$( (curl() { return 22; }; claude_code_latest) )"
+check "build passes the version to every image" 4 "$( (docker() { echo "$*"; }; claude_code_latest() { echo 9.8.7; }; cmd_build) | grep -c 'CLAUDE_CODE_VERSION=9.8.7' || true)"
+check "task --model needs a value" "--model takes" "$( (cmd_task demo --model) 2>&1 | grep -o -- '--model takes' || true)"
+check "task --model does not take the next option" "--model takes" "$( (cmd_task demo --model --worktree hi) 2>&1 | grep -o -- '--model takes' || true)"
+check "task --model is refused with --codex" "does not go with --codex" "$( (cmd_task demo --codex --model opus hi) 2>&1 | grep -o 'does not go with --codex' || true)"
+# --model is kept in the task's meta: its launches (also replies) use it, else the project's model, else none.
+w="$(mktemp -d)"; cp "$(env_file demo)" "$w/env.bak"; set_var demo PROJECT_DIR "$w"
+( can_launch() { :; }; launch() { cp "$1/meta" "$w/meta.out"; rm -rf "$1"; }; cmd_task demo --model opus hi )
+check "task --model is recorded in meta" opus "$(sed -n 's/^MODEL=//p' "$w/meta.out")"
+( can_launch() { :; }; launch() { cp "$1/meta" "$w/meta.out"; rm -rf "$1"; }; cmd_task demo hi )
+check "task without --model records none" "" "$(sed -n 's/^MODEL=//p' "$w/meta.out")"
+launched_model() { # launched_model <task model> <project model> [session]: the --model that reaches claude
+  local t="$w/m1"; mkdir -p "$t"; printf 'PROJECT=demo\nWORKDIR=%s\n' "$w" > "$t/meta"; echo hi > "$t/prompt.txt"
+  [ -z "$1" ] || echo "MODEL=$1" >> "$t/meta"
+  set_var demo MODEL "$2"
+  ( can_launch() { :; }; refresh_harness() { :; }; refresh_refs() { :; }; knowledge_ready() { :; }
+    ensure_up() { :; }; ensure_settings() { :; }; image_stale() { :; }
+    docker() { while [ $# -gt 0 ]; do [ "$1" != --model ] || echo "$2" > "$w/model.out"; shift; done; }
+    rm -f "$w/model.out"; launch "$t" ${3:+"$3"} >/dev/null )
+  cat "$w/model.out" 2>/dev/null || true
+}
+check "launch: the task's model wins over the project's" opus "$(launched_model opus haiku)"
+check "launch: a reply keeps the task's model" opus "$(launched_model opus haiku s-1)"
+check "launch: else the project's model" haiku "$(launched_model "" haiku)"
+check "launch: else no --model" "" "$(launched_model "" "")"
+printf '%s\n' '{"type":"system","subtype":"init","model":"claude-a"}' '{"type":"system","subtype":"init","model":"claude-b"}' > "$w/log.jsonl"
+check "task model: what the last run reported" claude-b "$(task_model "$w")"
+cp "$w/env.bak" "$(env_file demo)"; rm -rf "$w"
 # A deleted --repo folder (or project folder) stops the task before any container work, naming the folder.
 w="$(mktemp -d)"; git init -q "$w/shop"; cp "$(env_file demo)" "$w/env.bak"; set_var demo PROJECT_DIR "$w"
 check "task with a deleted --repo folder names it" "no folder commerce in demo" "$( (cmd_task demo --repo commerce hi) 2>&1 | grep -o 'no folder commerce in demo' || true)"

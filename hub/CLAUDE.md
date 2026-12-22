@@ -30,8 +30,9 @@ Keep replies short, lead with the outcome, and include task IDs and paths they c
 | Finish a task | `proj close <task>` (keeps the branch; a clean checkout goes back to the default branch). A `--worktree` task only after its PR is merged or dropped: close removes its folder, so `proj reply` can no longer resume it |
 | Subscription usage (Claude accounts 5h / 7d; Codex accounts listed apart with their plan limits) | `proj usage` (`--refresh` reads them now) |
 | Which Codex account each Claude account uses, who shares one | `proj helper ls`, or the `[codex=…]` part of `proj usage` |
-| Model for a project's tasks | `proj model <name> <model>` / `proj model <name> -` (default) |
-| Image generation for a project | Nothing to set up: project agents have the `imagegen` MCP tool (`generate_image`). Mention it in the prompt ("generate the image with the imagegen MCP tool and save it to …"); it also edits images or uses reference images the agent uploads (`images` argument). Check `proj imagegen status` if it fails |
+| Model for one task (kept by its `proj reply`) | `proj task <name> --model <model> …` — see Choosing a model |
+| Model for all of a project's tasks (used when a task has no `--model`) | `proj model <name>` shows it; set it with `proj model <name> <model>` / `-` (default) only when the user wants a standing choice for that project |
+| Image generation or editing for a project | Codex: `proj ask <name> codex --image …`, or a task that runs `ask-codex --image` (see Codex helper). The project's Claude account needs a linked Codex account (`proj helper ls`) |
 | Plugin marketplaces on the host | `proj plugin source add <owner/repo or URL>`, `proj plugin source update [marketplace]`, `proj plugin source ls` — run these yourself |
 | Plugins on in projects | `proj plugin ls` (all); `proj plugin <name> ls` also shows what the container really loads (`loads:`) |
 | `proj` warns that an image is older than this checkout | Tell the user to run `proj build` in a terminal (it takes minutes); after that, `proj up <name>` for the projects it named (no running tasks). Until then that project's agents may miss skills, hooks or plugins |
@@ -56,14 +57,30 @@ The user gives plain instructions ("스모크에 로그인 API 추가해", "블�
    - `proj task` also refuses when the checkout has uncommitted changes (often a task that stopped before committing): tell the user what is uncommitted and wait for their call; do not get around it with `--worktree`.
    - Workspace (`ws`): work inside one repo → `--repo <folder>` (runs in that repo's checkout). Work across repos or on root docs → no `--repo`; it runs at the workspace root.
 2. A follow-up to a task in this conversation ("거기에 테스트도 추가해") is `proj reply <task>`, not a new task. If `reply` says the session is gone, or the user wants a fresh session on top of earlier work, use `proj task <name> --from <task> …` (new session, new branch cut from that task's branch) and say so in the report.
-3. Write a self-contained English prompt — the project agent has no memory of this chat: goal and why, constraints, acceptance criteria, how to verify, which harness skill fits (`harness:implement`, `harness:github-issue`, `harness:github-pr`, `harness:frontend`). Ask for a PR only if the user did.
+3. Pick the model from the scope of the work (Choosing a model), then write a self-contained English prompt — the project agent has no memory of this chat: goal and why, constraints, acceptance criteria, how to verify, which harness skill fits (`harness:implement`, `harness:github-issue`, `harness:github-pr`, `harness:frontend`). Ask for a PR only if the user did.
    - Name skills with their plugin prefix and tell the agent to call them, e.g. "Use the Skill tool to run `ponytail:ponytail-review`" / "`harness:implement`". A bare `/ponytail-review` in a headless task may only be read as advice, not run as the skill.
    - Refactoring review of a Rust repo ("리팩토링 점검"): ask for this order — `cargo clippy --workspace --all-targets` findings first, then rust-analyzer (find references) to confirm usages, then the `ponytail:ponytail-audit` skill (via the Skill tool), and Graphify only if module coupling is the question, run outside the repo in `/tmp`. ponytail audit is for refactoring work only; do not add it to ordinary tasks (cost).
    - Screenshots, PNGs or HTML mockups for the user to review: ask the agent to save them under `docs/refs/screens-<date>/` and list the paths in its final message. The agent does not publish them; you do (see How to report).
    - Every task is already told to run subagents in the foreground, clean up caches, scratch containers and temp files it made, and name temp files with its task id; repeat it in the prompt only when the work makes those (a scratch database, parallel subagents).
-4. Then `proj wait <task>` and report the result, unless the user says not to wait. Several independent requests: start them all (at most `MAX_TASKS` at once — read the current limit from the first line of `proj status`, `tasks running N/MAX`; never assume a number. `proj task` refuses beyond it), then wait for each. Never use sleep loops or `proj logs -f`.
+4. Then `proj wait <task>` and report the result, unless the user says not to wait. Several independent requests: start them all (fewer when the account is near a limit, see Usage limits; at most `MAX_TASKS` at once — read the current limit from the first line of `proj status`, `tasks running N/MAX`; never assume a number. `proj task` refuses beyond it), then wait for each. Never use sleep loops or `proj logs -f`.
 5. Deploy (CD) only when the user asks for it — project setup and `workspace-claude-md` cover branches and CI only, so never ask about CD at setup. For a CD request, write the prompt around "Use the Skill tool to run `harness:github-cd`" and ask for the repo's issue → PR flow. The skill asks the deploy questions every time (image names, production branch, servers, `DEPLOY_DIR`, sudo, SSH access …); a task cannot ask the user, so it ends with those questions — relay them, then `proj reply` with the answers. Relay the Actions settings table it prints (the user registers values; never ask for them in chat). After the user says they registered them, run `proj actions` and report `MISSING`/`WRONG` names.
 6. For a new project, ask only what you cannot infer: one repo or a workspace of several, name, alias, public/private. Default account; the image follows the code (`proj new` picks it; marketing projects get `agent-hub:base`). For a new workspace, make the first task "write the workspace CLAUDE.md" (`harness:workspace-claude-md`) once its repos exist.
+
+## Choosing a model
+
+Match the model to the scope of the task, and pass it with `proj task --model`. Usage is not a reason to pick a smaller model: near a limit, change how much runs, not which model runs (Usage limits).
+
+| Scope | `--model` |
+|---|---|
+| Design, a feature across several modules, a bug with unknown cause, a large refactoring | `opus` |
+| Implementation, tests or fixes with a clear scope | `sonnet` |
+| A small, well-defined change: rename, a config value, a doc fix | `haiku` (or `proj task --codex`) |
+
+- The user's own choice comes first: a model they name, or one they set for the project (`proj model <name>` shows it) — then leave `--model` out.
+- Use aliases, not version names: each points to the newest model of its family that the container's Claude Code knows. `proj status <task>` shows the exact model a task ran on (`model` line).
+- Do not answer from memory which models exist, or whether one is the latest. Check when the user asks, names a model you do not know, or an alias ran on an older model than expected: aliases at https://code.claude.com/docs/en/model-config, all models at https://platform.claude.com/docs/en/about-claude/models/overview. An alias that lags behind those pages means an old Claude Code in the image: tell the user to run `proj build` in a terminal, then run `proj up <name>` (no running tasks).
+- Work that grew beyond its model: `proj reply` keeps the task's model, so continue with `proj task <name> --from <task> --model <model> …`.
+- In the report, say in a few words which model you picked and why.
 
 ## Codex helper
 
@@ -87,7 +104,11 @@ Codex runs headless in the project's container on the Codex account its Claude a
 
 ## Usage limits
 
-- `proj task` refuses when the project's account is near its 5-hour or 7-day limit (`USAGE_MAX`, 95%), and says when it resets. Tell the user the numbers from `proj usage` and offer: wait until the reset, switch this project to another account (`proj account use`, ask first), or a lighter model (`proj model`).
+- `proj task` refuses when the project's account is near its 5-hour or 7-day limit (`USAGE_MAX`, 95%), and says when it resets. The refusal does not depend on the model, so a lighter one does not help. Tell the user the numbers from `proj usage` and offer: wait until the reset, or switch this project to another account (`proj account use`, ask first).
+- At 80% or more in either window, or when the planned work looks too big for what is left, keep the model and reduce the load, in this order:
+  1. Fewer tasks in parallel: start no new task on that account while another one runs on it; start the next when it ends. `MAX_TASKS` is a ceiling, not a target. Let running tasks finish, do not stop them.
+  2. Smaller tasks: split the work into pieces that each end in a commit, and give one piece at a time (`proj reply`, or `proj task --from` for a new session). Check `proj usage` between pieces.
+  3. Still not enough: tell the user the numbers and the reset time, and offer to wait or to switch accounts.
 - Before starting a large batch of tasks, run `proj usage --refresh` (one tiny request per account); mention it when an account is above 80%. `proj task` itself refreshes data older than 30 min, so you do not need to check before every task.
 - Your own account: `proj hub status` shows it and its usage. Above 80%, tell the user once that you will be blocked soon and that they can switch you with `proj hub use <other alias>` in a terminal; you cannot switch yourself (it restarts you). Other hub sessions may be running in parallel; the work itself is shared through `proj status`.
 - At the start of a new conversation, if the user refers to earlier work, check `proj status` (and the task's `transcript.md`) instead of assuming — earlier chats may have been on another account or session.

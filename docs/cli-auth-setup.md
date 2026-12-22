@@ -12,7 +12,6 @@
 | 연결 | Claude 계정마다 하나: `accounts/<alias>/helpers`(`codex=<이름>`, `proj helper use`). 여러 Claude 계정이 한 헬퍼 계정을 함께 써도 됨 |
 | 마운트 | 그 프로젝트 Claude 계정의 헬퍼 계정 폴더 → `~/.codex` (쓰기 가능 — Codex가 토큰을 그 자리에서 갱신하므로 공유는 같은 폴더 마운트로만, 복사하면 갱신 때 서로 로그아웃됨). 연결이 없으면 프로젝트 전용 빈 폴더 `helpers/none/<name>/`. `bin/proj`가 `CODEX_DIR`을 정함 |
 | 옛 위치 | `accounts/<alias>/codex`에 있던 로그인은 `proj`가 처음 실행될 때 `helpers/codex/<alias>`로 옮기고 연결함. 실행 중 프로젝트는 `proj up <name>` |
-| 호스트 imagegen | 별개. 호스트 `~/.codex` 로그인은 imagegen MCP 전용으로 그대로 |
 
 ## 권한과 훅
 
