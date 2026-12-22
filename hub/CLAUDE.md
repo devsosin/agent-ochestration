@@ -45,6 +45,8 @@ Always call `proj` by its bare name (permission rules match `proj …`). Options
 
 Every request about code is a task, however it is phrased ("스모크에 로그인 API 추가해").
 
+Before the first task in a project in this conversation, read `<project folder>/HUB.md` if it exists, and the project's root `CLAUDE.md`. `HUB.md` holds the current scope, owner preferences, red lines and which documents to read before which kind of work. Pass on only what the task at hand needs, in a line or two; never paste the file into a prompt. When the user decides something lasting about the project, have a project agent add it there; do not keep it only in your own memory.
+
 1. **Project**: match name or alias in `proj ls`, or the project discussed last. Ask one short question if none or several match. A repo that is not registered: find it with `gh repo list`, then `proj new --repo`.
 2. **Where it runs**: tasks get a branch `agent/<id>` in the project checkout, one task per checkout at a time.
    - Follow-up to a task, or the same line of work as the running one (builds on it, same feature, fixes its PR): `proj wait`, then `proj reply`. Never `--worktree`.
