@@ -1,0 +1,302 @@
+#!/bin/sh
+# Keeps GitHub issues in step with pull requests (image/settings/dev.json; marketing has no issue flow).
+#   pr-check pre   PreToolUse (Bash): `gh pr create` needs an issue link (Closes|Fixes|Resolves|Refs [owner/repo]#N) or a line
+#                  "No issue: <reason>" in its body. Exit 2 blocks and tells the agent what to add. A body that cannot be
+#                  read (--fill, --web, a variable set elsewhere) is blocked too, asking for --body-file.
+#   pr-check post  PostToolUse (Bash): after a created PR, linked issues with open checklist boxes; after a merged PR, `Closes`
+#                  issues still open or closed with open boxes, and the parent epic. Only context for the agent, never a block.
+# Release PRs (develop -> deploy) need no issue and get no reminders.
+# Fails open: without jq, awk, gh or the network the call goes through. Only issue numbers and counts are shown, no issue
+# text and no gh errors.
+mode="${1:-}"
+in="$(cat)"
+cmd="$(printf '%s' "$in" | jq -r 'select(.tool_name == "Bash") | .tool_input.command // empty' 2>/dev/null)" || exit 0
+case "$cmd" in *gh*pr*) ;; *) exit 0 ;; esac
+cwd="$(printf '%s' "$in" | jq -r '.cwd // empty' 2>/dev/null)"
+
+# Reads the shell command and prints one line per `gh pr create|merge` it runs, tab-separated, "-" for empty:
+#   create <link|none|unreadable|skip> <base> <head> <folder>      merge <PR or -> <repo or -> <folder>
+# Quoted text and heredoc bodies are not commands. A body may come from --body, a heredoc, a file (also one written earlier
+# in the same command) or a variable set in it. \004n\004 marks a $(…), \006name\006 a variable, \005 what is not known.
+scan() {
+  printf '%s\n' "$cmd" | awk -v sq="'" -v cwd="${cwd:-.}" '
+  { T = T $0 "\n" }
+  function start() { CU[D] = ++C; N[C] = 0 }
+  function endw() {
+    if (!HAS[D]) return
+    if (RD[D] == "heredoc") { NP++; PD[NP] = WD[D]; PC[NP] = CU[D] }
+    else if (RD[D] == "here") HD[CU[D]] = WD[D]
+    else if (RD[D] == ">") OUT[CU[D]] = WD[D]
+    else if (RD[D] == "<") INP[CU[D]] = WD[D]
+    else W[CU[D], ++N[CU[D]]] = WD[D]
+    HAS[D] = 0; WD[D] = ""; RD[D] = ""
+  }
+  function add(s) { WD[D] = WD[D] s; HAS[D] = 1 }
+  function dollar(   s, first, e, n) {
+    if (substr(T, P, 1) == "`") {
+      for (P++; P <= L && substr(T, P, 1) != "`"; P++) if (substr(T, P, 1) == "\\") P++
+      P++; add("\005"); return
+    }
+    s = substr(T, P + 1, 1)
+    if (s == "(") {
+      if (substr(T, P + 2, 1) == "(") { e = index(substr(T, P), "))"); P = e ? P + e + 1 : L + 1; add("\005"); return }
+      P += 2; D++; HAS[D] = 0; WD[D] = ""; RD[D] = ""; first = C + 1
+      parse(1)
+      D--; S++; SF[S] = first; SL[S] = C; add("\004" S "\004"); return
+    }
+    if (s == "{") {
+      e = index(substr(T, P), "}"); if (!e) e = L
+      n = substr(T, P + 2, e - 3); P += e
+      add(n ~ /^[A-Za-z_][A-Za-z0-9_]*$/ ? "\006" n "\006" : "\005"); return
+    }
+    if (match(substr(T, P + 1, 100), /^[A-Za-z_][A-Za-z0-9_]*/)) { n = substr(T, P + 1, RLENGTH); P += RLENGTH + 1; add("\006" n "\006"); return }
+    add("$"); P++
+  }
+  function heredocs(   k, e, line, bare, body) {   # at the start of a line: the bodies announced on the line before
+    for (k = ND + 1; k <= NP; k++) {
+      body = ""
+      while (P <= L) {
+        e = index(substr(T, P), "\n"); if (!e) e = L - P + 2
+        line = substr(T, P, e - 1); P += e
+        bare = line; sub(/^\t+/, "", bare)
+        if (bare == PD[k]) break
+        body = body line "\n"
+      }
+      HD[PC[k]] = body
+    }
+    ND = NP
+  }
+  function parse(nested,   c, e, par) {   # nested: returns after the ) that closes $(
+    start(); par = 0
+    while (P <= L) {
+      c = substr(T, P, 1)
+      if (c == "\\") { if (substr(T, P + 1, 1) != "\n") add(substr(T, P + 1, 1)); P += 2 }
+      else if (c == sq) { e = index(substr(T, P + 1), sq); if (!e) e = L; add(substr(T, P + 1, e - 1)); P += e + 1 }
+      else if (c == "\"") {
+        add(""); P++
+        while (P <= L && (c = substr(T, P, 1)) != "\"") {
+          if (c == "\\") { e = substr(T, P + 1, 1); add(index("$`\"\\\n", e) ? (e == "\n" ? "" : e) : c e); P += 2 }
+          else if (c == "$" || c == "`") dollar()
+          else { add(c); P++ }
+        }
+        P++
+      }
+      else if (c == "$" && substr(T, P + 1, 1) == sq) P++
+      else if (c == "$" || c == "`") dollar()
+      else if (c == "#" && !HAS[D]) { while (P <= L && substr(T, P, 1) != "\n") P++ }
+      else if (c == "\n") { endw(); start(); P++; heredocs() }
+      else if (c == " " || c == "\t") { endw(); P++ }
+      else if (c == "<" || c == ">") {
+        if (WD[D] ~ /^[0-9]+$/) { HAS[D] = 0; WD[D] = "" }
+        endw()
+        if (substr(T, P, 3) == "<<<") { RD[D] = "here"; P += 3 }
+        else if (substr(T, P, 2) == "<<") { RD[D] = "heredoc"; P += 2; if (substr(T, P, 1) == "-") P++ }
+        else { RD[D] = c; P++; while (index(">&|", substr(T, P, 1)) && P <= L) { if (substr(T, P, 1) == "&") RD[D] = "fd"; P++ } }
+        while (substr(T, P, 1) == " ") P++
+      }
+      else if (c == "|" && substr(T, P + 1, 1) != "|") { endw(); e = CU[D]; start(); FROM[CU[D]] = e; P++ }
+      else if (c == "(") { endw(); start(); par++; P++ }
+      else if (c == ")") { endw(); P++; if (nested && !par) return; if (par) par--; start() }
+      else if (c == ";" || c == "&" || c == "|") { endw(); start(); P++ }
+      else { add(c); P++ }
+    }
+    endw()
+  }
+  function file(p,   l, t, r) {
+    if (p ~ /[\004\005\006]/ || p == "") return "\005"
+    if (p in FB) return FB[p]
+    if (p !~ /^\//) p = DIR "/" p
+    if (p in FB) return FB[p]
+    t = ""; r = 0
+    while ((getline l < p) > 0) { t = t l "\n"; r = 1 }
+    close(p); return r ? t : "\005"
+  }
+  function output(c) {   # what a command prints, for the few that make bodies
+    if (W[c, 1] == "cat") { if (N[c] == 2 && W[c, 2] != "-") return file(value(W[c, 2], 1)); if (N[c] > 2) return "\005"; return stdin(c) }
+    if (W[c, 1] == "echo" || W[c, 1] == "printf") return args(c)
+    if (!N[c] && c in INP) return file(value(INP[c], 1))
+    return "\005"
+  }
+  function args(c,   k, t) { t = ""; for (k = 2; k <= N[c]; k++) t = t value(W[c, k], 1) " "; gsub(/\\n/, "\n", t); return t }
+  function stdin(c) {
+    if (c in HD) return value(HD[c], 1)
+    if (c in INP) return file(value(INP[c], 1))
+    if (c in FROM) return output(FROM[c])
+    return "\005"
+  }
+  function value(w, depth,   a, n, k, r, c, hit, cnt) {   # fills in $(…) and variables where they are known
+    if (depth > 8) return "\005"
+    if (w ~ /\004/) {
+      n = split(w, a, "\004"); r = a[1]
+      for (k = 2; k <= n; k += 2) {
+        cnt = 0
+        for (c = SF[a[k]]; c <= SL[a[k]]; c++) if (N[c] || c in INP) { cnt++; hit = c }
+        r = r (cnt == 1 ? output(hit) : "\005") a[k + 1]
+      }
+      w = r
+    }
+    if (w ~ /\006/) {
+      n = split(w, a, "\006"); r = a[1]
+      for (k = 2; k <= n; k += 2) r = r ((a[k] in V) ? V[a[k]] : "\005") a[k + 1]
+      w = r
+    }
+    return w
+  }
+  function q(s) { gsub(/[\t\n]/, " ", s); return (s == "" || s ~ /[\004\005\006]/) ? "-" : s }
+  function linked(b,   n, a, k) {
+    b = tolower(b)
+    if (b ~ /(^|[^a-z0-9_])(close[sd]?|fix(es|ed)?|resolve[sd]?|refs?):?[ \t]+([a-z0-9_.-]+\/[a-z0-9_.-]+)?#[0-9]/) return 1
+    n = split(b, a, "\n")
+    for (k = 1; k <= n; k++) if (a[k] ~ /^[ \t>*-]*no issue[*]*:[ \t*]*[^ \t*<]/) return 1
+    return 0
+  }
+  function create(c, i,   w, o, v, has, body, base, head, how) {
+    body = ""; base = ""; head = ""; how = ""; has = 0
+    for (; i <= N[c]; i++) {
+      w = W[c, i]; o = w; v = ""
+      if (w ~ /^--[a-z-]+=/) { o = substr(w, 1, index(w, "=") - 1); v = substr(w, index(w, "=") + 1) }
+      else if (w ~ /^-[aBbFHlmprRtT]./) { o = substr(w, 1, 2); v = substr(w, 3); sub(/^=/, "", v) }
+      else if (w ~ /^(-[aBbFHlmprRtT]|--(assignee|base|body|body-file|head|label|milestone|project|recover|repo|reviewer|template|title))$/) v = W[c, ++i]
+      if (o == "--body" || o == "-b") { has = 1; body = value(v, 1) }
+      else if (o == "--body-file" || o == "-F") { has = 1; v = value(v, 1); body = (v == "-") ? stdin(c) : file(v) }
+      else if (o == "--base" || o == "-B") base = value(v, 1)
+      else if (o == "--head" || o == "-H") head = value(v, 1)
+      else if (o == "--dry-run" || o == "--help" || o == "-h") how = "skip"
+    }
+    if (how == "") how = !has ? "unreadable" : linked(body) ? "link" : body ~ /\005/ ? "unreadable" : "none"
+    print "create\t" how "\t" q(base) "\t" q(head) "\t" q(DIR)
+  }
+  function gh(c, i,   n, sub1, sub2, repo, arg, w) {   # W[c, i] is gh
+    repo = ""; n = 0; sub1 = ""
+    for (i++; i <= N[c]; i++) {
+      w = W[c, i]
+      if (w == "-R" || w == "--repo") { repo = value(W[c, ++i], 1); continue }
+      if (w ~ /^--repo=/) { repo = value(substr(w, 8), 1); continue }
+      if (!n) { if (w != "pr") return; n = 1; continue }
+      sub2 = w; i++; break
+    }
+    if (sub2 == "create" || sub2 == "new") { create(c, i); return }
+    if (sub2 != "merge") return
+    arg = ""
+    for (; i <= N[c]; i++) {
+      w = W[c, i]
+      if (w == "-R" || w == "--repo") repo = value(W[c, ++i], 1)
+      else if (w ~ /^--repo=/) repo = value(substr(w, 8), 1)
+      else if (w ~ /^(-[AbFt]|--(author-email|body|body-file|match-head-commit|subject))$/) i++
+      else if (w !~ /^-/ && arg == "") arg = value(w, 1)
+    }
+    print "merge\t" q(arg) "\t" q(repo) "\t" q(DIR)
+  }
+  END {
+    L = length(T); P = 1; D = 1; DIR = cwd
+    parse(0)
+    for (c = 1; c <= C; c++) {
+      i = 1
+      while (i <= N[c]) {
+        w = W[c, i]
+        if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { V[substr(w, 1, index(w, "=") - 1)] = value(substr(w, index(w, "=") + 1), 1); i++ }
+        else if (w ~ /^(if|then|elif|else|while|until|do|!|[{]|time|env|command|exec|export|timeout|[0-9]+[smh]?)$/) i++
+        else break
+      }
+      if (i > N[c]) continue
+      w = W[c, i]
+      if (w == "cd" && N[c] > i) { w = value(W[c, i + 1], 1); if (w !~ /[\004\005\006]/) DIR = (w ~ /^\//) ? w : DIR "/" w }
+      else if (w == "tee" && N[c] > i) FB[value(W[c, N[c]], 1)] = stdin(c)
+      else if ((w == "cat" || w == "echo" || w == "printf") && c in OUT) { w = value(OUT[c], 1); FB[w] = FB[w] output(c) }
+      else if (w == "gh") gh(c, i)
+    }
+  }' 2>/dev/null
+}
+
+tab="$(printf '\t')"
+found="$(scan)"
+[ -n "$found" ] || exit 0
+
+if [ "$mode" = pre ]; then
+  add='Add a line to the PR body: "Closes #N" (the PR finishes the issue), "Refs #N" (part of it), with owner/repo#N for an issue in another repo, or "No issue: <reason>" when there is none.'
+  printf '%s\n' "$found" | while IFS="$tab" read -r kind how base head dir; do
+    [ "$kind" = create ] || continue
+    case "$how" in none|unreadable) ;; *) continue ;; esac
+    if [ "$base" = deploy ]; then
+      [ "$head" != - ] || head="$(git -C "$dir" symbolic-ref -q --short HEAD 2>/dev/null)"
+      [ "${head#*:}" != develop ] || continue
+    fi
+    if [ "$how" = none ]; then echo "agent-hub pr-check: this pull request has no issue. $add" >&2
+    else echo "agent-hub pr-check: the PR body cannot be read from this command (--fill, --web, no body, or a value set elsewhere). Write the body to a file and use gh pr create --title … --body-file <file>. $add" >&2; fi
+    exit 2
+  done
+  exit $?
+fi
+
+[ "$mode" = post ] || exit 0
+# A failed call is a string in managed hooks.
+[ "$(printf '%s' "$in" | jq -r '.tool_response | type' 2>/dev/null)" = object ] || exit 0
+command -v gh >/dev/null 2>&1 || exit 0
+limit=""; ! command -v timeout >/dev/null 2>&1 || limit="timeout 5"
+ghq() { GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 $limit gh "$@" 2>/dev/null </dev/null; }
+
+# links <repo>: "<closes|refs> <owner/repo> <N>" for each link in the PR body on stdin, at most five.
+links() {
+  tr -d '\r' | grep -oiE '(^|[^[:alnum:]_])(close[sd]?|fix(es|ed)?|resolve[sd]?|refs?):?[[:space:]]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' \
+    | sed -E 's/^[^[:alnum:]]//' | while read -r word ref; do
+        case "$word" in [Rr]*[Ff]|[Rr]*[Ff]:|[Rr][Ee][Ff][Ss]|[Rr][Ee][Ff][Ss]:) k=refs ;; *) k=closes ;; esac
+        r="${ref%%#*}"; echo "$k ${r:-$1} ${ref##*#}"
+      done | awk '!seen[$2 $3]++' | head -5
+}
+# issue <repo> <N>: "<OPEN|CLOSED> <open boxes>"; fails when gh does.
+issue() {
+  ghq issue view "$2" -R "$1" --json state,body \
+    | jq -r '"\(.state) \([.body // "" | split("\n")[] | select(test("^\\s*([-*+]|[0-9]+[.)])\\s+\\[ \\]"))] | length)"' 2>/dev/null
+}
+release() { [ "$(printf '%s' "$1" | jq -r '"\(.headRefName) \(.baseRefName)"' 2>/dev/null)" = "develop deploy" ]; }
+repo_of() { printf '%s' "$1" | jq -r '.url // empty' 2>/dev/null | sed -nE 's|^https?://[^/]+/([^/]+/[^/]+)/pull/[0-9]+.*|\1|p'; }
+
+created() { # created <PR url or empty> <folder>
+  pr="$(cd "$2" 2>/dev/null; ghq pr view ${1:+"$1"} --json url,body,headRefName,baseRefName)"; repo="$(repo_of "$pr")"
+  [ -n "$repo" ] && ! release "$pr" || return 0
+  printf '%s' "$pr" | jq -r '.body // ""' | links "$repo" | while read -r k r n; do
+    s="$(issue "$r" "$n")"; open="${s#* }"
+    case "$open" in ''|0|*[!0-9]*) continue ;; esac
+    echo "- $r#$n has $open open checklist box(es)."
+  done
+}
+merged() { # merged <PR or -> <repo or -> <folder>
+  [ "$1" = - ] && a="" || a="$1"; [ "$2" = - ] && b="" || b="$2"
+  pr="$(cd "$3" 2>/dev/null; ghq pr view ${a:+"$a"} ${b:+-R "$b"} --json state,url,body,headRefName,baseRefName)"; repo="$(repo_of "$pr")"
+  [ -n "$repo" ] && [ "$(printf '%s' "$pr" | jq -r .state)" = MERGED ] && ! release "$pr" || return 0
+  printf '%s' "$pr" | jq -r '.body // ""' | links "$repo" | while read -r k r n; do
+    [ "$k" = closes ] || { echo "- $r#$n is linked with Refs: update its checklist for what this PR finished."; continue; }
+    s="$(issue "$r" "$n")"
+    case "$s" in OPEN*) sleep 2; s="$(issue "$r" "$n")" ;; esac   # GitHub closes it a moment after the merge
+    open="${s#* }"
+    case "$s" in
+      OPEN*) echo "- $r#$n is still open though this PR closes it (GitHub closes issues only on a merge into the default branch): close it with a comment naming the PR, or say in it what is left." ;;
+      CLOSED*) case "$open" in ''|0|*[!0-9]*) ;; *) echo "- $r#$n is closed with $open open checklist box(es): tick them with evidence, or write in it why they stay open." ;; esac ;;
+      *) continue ;;
+    esac
+    echo "- $r#$n: if it belongs to an epic, update the epic's list too."
+  done
+}
+
+out="$(printf '%s' "$in" | jq -r '[.tool_response.stdout, .tool_response.stderr] | map(strings) | join("\n")' 2>/dev/null)"
+c=""; m=""
+if printf '%s\n' "$found" | grep -q "^create$tab"; then
+  urls="$(printf '%s\n' "$out" | grep -oE 'https?://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+/pull/[0-9]+' | sort -u | head -2)"
+  dir="$(printf '%s\n' "$found" | awk -F '\t' '$1 == "create" { print $5; exit }')"
+  how="$(printf '%s\n' "$found" | awk -F '\t' '$1 == "create" { print $2; exit }')"
+  if [ -n "$urls" ]; then c="$(for u in $urls; do created "$u" "$dir"; done)"
+  elif [ "$how" != skip ]; then c="$(created "" "$dir")"; fi   # url=$(gh pr create …): the current branch's PR
+fi
+if printf '%s\n' "$found" | grep -q "^merge$tab"; then
+  m="$(printf '%s\n' "$found" | head -4 | while IFS="$tab" read -r kind a b dir; do [ "$kind" != merge ] || merged "$a" "$b" "$dir"; done)"
+fi
+[ -n "$c$m" ] || exit 0
+text=""
+[ -z "$c" ] || text="The pull request is open, but its issue is not up to date:
+$c
+For what this PR finishes, tick the boxes with evidence (PR, commit or test result). For the rest, write in the issue why they stay open."
+[ -z "$m" ] || text="$text${text:+
+}After the merge, bring the issues up to date:
+$m"
+jq -nc --arg c "$text" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $c}}'
+exit 0
