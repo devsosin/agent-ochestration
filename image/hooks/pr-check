@@ -1,15 +1,38 @@
 #!/bin/sh
-# Keeps GitHub issues in step with pull requests (image/settings/dev.json; marketing has no issue flow).
-#   pr-check pre   PreToolUse (Bash): `gh pr create` needs an issue link (Closes|Fixes|Resolves|Refs [owner/repo]#N) or a line
-#                  "No issue: <reason>" in its body. Exit 2 blocks and tells the agent what to add. A body that cannot be
-#                  read (--fill, --web, a variable set elsewhere) is blocked too, asking for --body-file.
-#   pr-check post  PostToolUse (Bash): after a created PR, linked issues with open checklist boxes; after a merged PR, `Closes`
-#                  issues still open or closed with open boxes, and the parent epic. Only context for the agent, never a block.
+# Keeps GitHub issues in step with the work (image/settings/dev.json; marketing has no issue flow).
+# A task given an issue updates it before it ends; a task without one is left alone. bin/proj passes the issues named in the
+# task's prompts in AGENT_HUB_TASK_ISSUES ("#N owner/repo#N") and the run's start in AGENT_HUB_TASK_START.
+#   pr-check pre   PreToolUse (Bash), only with a task issue: `gh pr create` needs a link (Closes|Fixes|Resolves|Refs
+#                  [owner/repo]#N) or a line "No issue: <reason>" in its body. Exit 2 blocks and tells the agent what to add.
+#                  A body that cannot be read (--fill, --web, a variable set elsewhere) is blocked too, asking for --body-file.
+#   pr-check post  PostToolUse (Bash), for issues the PR links: after a created PR, open checklist boxes; after a merged PR,
+#                  `Closes` issues still open or closed with open boxes, and the parent epic. Only context, never a block.
+#   pr-check stop  Stop, only with a task issue: blocks once when one of them was not touched since the run started.
 # Release PRs (develop -> deploy) need no issue and get no reminders.
 # Fails open: without jq, awk, gh or the network the call goes through. Only issue numbers and counts are shown, no issue
 # text and no gh errors.
 mode="${1:-}"
 in="$(cat)"
+limit=""; ! command -v timeout >/dev/null 2>&1 || limit="timeout 5"
+ghq() { GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 $limit gh "$@" 2>/dev/null </dev/null; }
+# "<owner/repo#N> <last update, epoch>" for each issue the task was given. Numbers of pull requests, and what gh cannot
+# read, are left out. #N alone is looked up in the current folder's repo.
+task_issues() {
+  dir="$(printf '%s' "$in" | jq -r '.cwd // empty' 2>/dev/null)"
+  for ref in ${AGENT_HUB_TASK_ISSUES:-}; do
+    r="${ref%%#*}"
+    (cd "${dir:-.}" 2>/dev/null; ghq issue view "${ref##*#}" ${r:+-R "$r"} --json url,updatedAt) \
+      | jq -r 'select(.url | test("/issues/[0-9]+$")) | "\(.url | sub("^https?://[^/]+/"; "") | sub("/issues/"; "#")) \(.updatedAt | fromdateiso8601)"' 2>/dev/null
+  done
+}
+
+if [ "$mode" = stop ]; then
+  [ -n "${AGENT_HUB_TASK_ISSUES:-}" ] && [ "$(printf '%s' "$in" | jq -r '.stop_hook_active // false' 2>/dev/null)" = false ] || exit 0
+  left="$(task_issues | awk -v s="${AGENT_HUB_TASK_START:-0}" '$2 < s { printf "%s ", $1 }')"
+  [ -z "$left" ] || jq -nc --arg l "$left" '{decision: "block", reason: ("This task was given \($l)but the issue was not updated. Before you finish: tick the checklist boxes this work completed, with evidence (PR, commit or test result), and comment on what is left and why. If this task changed nothing about the issue, or it was only mentioned as background, say so in your report and finish.")}'
+  exit 0
+fi
+
 cmd="$(printf '%s' "$in" | jq -r 'select(.tool_name == "Bash") | .tool_input.command // empty' 2>/dev/null)" || exit 0
 case "$cmd" in *gh*pr*) ;; *) exit 0 ;; esac
 cwd="$(printf '%s' "$in" | jq -r '.cwd // empty' 2>/dev/null)"
@@ -213,6 +236,9 @@ found="$(scan)"
 [ -n "$found" ] || exit 0
 
 if [ "$mode" = pre ]; then
+  printf '%s\n' "$found" | grep -qE "^create$tab(none|unreadable)" || exit 0
+  given="$(task_issues | awk '{ printf "%s ", $1 }')"
+  [ -n "$given" ] || exit 0   # work without an issue
   add='Add a line to the PR body: "Closes #N" (the PR finishes the issue), "Refs #N" (part of it), with owner/repo#N for an issue in another repo, or "No issue: <reason>" when there is none.'
   printf '%s\n' "$found" | while IFS="$tab" read -r kind how base head dir; do
     [ "$kind" = create ] || continue
@@ -221,7 +247,7 @@ if [ "$mode" = pre ]; then
       [ "$head" != - ] || head="$(git -C "$dir" symbolic-ref -q --short HEAD 2>/dev/null)"
       [ "${head#*:}" != develop ] || continue
     fi
-    if [ "$how" = none ]; then echo "agent-hub pr-check: this pull request has no issue. $add" >&2
+    if [ "$how" = none ]; then echo "agent-hub pr-check: this task was given ${given}but the pull request does not link an issue. $add" >&2
     else echo "agent-hub pr-check: the PR body cannot be read from this command (--fill, --web, no body, or a value set elsewhere). Write the body to a file and use gh pr create --title … --body-file <file>. $add" >&2; fi
     exit 2
   done
@@ -232,9 +258,6 @@ fi
 # A failed call is a string in managed hooks.
 [ "$(printf '%s' "$in" | jq -r '.tool_response | type' 2>/dev/null)" = object ] || exit 0
 command -v gh >/dev/null 2>&1 || exit 0
-limit=""; ! command -v timeout >/dev/null 2>&1 || limit="timeout 5"
-ghq() { GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 $limit gh "$@" 2>/dev/null </dev/null; }
-
 # links <repo>: "<closes|refs> <owner/repo> <N>" for each link in the PR body on stdin, at most five.
 links() {
   tr -d '\r' | grep -oiE '(^|[^[:alnum:]_])(close[sd]?|fix(es|ed)?|resolve[sd]?|refs?):?[[:space:]]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' \

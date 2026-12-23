@@ -64,6 +64,7 @@ Before the first task in a project in this conversation, read its `HUB.md` (belo
 3. **Size**: at most 3–4 closely related issues (or 3 PRs) per task, because rule-following drops as the context grows. Next batch: `--from`. Work that can run in parallel: separate `--worktree` tasks.
 4. **Model**: by scope, see Models.
 5. **Prompt**: self-contained, since the agent has not seen this chat: goal and why, constraints, acceptance criteria, how to verify, the skill to use. Ask for a PR only if the user did.
+   - Work for an issue: name it in the prompt (`#N`; `owner/repo#N` in a workspace or for another repo). A hook then makes the agent link it in the PR and update it before it ends. Work without an issue needs no mention and is not held up. Do not name issues that are only background.
    - Name skills in full and ask for the call: "Use the Skill tool to run `harness:implement`" (also `harness:github-issue`, `harness:github-pr`, `harness:frontend`). A bare `/name` may be read as advice.
    - Files for the user to look at (screenshots, mockups): have them saved under `docs/refs/screens-<date>/` and listed in the final message.
    - Rust refactoring review ("리팩토링 점검"), in this order: `cargo clippy --workspace --all-targets`, rust-analyzer references, `ponytail:ponytail-audit`; Graphify only for module coupling, run in `/tmp`. Do not add ponytail to ordinary tasks (cost).
