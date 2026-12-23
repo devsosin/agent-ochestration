@@ -5,6 +5,7 @@
 #  3. .claude/settings.json and settings.local.json stay with the user (repo permission rules and hooks live there).
 #  4. git commit: no token or private key in what is being committed.
 #  4b. docker build: no secret-named build arg, no ENV of a secret name, COPY of token files or token values in Dockerfiles.
+#  4c. No printing of the environment or a token (./secrets check); ./secrets redact covers what gets past it.
 #  5. Merge gate: no `gh pr merge`, no push to the default branch and no commit or `git merge` on it, unless the task was started with
 #     `proj task --merge` (AGENT_HUB_ALLOW_MERGE=1 in claude's environment, which the agent's shell cannot change).
 # shortcut: string matching on commands, so a determined shell can get around it; GitHub branch protection is the hard gate.
@@ -40,6 +41,9 @@ case "$tool" in Write|Edit|MultiEdit|NotebookEdit)
   fi ;;
 esac
 [ "$tool" = Bash ] || exit 0
+
+# Fails open (no node, a crash): the PostToolUse half of ./secrets still redacts what the command prints.
+why="$(printf '%s\n' "$text" | "$(dirname "$0")/secrets" check 2>&1 >/dev/null)" || [ $? != 2 ] || { printf '%s\n' "$why" >&2; exit 2; }
 
 if printf '%s\n' "$text" | grep -qE '\.claude/settings(\.local)?\.json' \
   && printf '%s\n' "$text" | grep -qE '>|sed[[:space:]]+-i|perl[[:space:]]+-[a-z]*i|(^|[^[:alnum:]_-])(tee|mv|cp|rm|truncate|ln|install|dd)([^[:alnum:]_-]|$)'; then

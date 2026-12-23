@@ -246,6 +246,8 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | 훅 (`image/hooks/`, 이미지 `/usr/local/lib/agent-hub/hooks/`) | 동작 |
 |---|---|
 | `guard` (PreToolUse) | ① 경로·명령에 `.env` 이름이 있으면 거부, `.env.example`만 허용 ② 파일 도구(Write·Edit) 쓰기는 프로젝트 폴더, `/tmp`, Claude 프로젝트 메모리만 ③ `.claude/settings.json`·`settings.local.json` 쓰기 거부(파일 도구와 셸 쓰기 모두) ④ `git commit` 전 커밋될 내용에서 토큰(`sk-ant-`, `ghp_`, `github_pat_`, AWS·Slack·Google 키)·개인키 블록을 찾으면 거부(값은 안 보여 줌) ④-2 `docker build`·`compose build`: 비밀 이름의 `--build-arg`, Dockerfile의 비밀 이름 `ENV`에 변수 대입·`.netrc`·`.git-credentials`·`*.token`·`/run/secrets` `COPY`/`ADD`·토큰 값이 있으면 거부(줄 번호만 보여 줌) ⑤ `gh pr merge`, `pulls/<n>/merge` API, 기본 브랜치(main·origin HEAD)에서의 commit·`git merge`(원격 없는 저장소의 병합 경로), 그쪽으로의 push·`--all`은 `AGENT_HUB_ALLOW_MERGE=1`(`proj task --merge`)일 때만 |
+| `guard` → `secrets check` | 환경변수 전체나 토큰을 출력하는 명령 거부(Bash·Monitor, Codex는 `cli-guard` 경유). 아래 "비밀값 가리기" |
+| `secrets redact` (PostToolUse, 모든 도구) | 도구 출력의 비밀값을 모델이 보기 전에 `[REDACTED]`로 바꿈. 바꿀 것이 없으면 아무것도 반환하지 않음 |
 | `worklog` (Stop) | 최근 1시간 안에 바뀐 파일이 있는데 `log/YYYY-MM.md`가 그 뒤에 안 바뀌었으면 한 번 막고 표에 한 행을 요청 (아래 "작업 기록") |
 | `worklog recent` (SessionStart) | 가장 최근 `log/YYYY-MM.md`의 마지막 5행을 맥락으로 넣음 |
 | `rust-check edit` (PostToolUse, dev) | Edit·Write·MultiEdit로 `.rs`에 쓴 새 텍스트에서 SQL 상태 문자열(`status = 'PENDING'`, `IN ('PAID', …)` 등)을 찾으면 바로 알림(enum + 바인딩 파라미터로). 기존 코드는 보지 않음 |
@@ -258,6 +260,29 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 - 저장소 고유 규칙(예: 마케팅 SSOT 보호, 린트 훅)은 그 저장소의 `.claude/settings.json`에 커밋한다. managed 규칙이 우선하고, 에이전트가 고칠 수 있는 파일이라 공통 규칙은 넣지 않는다.
 - 적용: `proj build` 후 프로젝트마다 `proj up <name>`(새 이미지로 컨테이너를 다시 만듦. 훅 스크립트와 시간대가 이미지에 있음). 기존 프로젝트는 `dev`, 마케팅 프로젝트는 `proj profile <name> marketing`.
 - 컨테이너 시간대는 KST(`TZ=Asia/Seoul`, 이미지). 작업 기록·커밋 시각 모두.
+
+### 비밀값 가리기 (`image/hooks/secrets`)
+
+거부는 보조이고(셸은 다른 방법으로 환경을 읽을 수 있음), 출력에서 가리는 것이 본 방어다.
+
+| 항목 | 내용 |
+|---|---|
+| 거부 | `env`·`printenv`·`export`·`declare -p`·`set`(인자 없이), `/proc/<pid>/environ`, `gh auth token`, `gh auth status --show-token`, `git credential fill`, 이름에 `TOKEN`·`SECRET`·`PASSWORD`·`API_KEY`·`CREDENTIAL`이 있는 변수의 `printenv`·`echo`·`cat <<<` 등, `cat /run/secrets/…`. 파이프·`;`·`$(…)`·`bash -c` 안도 봄. 따옴표 안의 글(커밋 메시지, PR 본문)은 명령으로 보지 않음 |
+| 허용 | `env FOO=1 cmd`, `set -e`, `export A=1`, `printenv AGENT_HUB_PROFILE`, `gh auth status`, `[ -n "$GH_TOKEN" ] && echo set`, `cmd <<<"$GH_TOKEN"`(출력하지 않는 명령에 넘기기) |
+| 가리는 값 | 위 이름의 환경변수 값, `/run/secrets/*`, managed settings `env`의 값(12자 이상, 정확히 일치)과 형식 `gh?_…`, `github_pat_…`, `sk-…`, `AKIA…` |
+| 훅이 실패하면 | 스크립트 안의 오류: 출력 대신 `output withheld`(값·예외 내용은 안 씀). 훅이 아예 못 돌면(시간 초과 20초, 강제 종료, 옛 이미지에 파일 없음) Claude Code가 **원래 출력을 그대로** 모델에 줌. `onFailure: "block"`도 이를 막지 못함(2.1.357에서 확인). `check`가 실패하면 명령은 통과 |
+
+| 어디에 | 성공한 명령 | 실패한 명령(exit ≠ 0) |
+|---|---|---|
+| 모델, 메인 에이전트 | 가림 | 가림(managed 훅만 실패한 호출도 받음) |
+| 모델, 서브에이전트 | 가림 | **못 가림**: 훅이 호출되지 않음 |
+| `log.jsonl` | 가림 | 가림: `proj`가 파일에 쓰기 전에 `secrets stream`으로 거름(Codex 작업도) |
+| `transcript.md` | 가림 | 가림: 만들 때 계정·프로젝트의 비밀값과 형식으로 다시 거름 |
+| 세션 파일(`~/.agent-hub/sessions/`) | 가림(30,000자 넘는 출력의 `tool-results/` 파일 포함) | 서브에이전트 것은 원문이 남음 |
+
+- 못 막는 것: base64·URL 인코딩·일부만 자른 값, 12자 미만, 명령 안에서 새로 만든 비밀(훅이 값을 모름, 형식이 맞으면 가림), Monitor 이벤트로 온 출력(모델과 세션 파일. `log.jsonl`·`transcript.md`는 가림), 모델이 파일에 쓰거나 네트워크로 보낸 값, `stderr.log`, Codex의 `result.md`와 `proj ask`의 `answer.md`.
+- 비밀이 든 파일을 읽으면 모델은 `[REDACTED]`를 본다. 그 파일을 통째로 다시 쓰면 값이 `[REDACTED]`로 바뀌므로 Edit로 고친다.
+- 이 기능 이전의 로그는 바뀌지 않는다.
 
 ### 작업 기록 (`log/YYYY-MM.md`)
 
@@ -313,7 +338,7 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | 원본 | Claude Code 세션 파일. 컨테이너의 `/home/node/.claude/projects`를 호스트 `~/.agent-hub/sessions/<name>/`에 바인드 마운트 (`<cwd 인코딩>/<session_id>.jsonl`, 서브에이전트는 같은 세션 ID로 기록된 파일). 나머지 Claude 설정은 볼륨 그대로 |
 | 만드는 때 | 작업이 끝난 뒤 `proj status`·`proj wait`가 볼 때(없거나 종료보다 오래됐으면), 또는 `proj transcript <task>` |
 | 내용 | 메시지마다 로컬 일시 · 화자(`user` 지시, `agent` 메인, `subagent <종류> (<설명>)`, `tool` 짧은 결과), 텍스트, 도구 호출 한 줄 요약(`→ Bash: …`). 시간순 |
-| 빼는 것 | thinking, API 요청 기록, 3줄·300자를 넘는 도구 결과(환경변수 출력 등). `sk-ant-`·`ghp_`·`github_pat_` 등 토큰과 `*TOKEN=`·`*SECRET=`·`*PASSWORD=`·`*API_KEY=` 값은 `[REDACTED]` |
+| 빼는 것 | thinking, API 요청 기록, 3줄·300자를 넘는 도구 결과(환경변수 출력 등). `sk-ant-`·`ghp_`·`github_pat_` 등 토큰과 `*TOKEN=`·`*SECRET=`·`*PASSWORD=`·`*API_KEY=` 값, 그 프로젝트의 비밀값("비밀값 가리기")은 `[REDACTED]` |
 | `proj reply` | 그 작업의 모든 실행(세션 ID)을 모아 다시 만들므로 이어진 대화가 같은 파일에 뒤에 붙음 |
 | 준비 | 이 기능 이전에 만든 프로젝트는 `proj up <name>`으로 컨테이너를 다시 만들어야 마운트가 생김. 그 전 작업은 기록이 볼륨에만 있어 만들 수 없음 |
 
