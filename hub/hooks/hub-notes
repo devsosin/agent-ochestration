@@ -1,7 +1,7 @@
 #!/bin/sh
-# Hooks of the hub agent (hub/settings.json): the user's instructions and decisions per project, kept in
+# Hooks of the hub agent (hub/settings.json): what the hub needs to direct each project today, kept in
 # <hub home>/hub/projects/<name>/HUB.md so that no chat, compacted context or other account forgets them.
-#   hub-notes prompt <hub home>  UserPromptSubmit: asks to record a new instruction before acting on it.
+#   hub-notes prompt <hub home>  UserPromptSubmit: asks to update the file before acting on a new instruction.
 #   hub-notes pre <hub home>     PreToolUse (Bash): `proj task|reply|ask` for a project whose HUB.md this chat has not been
 #                                shown (or that changed since) is blocked once, with the file in the message.
 #   hub-notes post <hub home>    PostToolUse (Bash|Edit|Write): after delegating without an update in this turn, asks whether
@@ -40,7 +40,7 @@ case "$mode" in
 
   prompt)
     mkdir -p "$state" 2>/dev/null && : > "$state/turn"
-    context UserPromptSubmit "If this message holds an instruction, preference, correction or decision of the user about a project, write it into $hub/hub/projects/<project name>/HUB.md first (one line, merged with what is there; see \"HUB.md\" in your guide), then act. Do not mention this unless you wrote something." ;;
+    context UserPromptSubmit "If the user says something here that will matter for later work on a project too, update $hub/hub/projects/<project name>/HUB.md first, then act. It holds only what is true now: rewrite or delete the line it changes, no dates or history (see \"HUB.md\" in your guide). Do not mention this unless you wrote something." ;;
 
   pre)
     show=""
@@ -56,10 +56,10 @@ case "$mode" in
 --- $name ($f)
 $(head -c 8000 "$f" 2>/dev/null)
 "
-      [ -z "$old" ] || show="$show(The project folder has its own $old: read it too, and bring the user's instructions that still hold into $f.)
+      [ -z "$old" ] || show="$show(The project folder has its own $old: read it too, and bring what still holds into $f, without history or decision records.)
 "
     done
-    [ -z "$show" ] || { echo "Not sent yet. The user already gave these instructions for the project. Check your prompt against them, add the ones this work needs in a line or two (do not paste the file), then run the command again; it will go through.
+    [ -z "$show" ] || { echo "Not sent yet. This is what holds for the project now. Check your prompt against it, add what this work needs in a line or two (do not paste the file), then run the command again; it will go through.
 $show" >&2; exit 2; } ;;
 
   post)
@@ -67,7 +67,7 @@ $show" >&2; exit 2; } ;;
     case "$f" in
       "$hub"/hub/projects/*/HUB.md)
         size="$(wc -c < "$f" 2>/dev/null | tr -d ' ')"
-        [ "${size:-0}" -le "$MAX_BYTES" ] || context PostToolUse "$f is $size bytes (limit $MAX_BYTES). Compact it now: merge lines that say the same, drop what a later decision replaced or what is done. Keep every rule that still holds."
+        [ "${size:-0}" -le "$MAX_BYTES" ] || context PostToolUse "$f is $size bytes (limit $MAX_BYTES). Compact it now: merge lines that say the same, drop history, dates, what is done or no longer true. Keep what the user stressed and still holds."
         exit 0 ;;
       ?*) exit 0 ;;
     esac
@@ -80,6 +80,6 @@ $show" >&2; exit 2; } ;;
       [ ! -f "$f" ] || [ "$state/turn" -nt "$f" ] || continue
       : > "$state/$name.asked"; miss="$miss $f"
     done
-    [ -z "$miss" ] || context PostToolUse "Before you report: did the user say anything in this chat about how this project is to be done (an instruction, preference, correction, decision) that is not in$miss yet? Add it now, one line each. Nothing new: change nothing and do not mention it." ;;
+    [ -z "$miss" ] || context PostToolUse "Before you report: did the user stress anything in this chat that later work on this project needs, and that$miss does not say or says differently? Rewrite the line, or add one if there is none; no dates or history. Nothing like that: change nothing and do not mention it." ;;
 esac
 exit 0

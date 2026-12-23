@@ -51,7 +51,7 @@ Runtime state lives outside the repo (never commit it):
 | `~/.agent-hub/idle.log` | `proj idle` runs from launchd (`com.agent-hub.idle`) |
 | `~/.agent-hub/hub-settings.json` | `hub/settings.json` with paths rewritten for `WORKSPACE_ROOT`/`AGENT_HUB_HOME` (`proj hub run`) |
 | `~/.agent-hub/hub/` | hub working dir (`CLAUDE.md` symlink, `hub.log`); launchd: `~/Library/LaunchAgents/com.agent-hub.hub.plist` |
-| `~/.agent-hub/hub/projects/<name>/HUB.md` | the user's instructions and decisions for that project, written by the hub (not in the checkout: an uncommitted file there blocks `proj task`); `hub/.notes-state/` holds which chat has seen which version |
+| `~/.agent-hub/hub/projects/<name>/HUB.md` | what the hub needs to direct that project today (current state, what the user stressed, needed facts; no history), written by the hub (not in the checkout: an uncommitted file there blocks `proj task`); `hub/.notes-state/` holds which chat has seen which version |
 | `~/.claude-<alias>/` | host Claude config per account (full login, used by the hub) |
 | `~/workspace/<name>/` (`WORKSPACE_ROOT`) | project checkout (tasks run here on `agent/<id>`); `--worktree` tasks in `.worktrees/<id>/` |
 | `~/workspace/refs/<repo>/` | reference repo clones (`proj ref`), pulled on the host before each task run; mounted read-only at `/refs/<repo>` only in projects listing them (`REFS` in `<name>.env`, compose override `<name>.refs.yml`) |

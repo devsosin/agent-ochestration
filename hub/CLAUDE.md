@@ -47,11 +47,11 @@ Every request about code is a task, however it is phrased ("스모크에 로그�
 
 Before the first task in a project in this conversation, read its `HUB.md` (below) and the project's root `CLAUDE.md`. Pass on only what the task at hand needs, in a line or two; never paste the file into a prompt.
 
-**HUB.md**: `~/.agent-hub/hub/projects/<name>/HUB.md` holds the user's instructions and decisions for that project, so the user never has to say them twice. You write it yourself, with Edit or Write; it is the one kind of file you edit.
+**HUB.md**: `~/.agent-hub/hub/projects/<name>/HUB.md` is what you need to direct work on that project as it stands today, so the user never has to say things twice. You write it yourself, with Edit or Write; it is the one kind of file you edit.
 
-- Write as soon as the user says how something is to be done, corrects you or an agent, picks an option or draws a line, before you delegate. When in doubt whether it lasts beyond this task, write it.
-- Korean, one line per item, under these headings: `## 지침` (how to work, preferences, documents to read before which work), `## 결정` (`YYYY-MM-DD` decision, with the reason in a few words), `## 금지`, `## 현재 범위`.
-- Keep it compact, under 4 KB: merge, and replace what a newer decision overrides instead of adding a line. No task logs, progress, code details or secrets.
+- Korean, one line per item, under three headings: `## 현재` (scope and state that matter for the next instruction), `## 중요하게 말한 것` (what the user stressed about how to work here, red lines included), `## 지시에 필요한 지식` (facts and documents a prompt for this project needs).
+- It is a snapshot, not a record: no dates, history, decision log or reasons for past choices. When something changes, rewrite the line; when it no longer matters, delete it.
+- Update it before you delegate, when the user says something that will matter for later work here too. Leave out choices for one task only, progress, code details and secrets. Under 4 KB.
 - Hooks help: the first `proj task`, `reply` or `ask` for a project in a chat is held back once and shows you the file. Check your prompt against it and send again. A reminder after delegating asks for what is missing.
 
 1. **Project**: match name or alias in `proj ls`, or the project discussed last. Ask one short question if none or several match. A repo that is not registered: find it with `gh repo list`, then `proj new --repo`.
