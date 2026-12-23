@@ -179,6 +179,65 @@ printf 'FROM alpine\nRUN git config url."https://x:%s@github.com/".insteadOf htt
 check "build: token value in Dockerfile" deny "$(verdict Bash command 'docker build api' "$b")"
 rm -rf "$b"
 
+# Printing the environment or a token (./secrets check through guard). All values here are fake.
+no() { check "secrets: $1" deny "$(verdict Bash command "$1")"; }
+ok() { check "secrets: $1" allow "$(verdict Bash command "$1")"; }
+no "env | grep -i -E 'docker|hub' | sed 's/=.*TOKEN.*//'"   # the incident (2026-12-23)
+no 'env'; no 'printenv'; no 'export -p'; no 'export'; no 'set'; no 'declare -p'; no 'declare -x'
+no '/usr/bin/env | sort'; no 'env -0'; no 'env > /tmp/x'; no 'FOO=1 env'; no 'env FOO=1'; no 'env -u HOME'
+no 'cd /tmp && env'; no 'true; set | head'; no 'export -p | grep GH'; no 'x=$(env)'; no 'echo "$(printenv)"'; no 'echo `env`'
+no 'diff <(env) /dev/null'; no 'if true; then env; fi'; no '(env)'; no 'command env'; no 'timeout 5 env'
+no 'bash -c "env | sort"'; no "sh -lc 'printenv'"; no 'eval "env"'; no "$(printf 'bash <<EOF\nenv\nEOF')"
+no 'cat /proc/self/environ'; no 'cat /proc/1/environ'; no "tr '\\0' '\\n' < /proc/\$\$/environ"; no 'strings /proc/*/environ'
+no 'gh auth token'; no 'gh auth status --show-token'; no 'gh auth status -t'; no 'T=$(gh auth token)'
+no 'printenv GH_TOKEN'; no 'printenv HOME GH_TOKEN'; no 'declare -p GH_TOKEN'
+no 'echo $GH_TOKEN'; no 'echo "token: ${GH_TOKEN}"'; no 'echo ${GH_TOKEN:0:20}'; no 'printf "%s" "$CLAUDE_CODE_OAUTH_TOKEN"'
+no 'echo $CLIENT_SECRET'; no 'echo $DB_PASSWORD'; no 'echo $OPENAI_API_KEY'; no 'cat <<<"$GH_TOKEN"'
+no "$(printf 'cat <<EOF\n$GH_TOKEN\nEOF')"; no 'cat /run/secrets/gh_token'
+ok 'env FOO=1 cmd'; ok 'env -u GH_TOKEN npm test'; ok 'set -e'; ok 'set -euo pipefail; make'; ok 'export A=1'; ok 'declare -a files'
+ok 'printenv AGENT_HUB_PROFILE'; ok 'gh auth status'; ok 'docker compose --env-file config/dev.env up -d'
+ok '[ -n "$GH_TOKEN" ] && echo set'; ok 'echo ${GH_TOKEN:+set}'; ok 'echo ${#GH_TOKEN}'; ok 'echo $MAX_TOKENS'; ok "echo '\$GH_TOKEN'"
+ok 'curl -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/user'; ok 'docker login --password-stdin <<<"$GH_TOKEN"'
+ok 'git commit -m "block env, set; and /proc/1/environ"'; ok 'grep -rn "printenv" docs'; ok 'which env'; ok 'cat env'; ok 'npm run env'
+ok 'case $1 in set) a;; env) b;; esac'; ok 'env() { :; }'; ok 'ls # env'; ok 'X=$(cat /run/secrets/gh_token) ./run'
+ok "$(printf 'gh pr create --body "$(cat <<%sEOF%s\n1) `env` and `set` don%st print\nenv\nEOF\n)"' "'" "'" "'")"
+ok 'git push -u origin agent/1'; ok 'gh pr create --fill'
+fake="github_pat_11FAKE0000$(printf 'x%.0s' $(seq 1 40))"; odd='fake-value-0123456789'
+msg="$(jq -nc --arg v "echo $fake \$GH_TOKEN" '{tool_name: "Bash", tool_input: {command: $v}}' | "$H/guard" 2>&1 >/dev/null || true)"
+check "secrets: denial says what to do instead" yes "$(printf '%s' "$msg" | grep -q 'printenv AGENT_HUB_PROFILE' && echo yes || echo no)"
+check "secrets: denial does not quote the command" no "$(printf '%s' "$msg" | grep -q "$fake" && echo yes || echo no)"
+
+# Redaction of tool output (PostToolUse): same shape back, nothing when there is nothing to redact.
+post() { jq -nc --argjson r "$1" '{hook_event_name: "PostToolUse", tool_name: "x", tool_response: $r}' | FAKE_SECRET="$odd" PAGE_TOKEN=short "$H/secrets" redact; }
+out() { post "$1" | jq -c .hookSpecificOutput.updatedToolOutput; }
+check "redact: clean output returns nothing" "" "$(post '{"stdout":"risk-assessment sk-loading-spinner-large short","stderr":"","interrupted":false}')"
+check "redact: Bash shape, exact value, both streams" '{"stdout":"a=[REDACTED]\nb","stderr":"[REDACTED]","interrupted":false,"isImage":false}' \
+  "$(out "{\"stdout\":\"a=$odd\\nb\",\"stderr\":\"$odd\",\"interrupted\":false,\"isImage\":false}")"
+check "redact: Read shape" '{"type":"text","file":{"filePath":"/w/a","content":"t [REDACTED]","numLines":1}}' \
+  "$(out "{\"type\":\"text\",\"file\":{\"filePath\":\"/w/a\",\"content\":\"t $fake\",\"numLines\":1}}")"
+check "redact: Grep shape" '{"mode":"content","filenames":[],"content":"x:1:[REDACTED]"}' "$(out "{\"mode\":\"content\",\"filenames\":[],\"content\":\"x:1:$odd\"}")"
+check "redact: MCP content blocks" '[{"type":"text","text":"[REDACTED]"}]' "$(out "[{\"type\":\"text\",\"text\":\"$odd\"}]")"
+check "redact: plain string" '"k [REDACTED]"' "$(out "\"k $odd\"")"
+check "redact: failed Bash call (a string) comes back in Bash's shape" '{"stdout":"Error: Exit code 3\n[REDACTED]","stderr":"","interrupted":false,"isImage":false}' \
+  "$(jq -nc --arg r "Error: Exit code 3
+$odd" '{tool_name: "Bash", tool_response: $r}' | FAKE_SECRET="$odd" "$H/secrets" redact | jq -c .hookSpecificOutput.updatedToolOutput)"
+a36="$(printf 'aB3%.0s' $(seq 1 12))"
+for t in "ghp_$a36" "gho_$a36" "ghs_$a36" "$fake" "sk-ant-oat01-$a36" "sk-proj-$a36" "sk-$a36" "AKIAABCDEFGHIJKLMNOP"; do
+  check "redact: format $(printf '%s' "$t" | cut -c1-9)" '"[REDACTED]"' "$(out "\"$t\"")"
+done
+mkdir -p "$T/tool-results"; echo "x $odd" > "$T/tool-results/a.txt"
+out "{\"stdout\":\"$odd\",\"persistedOutputPath\":\"$T/tool-results/a.txt\"}" >/dev/null
+check "redact: saved full output cleaned too" "x [REDACTED]" "$(cat "$T/tool-results/a.txt")"
+bad="$(printf '{"tool_response": %s' "$odd" | FAKE_SECRET="$odd" "$H/secrets" redact 2>&1)"
+check "redact: broken input withholds the output" yes "$(printf '%s' "$bad" | jq -r .hookSpecificOutput.updatedToolOutput.stdout | grep -q withheld && echo yes || echo no)"
+check "redact: failure does not show the value" no "$(printf '%s' "$bad" | grep -q "$odd" && echo yes || echo no)"
+mkdir -p "$T/tool-results/dir"   # a folder as the saved file makes the hook throw
+check "redact: internal error keeps the shape" '{"type":"text","interrupted":false}' \
+  "$(out "{\"type\":\"text\",\"stdout\":\"$odd\",\"interrupted\":false,\"persistedOutputPath\":\"$T/tool-results/dir\"}" | jq -c 'select(.stdout | test("withheld")) | {type, interrupted}')"
+# The log filter: JSON lines stay valid and unchanged lines are byte-identical.
+log="$(printf '%s\n' '{"a": 1.0, "b":"ok"}' "{\"m\":[{\"c\":\"Exit code 1\\n$odd\"}]}" "plain $odd" | FAKE_SECRET="$odd" "$H/secrets" stream)"
+check "log filter" "$(printf '%s\n' '{"a": 1.0, "b":"ok"}' '{"m":[{"c":"Exit code 1\n[REDACTED]"}]}' 'plain [REDACTED]')" "$log"
+
 # cli-guard: Codex tool calls mapped onto guard. cli codex <tool> <tool_input JSON> [cwd]
 cli() {
   jq -nc --arg t "$2" --argjson i "$3" --arg c "${4:-$T}" '{tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "x"}' \
@@ -197,6 +256,7 @@ p='*** Begin Patch\n*** Update File: a.rs\n*** Move to: .env\n*** End Patch'
 check "codex: patch moved to .env"     deny  "$(cli codex apply_patch "{\"command\":\"$p\"}")"
 check "codex: bash reads a .pem"        deny  "$(cli codex Bash '{"command":"cat certs/server.pem"}')"
 check "codex: bash cat token"           deny  "$(cli codex exec_command '{"command":["cat","/run/secrets/gh_token"]}')"
+check "codex: bash env"                 deny  "$(cli codex Bash '{"command":"env | sort"}')"
 check "codex: bash pr merge"            deny  "$(cli codex Bash '{"command":"gh pr merge 3"}')"
 check "codex: bash reads its config"    allow "$(cli codex Bash '{"command":"cat ~/.codex/config.toml"}')"
 check "codex: unknown tool passes"     allow "$(cli codex web_search '{"query":"x"}')"

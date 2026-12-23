@@ -15,6 +15,11 @@
         "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/guard", "timeout": 10 }]
       }
     ],
+    "PostToolUse": [
+      {
+        "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/secrets redact", "timeout": 20 }]
+      }
+    ],
     "SessionStart": [
       {
         "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/worklog recent", "timeout": 10 }]

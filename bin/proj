@@ -1496,6 +1496,11 @@ can_launch() { # can_launch <project> [claude|codex]: checks that must pass befo
   fi
 }
 
+# Runs in the container: log.jsonl gets secret values as [REDACTED] (image/hooks/secrets). The hook
+# does not see failed commands of subagents or Monitor events, and Codex has no such hook, so the log is filtered too. `exit` is
+# written after the filter is done. An image from before the filter logs as it did.
+LOG_FILTER_SH='log_filter() { f=/usr/local/lib/agent-hub/hooks/secrets; if [ -x "$f" ]; then "$f" stream; else cat; fi; }'
+
 launch() { # launch <task dir> [session id to resume]
   local d="$1" resume="${2:-}" id project workdir sys model merge
   id="$(basename "$d")"; project="$(meta "$d" PROJECT)"; workdir="$(meta "$d" WORKDIR)"
@@ -1532,9 +1537,10 @@ launch() { # launch <task dir> [session id to resume]
     t="$1"; w="$2"; s="$3"; shift 3
     echo $$ > "$t/pid"
     cd "$w" || { echo 127 > "$t/exit"; exit 0; }
-    agent-run -p --output-format stream-json --verbose --permission-mode bypassPermissions \
-      --append-system-prompt "$s" "$@" < "$t/prompt.txt" >> "$t/log.jsonl" 2>> "$t/stderr.log"
-    echo $? > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" "$sys" ${model:+--model "$model"} ${resume:+--resume "$resume"}
+    '"$LOG_FILTER_SH"'
+    { agent-run -p --output-format stream-json --verbose --permission-mode bypassPermissions \
+      --append-system-prompt "$s" "$@" < "$t/prompt.txt" 2>> "$t/stderr.log"; echo $? > "$t/rc"; } | log_filter >> "$t/log.jsonl"
+    mv "$t/rc" "$t/exit" || echo 1 > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" "$sys" ${model:+--model "$model"} ${resume:+--resume "$resume"}
   echo "$id started ($project). proj status $id · proj logs $id -f"
 }
 
@@ -1567,8 +1573,9 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
     t="$1"; w="$2"; shift 2
     echo $$ > "$t/pid"
     cd "$w" || { echo 127 > "$t/exit"; exit 0; }
-    ask-codex --task --last "$t/result.md" "$@" - < "$t/codex-prompt.txt" >> "$t/log.jsonl" 2>> "$t/stderr.log"
-    echo $? > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" ${resume:+--resume "$resume"}
+    '"$LOG_FILTER_SH"'
+    { ask-codex --task --last "$t/result.md" "$@" - < "$t/codex-prompt.txt" 2>> "$t/stderr.log"; echo $? > "$t/rc"; } | log_filter >> "$t/log.jsonl"
+    mv "$t/rc" "$t/exit" || echo 1 > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" ${resume:+--resume "$resume"}
   echo "$id started ($project, codex). proj status $id · proj logs $id -f"
 }
 
@@ -1805,8 +1812,12 @@ cmd_logs() {
 # transcript.md: the task's Claude sessions (main agent + subagents) as Markdown with local times, read from
 # Claude Code's own session files. The container's ~/.claude/projects is bind-mounted at $HUB/sessions/<project>.
 # A run ends inside the container, so the file is (re)built on the host: proj transcript, or proj status/wait once stale.
+# Secrets go out before a text is cut, so no part of one is left: known values (secret_values), then known formats.
 TRANSCRIPT_JQ='
-  def clip: gsub("\\s+"; " ") | .[0:160];
+  ($ENV.AGENT_HUB_REDACT // "" | split("\n") | map(select(length >= 12)) | sort_by(-length)) as $secrets
+  | def red: reduce $secrets[] as $v (.; split($v) | join("[REDACTED]"))
+      | gsub("(gh[a-z]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|(?<![A-Za-z0-9])sk-(?=[a-z_-]*[A-Z0-9])[A-Za-z0-9_-]{16,})"; "[REDACTED]");
+  def clip: red | gsub("\\s+"; " ") | .[0:160];
   def body: if type == "string" then . elif type == "array" then map(.text? // empty) | join("\n") else "" end;
   [.[] | select((.type == "user" or .type == "assistant") and (.sessionId as $s | $sids | index($s)) and (.isMeta | not))]
   | unique_by(.uuid) | sort_by(.timestamp)
@@ -1826,10 +1837,20 @@ TRANSCRIPT_JQ='
          elif .type == "tool_result" then (.content | body) as $r
            | if $r != "" and ($r | length) <= 300 and ($r | split("\n") | length) <= 3 then "← \($r | clip)" else empty end
          else empty end) | join("\n") end) as $text
+  | ($text | red) as $text
   | select($text != "")
   | "**\(.timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 | strflocaltime("%Y-%m-%d %H:%M:%S")) · \($who)**\n\($text)\n"
   | gsub("(sk-ant-|ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_-]+"; "[REDACTED]")
   | gsub("(?<k>[A-Z_]*(TOKEN|SECRET|PASSWORD|API_KEY))=[^\\s]+"; "\(.k)=[REDACTED]")'
+
+secret_values() { # secret_values <project>: the values its container knows as secrets, one per line, for redaction only (never print)
+  local a f; a="$HUB/accounts/$(project_var "$1" ACCOUNT 2>/dev/null || true)"
+  # echo: a token file may end without a newline, and two values on one line would match nothing.
+  for f in "$a/claude.token" "$a/gh.token" "$(knowledge_token_file "$1")"; do cat "$f" 2>/dev/null || true; echo; done
+  sed -nE 's/^(export )?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL)[A-Za-z0-9_]*=//p' "$a/git.env" 2>/dev/null \
+    | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/" || true
+  jq -r '.env // {} | to_entries[] | select(.key | test("TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL"; "i")) | .value | strings' "$(settings_file "$1")" 2>/dev/null || true
+}
 
 transcript_md() { # transcript_md <task dir>: prints the Markdown; fails when no session file is found
   local d="$1" dir sids s
@@ -1851,7 +1872,7 @@ transcript_md() { # transcript_md <task dir>: prints the Markdown; fails when no
   [ -n "$(grep -rlF --include='*.jsonl' "$@" "$dir" 2>/dev/null | head -1)" ] || return 1
   printf '# Task %s (%s)\n\n' "$(basename "$d")" "$(meta "$d" PROJECT)"
   grep -rlF --null --include='*.jsonl' "$@" "$dir" \
-    | xargs -0 jq -rs --argjson sids "$(printf '%s\n' "$sids" | jq -R . | jq -s .)" "$TRANSCRIPT_JQ"
+    | AGENT_HUB_REDACT="$(secret_values "$(meta "$d" PROJECT)")" xargs -0 jq -rs --argjson sids "$(printf '%s\n' "$sids" | jq -R . | jq -s .)" "$TRANSCRIPT_JQ"
 }
 
 cmd_transcript() {

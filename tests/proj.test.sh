@@ -374,6 +374,20 @@ check "transcript: short tool result kept" 1 "$(printf '%s\n' "$t" | grep -c "â†
 check "transcript: long tool result (env dump) dropped" 0 "$(printf '%s\n' "$t" | grep -c 'HOME=/home/node')"
 check "transcript: tokens redacted" 0 "$(printf '%s\n' "$t" | grep -cE 'sk-ant-oat|ghp_abc|github_pat_11')"
 check "transcript: redaction marker" 2 "$(printf '%s\n' "$t" | grep -c '\[REDACTED\]')"
+# Exact values of the project's secrets, whatever their format; also where the text is cut at 160 characters.
+sf0="$(settings_file demo)"; for f in "$(env_file demo)" "$sf0"; do [ ! -f "$f" ] || cp "$f" "$f.bak"; done
+mkdir -p "$AGENT_HUB_HOME/accounts/tracc"; echo "ACCOUNT=tracc" > "$(env_file demo)"
+printf 'GIT_AUTHOR_NAME=someone-long-name\nFAKE_SECRET="odd-value-0123456789"\n' > "$AGENT_HUB_HOME/accounts/tracc/git.env"
+printf 'tok-a-0123456789' > "$AGENT_HUB_HOME/accounts/tracc/claude.token"; printf 'tok-b-0123456789' > "$AGENT_HUB_HOME/accounts/tracc/gh.token"   # no newline
+echo '{"env":{"PLUG_API_KEY":"plug-value-0123456789","MODE":"not-a-secret-value"}}' > "$sf0"
+pad="$(printf 'p%.0s' $(seq 1 150))"
+jq -nc --arg a "Exit code 1 tok-a-0123456789 tok-b-0123456789 odd-value-0123456789 plug-value-0123456789 someone-long-name not-a-secret-value" --arg b "$pad odd-value-0123456789" \
+  '{type:"user",sessionId:"S1",timestamp:"2026-11-19T03:00:00.000Z"} + ({uuid:"x1",message:{content:[{type:"tool_result",tool_use_id:"t",content:$a}]}}, {uuid:"x2",message:{content:[{type:"tool_result",tool_use_id:"t",content:$b}]}})' > "$sd/S1b.jsonl"
+t2="$(TZ=Asia/Seoul transcript_md "$td")"
+check "transcript: exact secret values redacted, others kept" 1 "$(printf '%s\n' "$t2" | grep -cxF 'â† Exit code 1 [REDACTED] [REDACTED] [REDACTED] [REDACTED] someone-long-name not-a-secret-value')"
+check "transcript: no part of a cut secret" 0 "$(printf '%s\n' "$t2" | grep -c 'p odd-')"
+rm -rf "$sd/S1b.jsonl" "$AGENT_HUB_HOME/accounts/tracc" "$sf0"
+for f in "$(env_file demo)" "$sf0"; do [ ! -f "$f.bak" ] || mv "$f.bak" "$f"; done
 check "transcript: no thinking, api requests, or other sessions" 0 "$(printf '%s\n' "$t" | grep -cE 'hidden thoughts|SECRET-REQUEST|another task')"
 check "transcript: proj transcript writes the file" yes "$(cmd_transcript tr1 >/dev/null && [ -s "$td/transcript.md" ] && echo yes || echo no)"
 echo 0 > "$td/exit"; touch -t 202001010000 "$td/transcript.md"
