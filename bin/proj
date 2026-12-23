@@ -1484,7 +1484,9 @@ running_tasks() { # running_tasks [project] -> task dirs; one docker exec per pr
 
 result_field() { # last result event's field from log.jsonl
   [ -s "$1/log.jsonl" ] || return 0
-  jq -rs --arg k "$2" '[.[] | select(.type == "result")] | last | .[$k] // empty' "$1/log.jsonl" 2>/dev/null || true
+  # grep first: it drops nearly the whole log, which jq is slow to parse; jq then picks the real result events.
+  LC_ALL=C grep -F '"result"' "$1/log.jsonl" 2>/dev/null \
+    | jq -rs --arg k "$2" '[.[] | select(.type == "result")] | last | .[$k] // empty' 2>/dev/null || true
 }
 
 session_id() { # Claude's session id, or the Codex thread id of a --codex task
@@ -1783,17 +1785,23 @@ cmd_status() {
   if [ -s "$d/stderr.log" ]; then echo; echo "--- stderr (tail)"; tail -5 "$d/stderr.log"; fi
 }
 
-status_list() {
-  local d
-  printf 'tasks running %s/%s (MAX_TASKS)\n' "$(running_tasks | wc -l | tr -d ' ')" "$MAX_TASKS"
+status_list() { # status_list <project|"*">: checks running tasks once for the whole list, not per task
+  local p d project running state prompt
+  running="$(running_tasks)"
+  printf 'tasks running %s/%s (MAX_TASKS)\n' "$(printf '%s' "$running" | grep -c . || true)" "$MAX_TASKS"
   printf '%-19s %-20s %-8s %s\n' TASK PROJECT STATE PROMPT
-  for d in "$HUB"/tasks/$1/*/; do
-    [ -f "$d/meta" ] || continue
-    d="${d%/}"
-    [ -f "$(env_file "$(meta "$d" PROJECT)")" ] || continue   # project removed with `proj rm`
-    transcript_fresh "$d"
-    printf '%-19s %-20s %-8s %s\n' "$(basename "$d")" "$(meta "$d" PROJECT)" "$(task_state "$d")" \
-      "$(head -1 "$d/prompt.txt" | cut -c1-60)"
+  for p in "$HUB"/tasks/$1/; do
+    p="${p%/}"; project="${p##*/}"
+    [ -f "$(env_file "$project")" ] || continue   # project removed with `proj rm`
+    for d in "$p"/*/; do
+      d="${d%/}"
+      [ -f "$d/meta" ] || continue
+      transcript_fresh "$d"
+      if [ -f "$d/exit" ]; then state="$(task_state "$d")"
+      else case $'\n'"$running"$'\n' in *$'\n'"$d"$'\n'*) state=running ;; *) state=lost ;; esac; fi
+      prompt=""; IFS= read -r prompt 2>/dev/null < "$d/prompt.txt" || true
+      printf '%-19s %-20s %-8s %s\n' "${d##*/}" "$project" "$state" "${prompt:0:60}"
+    done
   done
 }
 
