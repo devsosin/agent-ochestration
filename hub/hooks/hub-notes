@@ -1,0 +1,85 @@
+#!/bin/sh
+# Hooks of the hub agent (hub/settings.json): the user's instructions and decisions per project, kept in
+# <hub home>/hub/projects/<name>/HUB.md so that no chat, compacted context or other account forgets them.
+#   hub-notes prompt <hub home>  UserPromptSubmit: asks to record a new instruction before acting on it.
+#   hub-notes pre <hub home>     PreToolUse (Bash): `proj task|reply|ask` for a project whose HUB.md this chat has not been
+#                                shown (or that changed since) is blocked once, with the file in the message.
+#   hub-notes post <hub home>    PostToolUse (Bash|Edit|Write): after delegating without an update in this turn, asks whether
+#                                something is missing; after editing HUB.md, asks to compact a file over the limit.
+#   hub-notes forget <hub home>  SessionStart: a new, resumed or compacted context sees every file again.
+# Everything fails open: a broken hook never stops the hub.
+# Outside the project checkout on purpose: an uncommitted file there makes `proj task` refuse, and a committed one goes
+# back in time on every branch switch.
+mode="${1:-}"; hub="${2:-$HOME/.agent-hub}"
+MAX_BYTES=4000
+in="$(cat)"
+sid="$(printf '%s' "$in" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9_-')" || exit 0
+[ -n "$sid" ] || exit 0
+state="$hub/hub/.notes-state/$sid"
+notes() { printf '%s/hub/projects/%s/HUB.md' "$hub" "$1"; }
+context() { jq -nc --arg e "$1" --arg c "$2" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'; }
+
+# Registered projects a command delegates to, one per line: `proj task|ask <name>`, `proj reply <task id>`.
+targets() {
+  printf '%s\n' "$in" | jq -r '.tool_input.command // empty' 2>/dev/null \
+    | grep -oE '(^|[;&|(])[[:space:]]*proj[[:space:]]+(task|ask|reply)[[:space:]]+[^[:space:];&|]+' \
+    | sed -E 's/^[;&|(]?[[:space:]]*proj[[:space:]]+//' | tr -d "\"'" | while read -r verb name; do
+        if [ "$verb" = reply ]; then
+          for d in "$hub"/tasks/*/"$name"; do [ -d "$d" ] && basename "$(dirname "$d")"; done
+        else echo "$name"; fi
+      done | sort -u | while read -r name; do
+        case "$name" in */*|.*|'') continue ;; esac
+        [ -f "$hub/projects/$name.env" ] && echo "$name"
+      done
+}
+
+case "$mode" in
+  forget)
+    rm -rf "$state"
+    find "$hub/hub/.notes-state" -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {} + 2>/dev/null ;;
+
+  prompt)
+    mkdir -p "$state" 2>/dev/null && : > "$state/turn"
+    context UserPromptSubmit "If this message holds an instruction, preference, correction or decision of the user about a project, write it into $hub/hub/projects/<project name>/HUB.md first (one line, merged with what is there; see \"HUB.md\" in your guide), then act. Do not mention this unless you wrote something." ;;
+
+  pre)
+    show=""
+    for name in $(targets); do
+      f="$(notes "$name")"
+      dir="$(sed -n 's/^PROJECT_DIR=//p' "$hub/projects/$name.env" | tail -1)"
+      old=""; [ ! -f "$dir/HUB.md" ] || old="$dir/HUB.md"
+      [ -s "$f" ] || [ -n "$old" ] || continue
+      sum="$({ cat "$f" 2>/dev/null; echo "$old"; } | cksum)"
+      [ "$(cat "$state/$name.seen" 2>/dev/null)" != "$sum" ] || continue
+      mkdir -p "$state" 2>/dev/null && printf '%s\n' "$sum" > "$state/$name.seen" || continue   # never block twice for the same text
+      show="$show
+--- $name ($f)
+$(head -c 8000 "$f" 2>/dev/null)
+"
+      [ -z "$old" ] || show="$show(The project folder has its own $old: read it too, and bring the user's instructions that still hold into $f.)
+"
+    done
+    [ -z "$show" ] || { echo "Not sent yet. The user already gave these instructions for the project. Check your prompt against them, add the ones this work needs in a line or two (do not paste the file), then run the command again; it will go through.
+$show" >&2; exit 2; } ;;
+
+  post)
+    f="$(printf '%s' "$in" | jq -r '.tool_input.file_path // empty' 2>/dev/null)"
+    case "$f" in
+      "$hub"/hub/projects/*/HUB.md)
+        size="$(wc -c < "$f" 2>/dev/null | tr -d ' ')"
+        [ "${size:-0}" -le "$MAX_BYTES" ] || context PostToolUse "$f is $size bytes (limit $MAX_BYTES). Compact it now: merge lines that say the same, drop what a later decision replaced or what is done. Keep every rule that still holds."
+        exit 0 ;;
+      ?*) exit 0 ;;
+    esac
+    [ "$(printf '%s' "$in" | jq -r '.tool_response | type' 2>/dev/null)" = object ] || exit 0   # a failed call
+    miss=""
+    for name in $(targets); do
+      f="$(notes "$name")"
+      # Once per user message and project, and not when the file was written in this turn.
+      [ -f "$state/turn" ] && [ ! -f "$state/$name.asked" -o "$state/turn" -nt "$state/$name.asked" ] || continue
+      [ ! -f "$f" ] || [ "$state/turn" -nt "$f" ] || continue
+      : > "$state/$name.asked"; miss="$miss $f"
+    done
+    [ -z "$miss" ] || context PostToolUse "Before you report: did the user say anything in this chat about how this project is to be done (an instruction, preference, correction, decision) that is not in$miss yet? Add it now, one line each. Nothing new: change nothing and do not mention it." ;;
+esac
+exit 0

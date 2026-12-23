@@ -37,6 +37,8 @@
       "Read(~/workspace/**)",
       "Read(~/.agent-hub/tasks/**)",
       "Bash(proj hub status*)",
+      "Read(~/.agent-hub/hub/projects/**)",
+      "Edit(~/.agent-hub/hub/projects/**)",
       "mcp__claude-artifacts__guide",
       "mcp__claude-artifacts__get_artifact",
       "mcp__claude-artifacts__read_artifact",
@@ -62,5 +64,11 @@
       "Bash(proj hub use*)"
     ],
     "additionalDirectories": ["~/workspace", "~/.agent-hub/tasks"]
+  },
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "'@REPO@/hub/hooks/hub-notes' forget '@HUB@'", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "'@REPO@/hub/hooks/hub-notes' prompt '@HUB@'", "timeout": 10 }] }],
+    "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "'@REPO@/hub/hooks/hub-notes' pre '@HUB@'", "timeout": 10 }] }],
+    "PostToolUse": [{ "matcher": "Bash|Edit|Write", "hooks": [{ "type": "command", "command": "'@REPO@/hub/hooks/hub-notes' post '@HUB@'", "timeout": 10 }] }]
   }
 }

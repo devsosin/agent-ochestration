@@ -180,6 +180,9 @@ check "hub settings: workspace read rule" yes "$(jq -e '.permissions.allow | ind
 check "hub settings: accounts deny follows hub home" "Read(/$AGENT_HUB_HOME/accounts/**)" "$(jq -r '.permissions.deny[0]' "$s")"
 check "hub settings: plain additionalDirectories" "$HOME/Storage" "$(jq -r '.permissions.additionalDirectories[0]' "$s")"
 
+check "hub settings: may edit only its own project notes" "Edit(/$AGENT_HUB_HOME/hub/projects/**)" "$(jq -r '.permissions.allow[] | select(test("^(Edit|Write)"))' "$s")"
+check "hub settings: hooks point at this repo and hub home" 4 "$(jq -r '.hooks[][].hooks[].command' "$s" | grep -cE "^'$REPO_DIR/hub/hooks/hub-notes' (forget|prompt|pre|post) '$AGENT_HUB_HOME'\$")"
+
 check "hub may manage plugin sources" yes "$(jq -e '.permissions.allow | index("Bash(proj plugin source*)")' "$s" >/dev/null && echo yes || echo no)"
 check "hub may list and update reference repos" yes "$(jq -e '.permissions.allow | index("Bash(proj ref ls*)") and index("Bash(proj ref update*)")' "$s" >/dev/null && echo yes || echo no)"
 check "hub may not mount reference repos unasked" no "$(jq -e '.permissions.allow | index("Bash(proj ref add*)")' "$s" >/dev/null && echo yes || echo no)"
