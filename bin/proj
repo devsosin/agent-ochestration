@@ -897,7 +897,7 @@ cmd_rm() { # proj rm <name> [--purge] [--yes]
     unsaved="$(unsaved_work "$dir")"
     [ -z "$unsaved" ] || die "nothing removed — $dir has work that exists nowhere else:
 $unsaved"
-    what="$what, folder $dir, task records and transcripts"
+    what="$what, folder $dir, task records and transcripts, the hub's HUB.md for it"
   fi
   if [ "$yes" = 0 ]; then
     # Piped input is not consent: a person answers at a terminal; an agent passes --yes after the user agreed.
@@ -912,7 +912,7 @@ $unsaved"
   # Its token leaves the knowledge server's config too.
   if [ -n "$had_knowledge" ]; then knowledge_config; ! knowledge_running || docker restart "$KNOWLEDGE_CTR" >/dev/null || true; fi
   if [ "$purge" = 1 ]; then
-    rm -rf "$dir" "$HUB/tasks/$name" "$HUB/sessions/$name"
+    rm -rf "$dir" "$HUB/tasks/$name" "$HUB/sessions/$name" "$(hub_dir)/projects/$name"
     echo "removed $what"
   else
     echo "removed. kept: $(tilde "$dir"), $(tilde "$HUB/tasks/$name") (proj rm --purge also deletes them)"
@@ -1142,7 +1142,7 @@ hub_settings() { # hub/settings.json with ~/workspace and ~/.agent-hub replaced 
   ws="$(rule_path "$WORKSPACE_ROOT")"; hub="$(rule_path "$HUB")"
   # additionalDirectories takes plain paths; permission rules need the ~/ or // form.
   sed -e "/additionalDirectories/s|~/workspace|$WORKSPACE_ROOT|g" -e "/additionalDirectories/s|~/\.agent-hub|$HUB|g" \
-      -e "s|~/workspace|$ws|g" -e "s|~/\.agent-hub|$hub|g" "$REPO_DIR/hub/settings.json" > "$out"
+      -e "s|~/workspace|$ws|g" -e "s|~/\.agent-hub|$hub|g" -e "s|@REPO@|$REPO_DIR|g" -e "s|@HUB@|$HUB|g" "$REPO_DIR/hub/settings.json" > "$out"
   echo "$out"
 }
 hub_ready() { # hub_ready <alias>: that account's host Claude config is logged in (proj hub login --account <alias>)

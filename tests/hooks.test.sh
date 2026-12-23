@@ -261,4 +261,111 @@ check "codex: bash pr merge"            deny  "$(cli codex Bash '{"command":"gh 
 check "codex: bash reads its config"    allow "$(cli codex Bash '{"command":"cat ~/.codex/config.toml"}')"
 check "codex: unknown tool passes"     allow "$(cli codex web_search '{"query":"x"}')"
 
+# pr-check: issue link in `gh pr create`, reminders after create and merge (dev profile). gh is a fake reading $G.
+G="$T/gh"; mkdir -p "$G/bin" "$G/w"
+cat > "$G/bin/gh" <<'EOF'
+#!/bin/sh
+# gh pr view [x] … → $G/pr.json; gh issue view N -R o/r … → $G/issue-<o>-<r>-N.json; $G/fail makes every call fail.
+[ ! -f "$G/fail" ] || { echo "HTTP 401 token ghp_should_not_show" >&2; exit 1; }
+echo "$*" >> "$G/calls"
+case "$1 $2" in "pr view") cat "$G/pr.json" ;; "issue view") cat "$G/issue-$(echo "$5" | tr / -)-$3.json" ;; *) exit 1 ;; esac
+EOF
+chmod +x "$G/bin/gh"; export G
+yn() { if printf '%s\n' "$1" | grep -qF -- "$2"; then echo yes; else echo no; fi; }
+prc() { jq -nc --arg c "$1" --arg d "${2:-$G/w}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' | PATH="$G/bin:$PATH" "$H/pr-check" pre 2>&1 && echo allow || echo deny; }
+prv() { check "pr: $1" "$2" "$(prc "$3" "${4:-}" | tail -1)"; }
+prv "--body with Closes"            allow 'gh pr create --title t --body "Closes #12"'
+prv "--body= and other repo"        allow "gh pr create -t t --body='Refs acme/api#7'"
+prv "-b, later line"                allow "gh pr create -t t -b 'x
+fixes: #3'"
+prv "No issue: reason"              allow "gh pr create -t t -b 'text
+No issue: typo in the README'"
+prv "No issue without a reason"     deny  "gh pr create -t t -b 'No issue:'"
+prv "No issue placeholder"          deny  "gh pr create -t t -b 'No issue: <reason>'"
+prv "missing link"                  deny  'gh pr create --title t --body "adds login"'
+prv "link only in the title"        deny  'gh pr create --title "Fixes #3" --body "adds login"'
+prv "number without a keyword"      deny  'gh pr create -t t -b "see #3"'
+prv "empty body"                    deny  'gh pr create -t t -b ""'
+prv "heredoc in \$(cat)"            allow "gh pr create -t t --body \"\$(cat <<'EOF'
+Don't (worry) \"quotes\"
+Resolves #5
+EOF
+)\""
+prv "heredoc in \$(cat), no link"   deny  "gh pr create -t t --body \"\$(cat <<'EOF'
+1) don't
+EOF
+)\""
+prv "heredoc on stdin"              allow "gh pr create -t t --body-file - <<EOF
+Closes #5
+EOF"
+prv "heredoc piped in"              allow "cat <<'EOF' | gh pr create -t t -F -
+Closes #5
+EOF"
+prv "body file written in the command" allow "cat > /tmp/pr-check-none.md <<'EOF'
+Closes #5
+EOF
+gh pr create -t t --body-file /tmp/pr-check-none.md"
+prv "same, no link"                 deny  "cat > /tmp/pr-check-none.md <<'EOF'
+nothing
+EOF
+gh pr create -t t --body-file /tmp/pr-check-none.md"
+printf 'x\nCloses #9\n' > "$G/w/ok.md"; printf 'x\n' > "$G/w/no.md"
+prv "--body-file, relative"         allow 'gh pr create -t t --body-file ok.md'
+prv "--body-file after cd"          allow 'cd w && gh pr create -t t -F ok.md' "$G"
+prv "--body-file without a link"    deny  'gh pr create -t t --body-file=no.md'
+prv "--body \$(cat file)"           allow 'gh pr create -t t --body "$(cat ok.md)"'
+prv "body in a variable"            allow 'B="Closes #4"; gh pr create -t t --body "$B"'
+prv "url=\$(gh pr create …)"        deny  'url=$(gh pr create -t t --body-file no.md)'
+prv "unknown variable"              deny  'gh pr create -t t --body "$BODY"'
+prv "missing body file"             deny  'gh pr create -t t --body-file nope.md'
+prv "--fill"                        deny  'git push && gh pr create --fill'
+prv "--web"                         deny  'gh pr create --web'
+prv "-R before the subcommand"      deny  'gh -R o/r pr create -t t -b x'
+check "pr: --fill asks for --body-file" yes "$(o="$(prc 'gh pr create --fill')"; yn "$o" '--body-file')"
+check "pr: message says what to add" yes "$(o="$(prc 'gh pr create -t t -b x')"; yn "$o" 'No issue: <reason>')"
+prv "release PR"                    allow 'gh pr create --base deploy --head develop --title release --body ""'
+prv "release PR with --fill"        allow 'gh pr create -B deploy -H develop --fill'
+prv "deploy from another branch"    deny  'gh pr create -B deploy -H feat/x -t t -b x'
+git init -q -b develop "$G/rel"
+prv "release PR from the branch"    allow 'gh pr create --base deploy --title r --body x' "$G/rel"
+prv "talk about it in a commit"     allow 'git commit -m "gh pr create --fill is blocked now"'
+prv "talk about it in a heredoc"    allow "cat > notes.md <<'EOF'
+gh pr create --fill
+EOF"
+prv "other gh commands"             allow 'gh pr view 3; gh pr list; gh issue create -t x -b y; gh pr merge 3'
+check "pr: jq failing passes" allow "$(mkdir -p "$G/nojq"; printf '#!/bin/sh\nexit 1\n' > "$G/nojq/jq"; chmod +x "$G/nojq/jq"
+  jq -nc '{tool_name: "Bash", tool_input: {command: "gh pr create --fill"}}' | PATH="$G/nojq:$PATH" "$H/pr-check" pre && echo allow || echo deny)"
+
+prp() { # prp <command> [tool_response JSON]: the context pr-check post adds
+  jq -nc --arg c "$1" --arg d "$G/w" --argjson r "${2:-{\"stdout\":\"https://github.com/acme/web/pull/8\"\}}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d, tool_response: $r}' \
+    | PATH="$G/bin:$PATH" "$H/pr-check" post | jq -r '.hookSpecificOutput.additionalContext // empty'
+}
+pr() { jq -nc --arg s "$1" --arg b "$2" --arg h "${3:-feat/x}" --arg t "${4:-develop}" '{state: $s, body: $b, headRefName: $h, baseRefName: $t, url: "https://github.com/acme/web/pull/8"}' > "$G/pr.json"; }
+iss() { jq -nc --arg s "$2" --arg b "$3" '{state: $s, body: $b}' > "$G/issue-$1.json"; }
+iss acme-web-12 OPEN '- [x] a
+- [ ] b SECRET-TEXT
+  * [ ] c'; iss acme-api-7 OPEN 'no boxes'
+pr OPEN 'Closes #12, refs acme/api#7'
+o="$(prp 'gh pr create -t t -b "Closes #12"')"
+check "pr created: open boxes counted" yes "$(yn "$o" 'acme/web#12 has 2 open')"
+check "pr created: issue without boxes left out" no "$(yn "$o" 'acme/api#7')"
+check "pr created: no issue text in the message" no "$(yn "$o" SECRET-TEXT)"
+check "pr created: failed command is silent" "" "$(prp 'gh pr create -t t -b "Closes #12"' '"Error: Exit code 1"')"
+iss acme-web-12 OPEN '- [x] a'
+check "pr created: all ticked is silent" "" "$(prp 'gh pr create -t t -b "Closes #12"')"
+pr MERGED 'Closes #12
+Fixes acme/api#7'; iss acme-web-12 CLOSED '- [ ] a'
+o="$(prp 'gh pr merge 8 --squash')"
+check "pr merged: closed with open boxes" yes "$(yn "$o" 'acme/web#12 is closed with 1 open')"
+check "pr merged: issue in another repo still open" yes "$(yn "$o" 'acme/api#7 is still open')"
+check "pr merged: parent epic" yes "$(yn "$o" 'epic')"
+: > "$G/calls"; prp 'gh pr merge 8 -R acme/web --squash --subject "x y"' >/dev/null
+check "pr merged: asks gh about that PR" yes "$(yn "$(cat "$G/calls")" 'pr view 8 -R acme/web')"
+pr OPEN 'Closes #12'; check "pr merged: --auto not merged yet is silent" "" "$(prp 'gh pr merge 8 --auto')"
+pr MERGED 'Closes #12' develop deploy; check "pr merged: release is silent" "" "$(prp 'gh pr merge 8 --merge')"
+pr MERGED 'Closes #12'; touch "$G/fail"
+check "pr: gh failure after create is silent" "" "$(prp 'gh pr create -t t -b "Closes #12"' 2>&1)"
+check "pr: gh failure after merge is silent" "" "$(prp 'gh pr merge 8' 2>&1)"
+rm "$G/fail"; check "pr: other commands are silent" "" "$(prp 'gh pr view 8')"
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

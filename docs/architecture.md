@@ -23,6 +23,7 @@ Mac mini
 | `agent-hub:dockerproxy` | 이미지 (`dockerproxy/`) | 호스트 Docker 소켓을 갖고 그 프로젝트 것만 통과시키는 API 프록시 (아래 보안 경계) |
 | harness | `~/workspace/harness` → `/opt/harness:ro` | managed settings로 마켓플레이스 등록·활성화(기본 켬). 호스트에서 고치면 다음 세션부터 반영 |
 | 플러그인 | `~/.agent-hub/plugins/<marketplace>/` → `/opt/plugins:ro` | `proj plugin source add`로 호스트에 git clone. 프로젝트별 managed settings(`~/.agent-hub/projects/<name>.managed-settings.json` → `/etc/claude-code/managed-settings.json:ro`)로 켜고 끄고 `env`로 옵션 전달 |
+| 프로젝트별 사용자 지침 | `~/.agent-hub/hub/projects/<name>/HUB.md` | 허브가 쓰고, 허브 hook(`hub/hooks/hub-notes`)이 지시 전에 보여 줌 ([proj.md](proj.md) "HUB.md") |
 | 계정 | `~/.agent-hub/accounts/<alias>/` | [accounts.md](accounts.md) |
 
 ## 보안 경계
@@ -37,7 +38,7 @@ Mac mini
 | 플러그인 코드·managed settings | 읽기 전용 마운트 | 플러그인 hook은 컨테이너에서 코드를 실행하므로 코드는 호스트에서만 바뀜(`proj plugin source add`·`update`). 켜는 플러그인과 옵션도 호스트 파일이라 에이전트가 바꿀 수 없음. 마켓플레이스 폴더는 모든 프로젝트에 보이지만 켜진 것만 로드됨 |
 | 권한 모드 | `bypassPermissions` (non-root) | 컨테이너가 경계. 네트워크 송신 제한은 아직 없음 (TBD) |
 | knowledge MCP | 켠 프로젝트에만: 서버가 그 프로젝트 네트워크에 연결되고, 프로젝트별 토큰(secret)이 최대 sensitivity를 정함. 서버용 GitHub 토큰은 서버 컨테이너에만 | 끈 프로젝트는 서버 이름조차 못 찾음. 프로젝트끼리는 계속 분리. `confidential`은 사용자 확인 후에만 ([proj.md](proj.md) "지식 (knowledge MCP)") |
-| 권한·훅 프로필 | managed settings(읽기 전용)에 공통 + 팀(`dev`·`marketing`) deny와 훅 | `.env` 차단(`.env.example`만), 병합은 `--merge` 작업만, 토큰·환경 출력 거부와 도구 출력의 비밀값 `[REDACTED]`. 훅은 문자열 검사라 GitHub 브랜치 보호가 최종 차단 ([proj.md](proj.md) "권한·훅 프로필") |
+| 권한·훅 프로필 | managed settings(읽기 전용)에 공통 + 팀(`dev`·`marketing`) deny와 훅 | `.env` 차단(`.env.example`만), 병합은 `--merge` 작업만, 토큰·환경 출력 거부와 도구 출력의 비밀값 `[REDACTED]`. `dev`는 PR에 issue 링크를 요구하고 issue 갱신을 알림(`pr-check`). 훅은 문자열 검사라 GitHub 브랜치 보호가 최종 차단 ([proj.md](proj.md) "권한·훅 프로필") |
 
 ### Docker 프록시 규칙 (`dockerproxy/server.py`)
 

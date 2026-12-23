@@ -12,7 +12,7 @@ mac-agent/
 ├── image/                   # Agent image: Dockerfile (targets base, web, rust, rust-web) + files copied into it
 │   ├── managed-settings.json  # default managed settings; bin/proj copies it per project (harness switch AGENT_HUB_HARNESS)
 │   ├── settings/            # permission + hook profiles: common.json + one team file (dev, marketing), merged per project
-│   ├── hooks/               # guard (.env, folder, settings, secrets, merge gate), secrets (denies printing tokens, redacts tool output and log.jsonl), cli-guard (Codex calls → guard), worklog → /usr/local/lib/agent-hub/hooks
+│   ├── hooks/               # guard (.env, folder, settings, secrets, merge gate), secrets (denies printing tokens, redacts tool output and log.jsonl), pr-check (dev: issue link in PRs, issue reminders), cli-guard (Codex calls → guard), worklog → /usr/local/lib/agent-hub/hooks
 │   ├── agent-run            # loads token secrets, then execs claude with mcp.json
 │   ├── ask-codex            # headless Codex CLI (read-only analysis, --write, --image; --task runs proj task --codex)
 │   ├── agent-usage          # Codex plan limits without a model call (proj usage --refresh)
@@ -25,9 +25,10 @@ mac-agent/
 ├── compose/project.yml      # one compose project per registered project (proj-<name>)
 ├── compose/knowledge.yml    # knowledge MCP server (one container, joined to projects with knowledge on)
 ├── dockerproxy/           # Docker API proxy sidecar (compose service `docker`): server.py + Dockerfile, stdlib Python
-├── hub/                     # main agent: CLAUDE.md (its operating guide, linked into ~/.agent-hub/hub) + settings.json (permissions)
+├── hub/                     # main agent: CLAUDE.md (its operating guide, linked into ~/.agent-hub/hub) + settings.json (permissions, hooks) + hooks/hub-notes (shows and keeps HUB.md per project)
 ├── tests/proj.test.sh       # unit checks for bin/proj helpers
 ├── tests/hooks.test.sh      # agent hooks against fake hook input
+├── tests/hub.test.sh        # hub agent hook (hub-notes)
 ├── tests/ask.test.sh        # ask-codex / proj ask against a fake codex
 ├── tests/dockerproxy_test.py  # proxy rules against a fake daemon
 └── docs/                    # Korean, compact: architecture, decisions, accounts, proj, setup-macmini, cli-auth-setup
@@ -50,6 +51,7 @@ Runtime state lives outside the repo (never commit it):
 | `~/.agent-hub/idle.log` | `proj idle` runs from launchd (`com.agent-hub.idle`) |
 | `~/.agent-hub/hub-settings.json` | `hub/settings.json` with paths rewritten for `WORKSPACE_ROOT`/`AGENT_HUB_HOME` (`proj hub run`) |
 | `~/.agent-hub/hub/` | hub working dir (`CLAUDE.md` symlink, `hub.log`); launchd: `~/Library/LaunchAgents/com.agent-hub.hub.plist` |
+| `~/.agent-hub/hub/projects/<name>/HUB.md` | what the hub needs to direct that project today (current state, what the user stressed, needed facts; no history), written by the hub (not in the checkout: an uncommitted file there blocks `proj task`); `hub/.notes-state/` holds which chat has seen which version |
 | `~/.claude-<alias>/` | host Claude config per account (full login, used by the hub) |
 | `~/workspace/<name>/` (`WORKSPACE_ROOT`) | project checkout (tasks run here on `agent/<id>`); `--worktree` tasks in `.worktrees/<id>/` |
 | `~/workspace/refs/<repo>/` | reference repo clones (`proj ref`), pulled on the host before each task run; mounted read-only at `/refs/<repo>` only in projects listing them (`REFS` in `<name>.env`, compose override `<name>.refs.yml`) |
@@ -79,6 +81,7 @@ Runtime state lives outside the repo (never commit it):
 ```bash
 bash tests/proj.test.sh                 # helper unit checks
 bash tests/hooks.test.sh                # agent hooks (guard, worklog)
+bash tests/hub.test.sh                  # hub agent hook (hub-notes)
 bash tests/ask.test.sh                  # ask-codex / proj ask (fake codex)
 python3 tests/dockerproxy_test.py       # Docker proxy rules (fake daemon)
 bin/proj build                          # builds agent-hub:base, web, rust, rust-web, dockerproxy

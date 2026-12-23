@@ -1,7 +1,17 @@
 {
   "permissions": { "deny": [] },
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/pr-check pre", "timeout": 10 }]
+      }
+    ],
     "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/pr-check post", "timeout": 60 }]
+      },
       {
         "matcher": "Edit|MultiEdit|Write",
         "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/rust-check edit", "timeout": 10 }]
