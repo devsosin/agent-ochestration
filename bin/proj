@@ -863,19 +863,21 @@ cmd_knowledge() { # proj knowledge build|up|down|status|update|github-token | <n
 }
 
 cmd_ls() {
-  local f name state dir kind
+  local f name state states dir kind tasks
+  # One docker call for every container; a task can only run in a running one, so the others are not asked.
+  states="$(docker ps -a --format '{{.Names}} {{.State}}' 2>/dev/null)" || states=""
   # ALIAS goes last: printf pads by bytes, so Korean aliases would misalign later columns.
   printf '%-24s %-5s %-10s %-10s %-6s %s\n' PROJECT KIND ACCOUNT STATE TASKS ALIAS
   for f in "$HUB"/projects/*.env; do
     [ -f "$f" ] || continue
     name="$(basename "$f" .env)"
-    # docker inspect prints an empty line for a missing container, so fall back outside the $(…).
-    state="$(docker inspect -f '{{.State.Status}}' "$(container "$name")" 2>/dev/null)" || state=absent
+    state="$(printf '%s\n' "$states" | awk -v c="$(container "$name")" '$1 == c {print $2}')"
+    tasks=0; [ "$state" != running ] || tasks="$(running_tasks "$name" | wc -l | tr -d ' ')"
     dir="$(project_var "$name" PROJECT_DIR)"
     if [ ! -d "$dir" ]; then kind=gone; elif is_repo "$dir"; then kind=repo; else kind=ws; fi
     printf '%-24s %-5s %-10s %-10s %-6s %s\n' "$name" "$kind" \
-      "$(project_var "$name" ACCOUNT)" "$state" \
-      "$(running_tasks "$name" | wc -l | tr -d ' ')" "$(project_var "$name" ALIAS)"
+      "$(project_var "$name" ACCOUNT)" "${state:-absent}" \
+      "$tasks" "$(project_var "$name" ALIAS)"
   done
 }
 
@@ -1459,18 +1461,32 @@ task_state() { # done | failed | running | lost
   fi
 }
 
-running_tasks() { # running_tasks [project] -> task dirs
-  local d
-  for d in "$HUB"/tasks/${1:-*}/*/; do
-    [ -f "$d/meta" ] && [ ! -f "$d/exit" ] || continue
-    [ "$(task_state "${d%/}")" = running ] && echo "${d%/}"
+running_tasks() { # running_tasks [project] -> task dirs; one docker exec per project, however many tasks have no exit file
+  local p d pid pids alive
+  for p in "$HUB"/tasks/${1:-*}/; do
+    pids=""
+    for d in "$p"*/; do
+      [ -f "$d/meta" ] && [ ! -f "$d/exit" ] && [ -s "$d/pid" ] || continue
+      pids="$pids $(cat "$d/pid" 2>/dev/null)" || continue
+    done
+    [ -n "$pids" ] || continue
+    # shellcheck disable=SC2086  # one argument per pid
+    alive="$(docker exec "$(container "$(basename "$p")")" sh -c \
+      'for p; do kill -0 "$p" 2>/dev/null && echo "$p"; done; :' sh $pids 2>/dev/null | tr '\n' ' ')" || true
+    for d in "$p"*/; do
+      [ -f "$d/meta" ] && [ ! -f "$d/exit" ] && [ -s "$d/pid" ] || continue
+      pid="$(cat "$d/pid" 2>/dev/null)" || continue
+      case " $alive " in *" $pid "*) echo "${d%/}" ;; esac
+    done
   done
   return 0
 }
 
 result_field() { # last result event's field from log.jsonl
   [ -s "$1/log.jsonl" ] || return 0
-  jq -rs --arg k "$2" '[.[] | select(.type == "result")] | last | .[$k] // empty' "$1/log.jsonl" 2>/dev/null || true
+  # grep first: it drops nearly the whole log, which jq is slow to parse; jq then picks the real result events.
+  LC_ALL=C grep -F '"result"' "$1/log.jsonl" 2>/dev/null \
+    | jq -rs --arg k "$2" '[.[] | select(.type == "result")] | last | .[$k] // empty' 2>/dev/null || true
 }
 
 session_id() { # Claude's session id, or the Codex thread id of a --codex task
@@ -1769,17 +1785,23 @@ cmd_status() {
   if [ -s "$d/stderr.log" ]; then echo; echo "--- stderr (tail)"; tail -5 "$d/stderr.log"; fi
 }
 
-status_list() {
-  local d
-  printf 'tasks running %s/%s (MAX_TASKS)\n' "$(running_tasks | wc -l | tr -d ' ')" "$MAX_TASKS"
+status_list() { # status_list <project|"*">: checks running tasks once for the whole list, not per task
+  local p d project running state prompt
+  running="$(running_tasks)"
+  printf 'tasks running %s/%s (MAX_TASKS)\n' "$(printf '%s' "$running" | grep -c . || true)" "$MAX_TASKS"
   printf '%-19s %-20s %-8s %s\n' TASK PROJECT STATE PROMPT
-  for d in "$HUB"/tasks/$1/*/; do
-    [ -f "$d/meta" ] || continue
-    d="${d%/}"
-    [ -f "$(env_file "$(meta "$d" PROJECT)")" ] || continue   # project removed with `proj rm`
-    transcript_fresh "$d"
-    printf '%-19s %-20s %-8s %s\n' "$(basename "$d")" "$(meta "$d" PROJECT)" "$(task_state "$d")" \
-      "$(head -1 "$d/prompt.txt" | cut -c1-60)"
+  for p in "$HUB"/tasks/$1/; do
+    p="${p%/}"; project="${p##*/}"
+    [ -f "$(env_file "$project")" ] || continue   # project removed with `proj rm`
+    for d in "$p"/*/; do
+      d="${d%/}"
+      [ -f "$d/meta" ] || continue
+      transcript_fresh "$d"
+      if [ -f "$d/exit" ]; then state="$(task_state "$d")"
+      else case $'\n'"$running"$'\n' in *$'\n'"$d"$'\n'*) state=running ;; *) state=lost ;; esac; fi
+      prompt=""; IFS= read -r prompt 2>/dev/null < "$d/prompt.txt" || true
+      printf '%-19s %-20s %-8s %s\n' "${d##*/}" "$project" "$state" "${prompt:0:60}"
+    done
   done
 }
 

@@ -30,10 +30,40 @@ echo 0 > "$d/exit"
 check "session id from init event" "s-123" "$(session_id "$d")"
 check "result text"                "all good" "$(result_field "$d" result)"
 check "finished task is done"      "done" "$(task_state "$d")"
+cp "$d/log.jsonl" "$d/log.bak"
+printf '%s\n' '{"type":"result","is_error":true,"result":"boom"}' '{"type":"user","text":"\"result\" is_error false"}' >> "$d/log.jsonl"
+check "last result event decides: error is failed" "failed boom" "$(task_state "$d") $(result_field "$d" result)"
+mv "$d/log.bak" "$d/log.jsonl"
 echo 1 > "$d/exit"
 check "non-zero exit is failed"    "failed" "$(task_state "$d")"
 check "meta reads last value"      "agent/t1" "$(meta "$d" BRANCH)"
 check "finished tasks are not running" "" "$(running_tasks)"
+# Unfinished tasks: one docker exec per project; only live pids in running containers count (this shell's pid is a live one).
+( mkdir -p "$AGENT_HUB_HOME/projects"; dlog="$AGENT_HUB_HOME/docker.log"
+  for p in many off; do
+    printf 'PROJECT_DIR=/nonexistent\nACCOUNT=a\n' > "$(env_file "$p")"
+    for i in 1 2 3 4; do
+      t="$AGENT_HUB_HOME/tasks/$p/$i"; mkdir -p "$t"; echo "PROJECT=$p" > "$t/meta"
+      case "$i" in 1|2) echo $$ ;; 3) echo 99999999 ;; 4) : ;; esac > "$t/pid"   # 3: lost, 4: no pid yet
+    done
+  done
+  docker() { echo "$1" >> "$dlog"; case "$1" in
+    ps) printf '%s\n' 'proj-many-agent-1 running' 'proj-off-agent-1 exited' ;;
+    exec) [ "$2" = proj-many-agent-1 ] || return 1; shift 2; "$@" ;; esac; }
+  running_tasks > "$AGENT_HUB_HOME/running.out"; : > "$dlog"
+  printf 'first line\nsecond\n' > "$AGENT_HUB_HOME/tasks/many/1/prompt.txt"
+  status_list many > "$AGENT_HUB_HOME/status.out"; cp "$dlog" "$AGENT_HUB_HOME/docker-status.log"; : > "$dlog"
+  cmd_ls > "$AGENT_HUB_HOME/ls.out"
+  docker() { return 1; }; cmd_ls > "$AGENT_HUB_HOME/ls-down.out" )
+check "running tasks: live pids only" "many/1 many/2 " "$(sed "s|^$AGENT_HUB_HOME/tasks/||" "$AGENT_HUB_HOME/running.out" | tr '\n' ' ')"
+check "status: state of every unfinished task" "running running lost lost " "$(awk '$2 == "many" {print $3}' "$AGENT_HUB_HOME/status.out" | tr '\n' ' ')"
+check "status: count and prompt's first line" "tasks running 2/$MAX_TASKS (MAX_TASKS)|first line" "$(sed -n 1p "$AGENT_HUB_HOME/status.out")|$(sed -n 's/^1 .* running  //p' "$AGENT_HUB_HOME/status.out")"
+check "status calls docker once per project with unfinished tasks" "exec exec " "$(tr '\n' ' ' < "$AGENT_HUB_HOME/docker-status.log")"
+check "ls counts running tasks" "running 2" "$(awk '$1 == "many" {print $4, $5}' "$AGENT_HUB_HOME/ls.out")"
+check "ls: a stopped container runs nothing" "exited 0" "$(awk '$1 == "off" {print $4, $5}' "$AGENT_HUB_HOME/ls.out")"
+check "ls calls docker once, plus once per running project" "ps exec " "$(tr '\n' ' ' < "$AGENT_HUB_HOME/docker.log")"
+check "ls without docker shows absent" "absent 0" "$(awk '$1 == "many" {print $4, $5}' "$AGENT_HUB_HOME/ls-down.out")"
+rm -rf "$AGENT_HUB_HOME/tasks/many" "$AGENT_HUB_HOME/tasks/off" "$(env_file many)" "$(env_file off)"
 check "wait returns at once for a finished task" 0 "$(wait_task "$d" 5 >/dev/null; echo $?)"
 
 # Removed projects' tasks are hidden from the list.
