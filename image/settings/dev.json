@@ -4,7 +4,7 @@
     "PreToolUse": [
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/pr-check pre", "timeout": 10 }]
+        "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/pr-check pre", "timeout": 40 }]
       }
     ],
     "PostToolUse": [
@@ -18,6 +18,9 @@
       }
     ],
     "Stop": [
+      {
+        "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/pr-check stop", "timeout": 40 }]
+      },
       {
         "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/rust-check stop", "timeout": 900 }]
       }

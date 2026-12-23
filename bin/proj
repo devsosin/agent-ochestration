@@ -1501,6 +1501,14 @@ can_launch() { # can_launch <project> [claude|codex]: checks that must pass befo
 # written after the filter is done. An image from before the filter logs as it did.
 LOG_FILTER_SH='log_filter() { f=/usr/local/lib/agent-hub/hooks/secrets; if [ -x "$f" ]; then "$f" stream; else cat; fi; }'
 
+# The issues a task was given: #N, owner/repo#N or an issue URL in any of its prompts, at most five, space-separated.
+# pr-check (image/hooks) acts only on tasks that have some; it drops numbers that turn out to be pull requests.
+task_issues() { # task_issues <task dir>
+  sed -E 's|https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([0-9]+)|\1#\2|g' "$1/prompts.log" 2>/dev/null \
+    | grep -oE '(^|[^A-Za-z0-9_/.&#-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' \
+    | sed -E 's/^[^A-Za-z0-9#]//' | awk '!seen[$0]++' | head -5 | tr '\n' ' ' | sed 's/ $//' || true
+}
+
 launch() { # launch <task dir> [session id to resume]
   local d="$1" resume="${2:-}" id project workdir sys model merge
   id="$(basename "$d")"; project="$(meta "$d" PROJECT)"; workdir="$(meta "$d" WORKDIR)"
@@ -1533,7 +1541,7 @@ launch() { # launch <task dir> [session id to resume]
   ensure_up "$project"; ensure_settings "$project"   # profile rules from the repo, for this run
   image_stale "$project"
   # Detached inside the container so the run outlives this shell; the sh pid marks it running.
-  docker exec -d ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} "$(container "$project")" sh -c '
+  docker exec -d ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" "$(container "$project")" sh -c '
     t="$1"; w="$2"; s="$3"; shift 3
     echo $$ > "$t/pid"
     cd "$w" || { echo 127 > "$t/exit"; exit 0; }

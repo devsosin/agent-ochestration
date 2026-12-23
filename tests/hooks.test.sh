@@ -268,11 +268,15 @@ cat > "$G/bin/gh" <<'EOF'
 # gh pr view [x] … → $G/pr.json; gh issue view N -R o/r … → $G/issue-<o>-<r>-N.json; $G/fail makes every call fail.
 [ ! -f "$G/fail" ] || { echo "HTTP 401 token ghp_should_not_show" >&2; exit 1; }
 echo "$*" >> "$G/calls"
-case "$1 $2" in "pr view") cat "$G/pr.json" ;; "issue view") cat "$G/issue-$(echo "$5" | tr / -)-$3.json" ;; *) exit 1 ;; esac
+case "$1 $2" in "pr view") cat "$G/pr.json" ;; "issue view") r=acme/web; [ "$4" != -R ] || r="$5"; cat "$G/issue-$(echo "$r" | tr / -)-$3.json" ;; *) exit 1 ;; esac
 EOF
 chmod +x "$G/bin/gh"; export G
 yn() { if printf '%s\n' "$1" | grep -qF -- "$2"; then echo yes; else echo no; fi; }
 prc() { jq -nc --arg c "$1" --arg d "${2:-$G/w}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' | PATH="$G/bin:$PATH" "$H/pr-check" pre 2>&1 && echo allow || echo deny; }
+# The task's issue: acme/web#50. #51 is a pull request.
+echo '{"url":"https://github.com/acme/web/issues/50","updatedAt":"2026-12-23T01:00:00Z","state":"OPEN","body":""}' > "$G/issue-acme-web-50.json"
+echo '{"url":"https://github.com/acme/web/pull/51","updatedAt":"2026-12-23T01:00:00Z"}' > "$G/issue-acme-web-51.json"
+export AGENT_HUB_TASK_ISSUES='#50'
 prv() { check "pr: $1" "$2" "$(prc "$3" "${4:-}" | tail -1)"; }
 prv "--body with Closes"            allow 'gh pr create --title t --body "Closes #12"'
 prv "--body= and other repo"        allow "gh pr create -t t --body='Refs acme/api#7'"
@@ -335,6 +339,20 @@ EOF"
 prv "other gh commands"             allow 'gh pr view 3; gh pr list; gh issue create -t x -b y; gh pr merge 3'
 check "pr: jq failing passes" allow "$(mkdir -p "$G/nojq"; printf '#!/bin/sh\nexit 1\n' > "$G/nojq/jq"; chmod +x "$G/nojq/jq"
   jq -nc '{tool_name: "Bash", tool_input: {command: "gh pr create --fill"}}' | PATH="$G/nojq:$PATH" "$H/pr-check" pre && echo allow || echo deny)"
+
+check "pr: task without an issue passes" allow "$(AGENT_HUB_TASK_ISSUES="" prc 'gh pr create --fill')"
+check "pr: only a pull request was named, passes" allow "$(AGENT_HUB_TASK_ISSUES="#51" prc 'gh pr create -t t -b x')"
+check "pr: issue in another repo counts" deny "$(AGENT_HUB_TASK_ISSUES="#51 acme/web#50" prc 'gh pr create -t t -b x' | tail -1)"
+check "pr: gh failing passes" allow "$(touch "$G/fail"; prc 'gh pr create -t t -b x'; rm "$G/fail")"
+stp() { jq -nc --arg d "$G/w" --argjson a "${2:-false}" '{cwd: $d, stop_hook_active: $a}' | AGENT_HUB_TASK_START="$1" PATH="$G/bin:$PATH" "$H/pr-check" stop; }
+o="$(stp 1800000000)"   # the run started after the issue's last update
+check "issue stop: untouched issue blocks" block "$(printf '%s' "$o" | jq -r .decision)"
+check "issue stop: names it" yes "$(yn "$o" 'acme/web#50')"
+check "issue stop: second stop passes" "" "$(stp 1800000000 true)"
+check "issue stop: updated during the run passes" "" "$(stp 1700000000)"
+check "issue stop: task without an issue passes" "" "$(AGENT_HUB_TASK_ISSUES="" stp 1800000000)"
+check "issue stop: a pull request is not an issue" "" "$(AGENT_HUB_TASK_ISSUES="#51" stp 1800000000)"
+check "issue stop: gh failing passes" "" "$(touch "$G/fail"; stp 1800000000 2>&1; rm "$G/fail")"
 
 prp() { # prp <command> [tool_response JSON]: the context pr-check post adds
   jq -nc --arg c "$1" --arg d "$G/w" --argjson r "${2:-{\"stdout\":\"https://github.com/acme/web/pull/8\"\}}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d, tool_response: $r}' \

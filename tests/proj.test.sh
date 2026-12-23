@@ -345,6 +345,13 @@ check "sync: unreachable origin only warns" "could not fetch" "$( (task_workdir 
 check "sync: unreachable origin still starts the task" "develop" "$(task_workdir "$r" s4 1 2>/dev/null && echo "$BASE")"
 rm -rf "$o"
 
+# Issues named in a task's prompts (image/hooks/pr-check acts on them).
+td="$(mktemp -d)"
+printf '## 2026-12-23\nFix #12 and (acme/api#7), see https://github.com/acme/web/issues/9#issuecomment-1. #12 again, color #fff, a&#39;b, x#3\n' > "$td/prompts.log"
+check "task issues: forms, once each" "#12 acme/api#7 acme/web#9" "$(task_issues "$td")"
+echo 'rename the helper' > "$td/prompts.log"; check "task issues: none" "" "$(task_issues "$td")"
+rm -rf "$td"
+
 # transcript.md is built from Claude Code's session files ($HUB/sessions/<project>/, bind-mounted .claude/projects).
 td="$AGENT_HUB_HOME/tasks/demo/tr1"; mkdir -p "$td"; printf 'PROJECT=demo\n' > "$td/meta"
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"S1"}' '{"type":"system","subtype":"init","session_id":"S1"}' > "$td/log.jsonl"
