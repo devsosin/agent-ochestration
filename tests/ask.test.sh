@@ -150,4 +150,17 @@ check "usage: codex reset time"    4000000000 "$(printf '%s' "$cx" | jq -r '.win
 rm "$HOME/.codex/auth.json"
 check "usage: codex without login" "not logged in" "$("$U" codex 2>/dev/null | jq -r .error)"
 
+# image/relay against a fake curl (no server).
+sed "s#/run/secrets/relay_token#$t/relay_token#" "$root/image/relay" > "$t/bin/relay"
+printf '#!/bin/bash\ncat > "$STDIN"; printf "%%s\\n" "$@" > "$ARGS"; echo body; exit "${FAKE_RC:-0}"\n' > "$t/bin/curl"; chmod +x "$t/bin/relay" "$t/bin/curl"
+check "relay: off without a key" 3 "$(RELAY_URL=https://relay.test relay >/dev/null 2>&1; echo $?)"
+printf 'ro-key-0123456789' > "$t/relay_token"; export RELAY_URL=https://relay.test
+check "relay: guide by default" "body https://relay.test/api/v1/guide" "$(relay) $(tail -1 "$ARGS")"
+check "relay: key only on stdin" "Authorization: Bearer ro-key-0123456789" "$(cat "$STDIN")"; hasnt "relay: key not in arguments" ro-key "$ARGS"
+check "relay: document" "https://relay.test/api/v1/items/living%2Frules" "$(relay living/rules >/dev/null; tail -1 "$ARGS")"
+check "relay: query values are encoded by curl, only GET" "--data-urlencode|q=기준 a&b|--data-urlencode|n=5|https://relay.test/api/v1/search" "$(relay /api/v1/search 'q=기준 a&b' n=5 >/dev/null; tail -5 "$ARGS" | tr '\n' '|' | sed 's/|$//')"
+has "relay: sent as GET" -G "$ARGS"
+check "relay: other addresses are refused" 64 "$(relay https://evil.test/x >/dev/null 2>&1; echo $?)"
+check "relay: errors keep the exit code" 22 "$(FAKE_RC=22 relay a/b >/dev/null; echo $?)"
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

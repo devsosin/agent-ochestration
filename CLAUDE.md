@@ -16,6 +16,7 @@ mac-agent/
 │   ├── agent-run            # loads token secrets, then execs claude with mcp.json
 │   ├── ask-codex            # headless Codex CLI (read-only analysis, --write, --image; --task runs proj task --codex)
 │   ├── heavy, shim          # machine-wide queue for builds and tests; shim = cargo and pnpm on PATH
+│   ├── relay                # reads Relay with the project's read-only key (proj relay)
 │   ├── agent-usage          # Codex plan limits without a model call (proj usage --refresh)
 │   ├── codex-requirements.toml  # Codex system config: managed guard hook
 │   ├── plugin-dirs          # harness + local-source plugins → agent-run --plugin-dir (no plugin cache)
@@ -59,6 +60,7 @@ Runtime state lives outside the repo (never commit it):
 | `~/workspace/refs/<repo>/` | reference repo clones (`proj ref`), pulled on the host before each task run; mounted read-only at `/refs/<repo>` only in projects listing them (`REFS` in `<name>.env`, compose override `<name>.refs.yml`) |
 | `~/.agent-hub/knowledge/` | knowledge MCP server config `mcp.config.json` (written by `proj`, token hashes only), `github.token` (server's propose token), `db/` (ETL output, index) |
 | `~/.agent-hub/projects/<name>.knowledge.token` | that project's knowledge token (compose secret; empty while off) |
+| `~/.agent-hub/projects/<name>.relay.token` | that project's read-only Relay key (compose secret; empty while off) |
 | `~/workspace/harness/` (`HARNESS_DIR`) | harness plugin source (`devsosin/harness`), mounted read-only, pulled before each task, loaded with `agent-run --plugin-dir` (no plugin cache) |
 
 ## 2. Sources of truth

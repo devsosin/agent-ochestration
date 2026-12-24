@@ -64,6 +64,7 @@ Before the first task in a project in this conversation, read its `HUB.md` (belo
 
 - Propose with `POST /changes`; read how in `GET /api/v1/guide` first. The reminders show the address and the key file. Use the key only as `curl -H @<file>`; never open, print or copy that file.
 - A proposal is not saved: tell the user it waits for approval in the inbox. Do not put it in `HUB.md` as a rule meanwhile, and when moving a line from `HUB.md`, delete it there only after the approval.
+- Agents of the projects `proj relay` lists can read Relay themselves: name the document in the prompt instead of copying it. They cannot propose; when a report says a document is wrong or missing, you decide whether to propose it.
 - An approved change reaches you within about 5 minutes and is shown once. `OLD COPY` = the server did not answer: use it, and mention its date if the work depends on it. "Could not be read" or 404 = you do not know those rules: tell the user.
 
 1. **Project**: match name or alias in `proj ls`, or the project discussed last. Ask one short question if none or several match. A repo that is not registered: find it with `gh repo list`, then `proj new --repo`; it opens the folder if one exists, so use the project name it prints.

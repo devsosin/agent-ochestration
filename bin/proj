@@ -10,6 +10,7 @@ WORKSPACE_ROOT="${WORKSPACE_ROOT:-$HOME/workspace}"
 HARNESS_DIR="${HARNESS_DIR:-$WORKSPACE_ROOT/harness}"
 REFS_DIR="$WORKSPACE_ROOT/refs"            # reference repo clones (proj ref), mounted read-only at /refs/<repo>
 KNOWLEDGE_REPO="${KNOWLEDGE_REPO:-}"       # owner/repo of the knowledge hub (proj knowledge)
+RELAY_URL="${RELAY_URL:-}"; RELAY_URL="${RELAY_URL%/}"   # Relay server: hub/hooks/hub-notes, proj relay
 KNOWLEDGE_DIR="$HUB/knowledge"             # server config, its GitHub token, db/ (ETL output, index)
 KNOWLEDGE_CTR=knowledge-mcp
 KNOWLEDGE_IMAGE=agent-hub:knowledge-mcp
@@ -83,10 +84,13 @@ dc() { # dc <name> <compose args...>
   # The knowledge secret must exist even while knowledge is off (empty token).
   export KNOWLEDGE_TOKEN_FILE; KNOWLEDGE_TOKEN_FILE="$(knowledge_token_file "$name")"
   ( umask 077; [ -f "$KNOWLEDGE_TOKEN_FILE" ] || : > "$KNOWLEDGE_TOKEN_FILE" )
+  # Same for the Relay key; a project without one does not get the address either.
+  local rurl="" rkey; rkey="$(relay_token_file "$name")"
+  ( umask 077; [ -f "$rkey" ] || : > "$rkey" ); [ ! -s "$rkey" ] || rurl="$RELAY_URL"
   # The knowledge server holds an endpoint on the project network, which would keep compose from removing it.
   case " $* " in *" down "*) ! knowledge_running || docker network disconnect "$(compose_name "$name")_default" "$KNOWLEDGE_CTR" >/dev/null 2>&1 || true ;; esac
   # Shell env beats --env-file, so projects made before these variables existed get them too.
-  MANAGED_SETTINGS="$(settings_file "$name")" PLUGINS_DIR="$PLUGINS_DIR" \
+  MANAGED_SETTINGS="$(settings_file "$name")" PLUGINS_DIR="$PLUGINS_DIR" RELAY_URL="$rurl" RELAY_TOKEN_FILE="$rkey" \
     docker compose -p "$(compose_name "$name")" --env-file "$(env_file "$name")" -f "$COMPOSE_FILE" ${refs:+-f "$refs"} "$@" || rc=$?
   # A recreated project network loses the knowledge server; join it again.
   case " $* " in *" up "*) [ "$rc" != 0 ] || knowledge_attach "$name" ;; esac
@@ -744,6 +748,52 @@ ref_update() { # ref_update [repo]: pulls one clone or all of them
   return "$bad"
 }
 
+# --- Relay for project agents (proj relay) -------------------------------------
+# A read-only key per project (a compose secret) that image/relay uses; the server refuses writes. The hub has its own.
+
+relay_token_file() { printf '%s/projects/%s.relay.token' "$HUB" "$1"; }
+relay_note() { # relay_note <project>: what its agents are told, nothing while off
+  [ -s "$(relay_token_file "$1")" ] || return 0
+  printf '%s' " Relay holds the rules and knowledge the user approved for this project. When you need one that the repository and the task do not give, look it up with \`relay\` (read-only; without arguments it explains how to search; \`relay <space>/<document>\` reads one). Do not collect suggestions for Relay: only when a document there is wrong or a missing rule cost you real work, say so in one line of the report."
+}
+relay_check() { # relay_check <key>: the server's status code for it (000 = no answer)
+  printf 'Authorization: Bearer %s\n' "$1" | curl -q -s -m 10 --proto =https -o /dev/null -w '%{http_code}' -H @- "$RELAY_URL/api/v1/guide" 2>/dev/null || true
+}
+cmd_relay() { # proj relay | <name>... on|off
+  local op="" n names="" key="" code f
+  if [ $# = 0 ]; then
+    for f in "$HUB"/projects/*.relay.token; do [ ! -s "$f" ] || basename "$f" .relay.token; done; return
+  fi
+  for n in "$@"; do [ -z "$op" ] || names="$names $op"; op="$n"; done
+  case "$op" in on|off) ;; *) names="" ;; esac
+  [ -n "$names" ] || die "usage: proj relay | proj relay <name>... on|off"
+  for n in $names; do
+    require_project "$n"
+    [ -z "$(running_tasks "$n")" ] || die "$n has running tasks; try again when they are done"
+  done
+  if [ "$op" = on ]; then
+    [ -n "$RELAY_URL" ] || die "RELAY_URL is not set in $(tilde "$HUB/config")"
+    [ -t 0 ] || [ -n "${RELAY_TEST_STDIN:-}" ] || die "run this in a terminal: it reads the key without echoing it"
+    read -rsp "Read-only Relay key for$names: " key || true; echo
+    key="$(printf '%s' "$key" | sed -E 's/^[Aa]uthorization: *//; s/^[Bb]earer +//' | tr -d '[:space:]')"
+    [ -n "$key" ] || die "empty key"
+    # The hub's key may propose changes; it must not reach a container.
+    [ ! -r "${RELAY_AUTH_FILE:-}" ] || case "$(cat "$RELAY_AUTH_FILE")" in *"$key"*) die "that is the hub's key; use the read-only one" ;; esac
+    code="$(relay_check "$key")"
+    case "$code" in
+      200) ;;
+      401|403) die "Relay refused the key (HTTP $code); nothing stored" ;;
+      *) echo "proj: warning: could not check the key (HTTP ${code:-000}); stored anyway" >&2 ;;
+    esac
+  fi
+  for n in $names; do
+    f="$(relay_token_file "$n")"
+    ( umask 077; [ -f "$f" ] || : > "$f" ); printf '%s' "$key" > "$f"   # in place: the file is mounted
+    dc "$n" up -d >/dev/null
+    echo "$n: relay $op"; [ "$op" = off ] || image_stale "$n"
+  done
+}
+
 # --- knowledge MCP (proj knowledge) -------------------------------------------
 # One server container (compose/knowledge.yml) reads the knowledge repo, cloned like a reference repo into $REFS_DIR and
 # pulled on the host; the server re-indexes by itself when the files change. It joins only the networks of projects with
@@ -963,7 +1013,7 @@ $unsaved"
   rm_started "$name"
   dc "$name" down -v
   local had_knowledge; had_knowledge="$(project_var "$name" KNOWLEDGE)"
-  rm -f "$(env_file "$name")" "$(settings_file "$name")" "$(refs_file "$name")" "$(knowledge_token_file "$name")"
+  rm -f "$(env_file "$name")" "$(settings_file "$name")" "$(refs_file "$name")" "$(knowledge_token_file "$name")" "$(relay_token_file "$name")"
   # Its token leaves the knowledge server's config too.
   if [ -n "$had_knowledge" ]; then knowledge_config; ! knowledge_running || docker restart "$KNOWLEDGE_CTR" >/dev/null || true; fi
   if [ "$purge" = 1 ]; then
@@ -1621,6 +1671,7 @@ launch() { # launch <task dir> [session id to resume]
   sys="$sys Run subagents in the foreground and wait for them: never end your turn while a background subagent runs (ending the task stops it and leaves its worktree uncommitted). Before you finish, remove what this task created outside the commit: scratch containers, temp files, caches it made in odd places. Keep what later tasks reuse: target/, node_modules and .pnpm-store at the project root (never commit them). Name temp files with the task id or use mktemp, never a fixed /tmp name (parallel tasks share /tmp)."
   sys="$sys Builds and tests of all projects on this machine take turns: cargo and pnpm wait by themselves, put \`heavy\` in front of other heavy commands (docker build, cargo or tests inside another container). Give such commands a long timeout (up to 3600000 ms); a wait is normal, never stop or repeat a waiting command."
   sys="$sys Helper on your PATH, for work you can hand off (see --help): ask-codex (read-only analysis; --write for one scoped change; --image <file> for a GPT image). --write runs do not commit: review its diff and commit yourself. Give them a narrow scope and ask for a short structured answer; never use them to review whole diffs."
+  sys="$sys$(relay_note "$project")"
   sys="$sys Do not push or open pull requests unless the task asks. End with a short report: what changed, how you verified it, open questions. In the report, give file paths relative to the working directory, never absolute."
   rm -f "$d/exit" "$d/pid"
   echo "ACCOUNT=$(project_var "$project" ACCOUNT)" >> "$d/meta"   # usage is tracked per account
@@ -1654,6 +1705,7 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
     fi
     is_repo "$workdir" || sys="$sys This is a multi-repo workspace: each subfolder with its own .git is a separate repository. Commit in the repository you changed, on a new branch, never on its default branch."
     sys="$sys Do not merge, push, open pull requests, or read .env files. Run the project's checks for what you changed. Builds and tests of all projects take turns: cargo and pnpm may wait a long time, so give them a long timeout and never stop or repeat a waiting command. Remove what this task created outside the commit (temp files; keep target/, node_modules and .pnpm-store). End with a short report: what changed, how you verified it, open questions; file paths relative to the working directory."
+    sys="$sys$(relay_note "$project")"
     printf '%s\n\nTask:\n%s\n' "$sys" "$(cat "$d/prompt.txt")" > "$d/codex-prompt.txt"
   else
     cp "$d/prompt.txt" "$d/codex-prompt.txt"
@@ -1950,7 +2002,7 @@ TRANSCRIPT_JQ='
 secret_values() { # secret_values <project>: the values its container knows as secrets, one per line, for redaction only (never print)
   local a f; a="$HUB/accounts/$(project_var "$1" ACCOUNT 2>/dev/null || true)"
   # echo: a token file may end without a newline, and two values on one line would match nothing.
-  for f in "$a/claude.token" "$a/gh.token" "$(knowledge_token_file "$1")"; do cat "$f" 2>/dev/null || true; echo; done
+  for f in "$a/claude.token" "$a/gh.token" "$(knowledge_token_file "$1")" "$(relay_token_file "$1")"; do cat "$f" 2>/dev/null || true; echo; done
   sed -nE 's/^(export )?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL)[A-Za-z0-9_]*=//p' "$a/git.env" 2>/dev/null \
     | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/" || true
   jq -r '.env // {} | to_entries[] | select(.key | test("TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL"; "i")) | .value | strings' "$(settings_file "$1")" 2>/dev/null || true
@@ -2271,6 +2323,7 @@ Project settings
   proj ref add <name> <owner/repo|URL> | rm <name> <repo>   mount one read-only at /refs/<repo>
   proj knowledge <name> on [--max internal|confidential] [--propose] | off | rotate   a project's access
   proj knowledge build|up|down|status|update|github-token   the knowledge MCP server
+  proj relay [<name>... on|off]               read-only Relay access for its agents (on: terminal, user only)
   proj actions <name> [--repo <folder>]       Actions variable/secret names: read by workflows vs registered
 
 Accounts and usage
@@ -2349,7 +2402,7 @@ main() {
   case "${1:-}" in -h|--help) [ "$cmd" = help ] || { usage "$cmd"; return; } ;; esac
   helpers_migrate
   case "$cmd" in
-    build|account|helper|new|add|image|alias|model|usage|idle|ls|up|down|rm|shell|task|reply|status|wait|logs|transcript|diff|close|clean|hub|plugin|profile|ref|knowledge|actions|ask) "cmd_$cmd" "$@" ;;
+    build|account|helper|new|add|image|alias|model|usage|idle|ls|up|down|rm|shell|task|reply|status|wait|logs|transcript|diff|close|clean|hub|plugin|profile|ref|knowledge|relay|actions|ask) "cmd_$cmd" "$@" ;;
     help|-h|--help) usage "${1:-}" ;;
     *) usage >&2; exit 1 ;;
   esac

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Reads Relay (rules and knowledge the user approved) with the project's read-only key (proj relay <name> on).
+#   relay                              the server's guide: how to list and search
+#   relay <space>/<document>           one document
+#   relay /api/v1/<path> [name=value]  anything the guide names; values are encoded
+# GET only. The key goes to curl on stdin, so it is in no argument list.
+case "${1:-}" in -h|--help) sed -n '2,6s/^# \{0,1\}//p' "$0"; exit ;; esac
+key="$(cat /run/secrets/relay_token 2>/dev/null)"
+[ -n "$key" ] && [ -n "${RELAY_URL:-}" ] || { echo "relay: not on for this project" >&2; exit 3; }
+path="${1:-/api/v1/guide}"; [ $# = 0 ] || shift
+case "$path" in
+  /api/v1/*) ;;
+  /*|*://*) echo "relay: a path starts with /api/v1/ (relay --help)" >&2; exit 64 ;;
+  *) path="/api/v1/items/$(jq -rn --arg d "$path" '$d | @uri')" ;;
+esac
+n=$#; while [ "$n" -gt 0 ]; do set -- "$@" --data-urlencode "$1"; shift; n=$((n - 1)); done
+printf 'Authorization: Bearer %s\n' "$key" | curl -q -sS --fail-with-body -m 20 --proto =https -G -H @- "$@" "${RELAY_URL%/}$path"
