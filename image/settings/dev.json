@@ -22,7 +22,7 @@
         "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/pr-check stop", "timeout": 40 }]
       },
       {
-        "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/rust-check stop", "timeout": 900 }]
+        "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/rust-check stop", "timeout": 1800 }]
       }
     ]
   }

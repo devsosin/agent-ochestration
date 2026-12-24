@@ -26,7 +26,7 @@ if [ "$mode" = recent ]; then
 fi
 log="log/$(date +%Y-%m).md"
 newer=""; [ -f "$top/$log" ] && newer="-newer $top/$log"
-changed="$(find "$top" \( -name .git -o -name node_modules -o -name target -o -name .worktrees -o -path "$top/.claude/worktrees" \
+changed="$(find "$top" \( -name .git -o -name node_modules -o -name target -o -name .worktrees -o -name .pnpm-store -o -path "$top/.claude/worktrees" \
   -o -path "$top/log" \) -prune -o -type f -mmin -60 $newer -print 2>/dev/null | head -1)"
 [ -n "$changed" ] || exit 0
 

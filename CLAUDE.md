@@ -15,6 +15,7 @@ mac-agent/
 │   ├── hooks/               # guard (.env, folder, settings, secrets, merge gate), secrets (denies printing tokens, redacts tool output and log.jsonl), pr-check (dev, tasks given an issue: link in the PR, issue updated before the end), cli-guard (Codex calls → guard), worklog → /usr/local/lib/agent-hub/hooks
 │   ├── agent-run            # loads token secrets, then execs claude with mcp.json
 │   ├── ask-codex            # headless Codex CLI (read-only analysis, --write, --image; --task runs proj task --codex)
+│   ├── heavy, shim          # machine-wide queue for builds and tests; shim = cargo and pnpm on PATH
 │   ├── agent-usage          # Codex plan limits without a model call (proj usage --refresh)
 │   ├── codex-requirements.toml  # Codex system config: managed guard hook
 │   ├── plugin-dirs          # harness + local-source plugins → agent-run --plugin-dir (no plugin cache)
@@ -29,6 +30,7 @@ mac-agent/
 ├── tests/proj.test.sh       # unit checks for bin/proj helpers
 ├── tests/hooks.test.sh      # agent hooks against fake hook input
 ├── tests/hub.test.sh        # hub agent hook (hub-notes)
+├── tests/heavy.test.sh      # build queue and cargo/pnpm shim
 ├── tests/ask.test.sh        # ask-codex / proj ask against a fake codex
 ├── tests/dockerproxy_test.py  # proxy rules against a fake daemon
 └── docs/                    # Korean, compact: architecture, decisions, accounts, proj, setup-macmini, cli-auth-setup
@@ -38,7 +40,7 @@ Runtime state lives outside the repo (never commit it):
 
 | Path (host) | Contents |
 |---|---|
-| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `DEFAULT_ACCOUNT`, `MAX_TASKS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
+| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `DEFAULT_ACCOUNT`, `MAX_TASKS`, `HEAVY_SLOTS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
 | `~/.agent-hub/accounts/<alias>/` | `claude.token`, `gh.token`, `git.env` — secrets, mode 700/600; `helpers` — the Codex helper account it uses (`codex=<name>`, `proj helper use`) |
 | `~/.agent-hub/helpers/codex/<name>/` | helper accounts: one ChatGPT OAuth login each (`proj helper login`), listed apart from Claude accounts, mounted writable at `~/.codex` in projects whose Claude account links it (shared by mounting, never copied); `helpers/none/<project>/` for projects without one |
 | `~/.agent-hub/projects/<name>.env` | compose variables for one project |
@@ -72,7 +74,7 @@ Runtime state lives outside the repo (never commit it):
 - Project containers never get the Docker socket, host `~/.ssh`, or the hub's Claude login — whoever holds the socket controls every bind-mountable path under `/Users`. They use host Docker only through their own `docker` proxy service (`dockerproxy/server.py`), which limits them to objects labelled `agent-hub.project=<name>` and bind mounts inside the project dir. Widen its rules only with the user's agreement; never label the `agent` or `docker` services, and never let a project write `agent-hub:*` images.
 - Mount the project dir at the same absolute path in the container — git worktrees store absolute paths, and the host (VS Code, hub) must open worktrees the container created.
 - `bin/proj` must run on macOS `/bin/bash` 3.2: no `${x,,}`, associative arrays, `mapfile`.
-- `proj rm` removes the project's containers, its Claude config volume, and the containers/networks/volumes labelled `agent-hub.project=<name>` (user decision: projects keep their compose/seed so these can be re-created). Never delete a project directory (except `--purge` checks), unlabelled volumes, or the shared `cargo-*` volumes from code.
+- `proj rm` removes the project's containers, its Claude config volume, and the containers/networks/volumes labelled `agent-hub.project=<name>` (user decision: projects keep their compose/seed so these can be re-created). Never delete a project directory (except `--purge` checks), unlabelled volumes, or the shared `cargo-*` and `agent-hub-slots` volumes from code.
 - No unscoped `docker system prune` / `volume prune` — it deletes other projects' data. Clean up per compose project (`harness:cleanup`).
 - Secrets: never print token values or write them to logs, commits, or chat. Read them only from `/run/secrets` inside containers.
 
@@ -82,6 +84,7 @@ Runtime state lives outside the repo (never commit it):
 bash tests/proj.test.sh                 # helper unit checks
 bash tests/hooks.test.sh                # agent hooks (guard, worklog)
 bash tests/hub.test.sh                  # hub agent hook (hub-notes)
+bash tests/heavy.test.sh                # build queue, cargo/pnpm shim (queue part needs flock)
 bash tests/ask.test.sh                  # ask-codex / proj ask (fake codex)
 python3 tests/dockerproxy_test.py       # Docker proxy rules (fake daemon)
 bin/proj build                          # builds agent-hub:base, web, rust, rust-web, dockerproxy

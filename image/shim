@@ -1,0 +1,58 @@
+#!/bin/sh
+# cargo and pnpm on the agent's PATH (links in shims/): builds and tests wait for their turn (heavy), everything else runs
+# as it is. rust-analyzer and other tools (--message-format) are not queued: nobody waits for them.
+name="$(basename "$0")"; here="$(cd "$(dirname "$0")" && pwd)"
+real=""
+IFS=:; for d in $PATH; do
+  [ "$d" != "$here" ] && [ -x "$d/$name" ] && [ ! -d "$d/$name" ] || continue
+  real="$d/$name"; break
+done; unset IFS
+if [ -z "$real" ]; then
+  case "$name" in
+    cargo) real="${CARGO_HOME:-/usr/local/cargo}/bin/cargo" ;;   # a login shell resets PATH
+    pnpm) # the version in package.json (packageManager), downloaded once
+      export COREPACK_ENABLE_DOWNLOAD_PROMPT=0; real=corepack; set -- pnpm "$@" ;;
+  esac
+fi
+
+lane=""
+classify() { # classify <args...>: sets lane to full, narrow or nothing
+  sub=""; first=""; one=""; words=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --) break ;;
+      --message-format*|--watch|--ui) return ;;
+      -p|--package) one=1; [ $# -lt 2 ] || shift ;;
+      -p?*|--package=*) one=1 ;;
+      --changed) one=1 ;;
+      -h|--help|-V|--version|--list) return ;;
+      -C|--dir|-F|--filter|--config|-Z|--color|--manifest-path|--target-dir|--project|--features|--test|--bin|--example|-j|--jobs|--target|--profile|-t|--workers|--maxWorkers)
+        [ $# -lt 2 ] || shift ;;
+      -*|+*) ;;
+      run|exec|x) [ -n "$sub" ] || [ "$name" = cargo ] || { shift; continue; }; [ -n "$sub" ] && words=$((words + 1)) || sub="$1" ;;
+      *) if [ -z "$sub" ]; then sub="$1"; else words=$((words + 1)); [ "$words" != 1 ] || first="$1"; fi ;;
+    esac
+    shift
+  done
+  if [ "$name" = cargo ]; then
+    case "$sub" in
+      check|c) lane=narrow ;;
+      build|b|clippy|test|t|bench|doc|nextest|llvm-cov|install) lane=full ;;
+      sqlx) [ "$first" != prepare ] || lane=full ;;
+    esac
+    [ -z "$lane" ] || [ -z "$one" ] || lane=narrow
+  else
+    case "$sub" in
+      test|t|tst|build|e2e|test:*|build:*|e2e:*) lane=full; [ "$words" = 0 ] || one=1 ;;
+      vitest) lane=full; case "$first" in ''|run) [ "$words" -lt 2 ] || one=1 ;; watch|dev) lane="" ;; *) one=1 ;; esac ;;
+      playwright) [ "$first" != test ] || { lane=full; [ "$words" -lt 2 ] || one=1; } ;;
+    esac
+    [ -z "$lane" ] || [ -z "$one" ] || lane=narrow
+  fi
+}
+if [ "$real" = corepack ]; then shift; classify "$@"; set -- pnpm "$@"; else classify "$@"; fi
+case "$lane" in
+  full) exec "${HEAVY_BIN:-heavy}" "$real" "$@" ;;
+  narrow) exec "${HEAVY_BIN:-heavy}" --narrow "$real" "$@" ;;
+  *) exec "$real" "$@" ;;
+esac

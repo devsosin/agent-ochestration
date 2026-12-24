@@ -33,6 +33,7 @@ services:
       - ${SESSIONS_DIR:?}:/home/node/.claude/projects  # session transcripts, readable on the host (bin/proj sets it)
       - cargo-registry:/usr/local/cargo/registry
       - cargo-git:/usr/local/cargo/git
+      - agent-hub-slots:/var/agent-hub/slots  # turn-taking of builds and tests across projects (image/heavy); lock files only
     mem_limit: ${MEM_LIMIT:-6g}
 
   # Docker API proxy (dockerproxy/server.py): holds the host socket, lets the agent use only this project's
@@ -55,6 +56,7 @@ volumes:
   # Re-downloadable caches shared by all projects; bin/proj creates them.
   cargo-registry: { external: true }
   cargo-git: { external: true }
+  agent-hub-slots: { external: true }
 
 secrets:
   claude_token:
