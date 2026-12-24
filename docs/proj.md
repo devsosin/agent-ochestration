@@ -129,12 +129,26 @@
 
 | hook (`hub/hooks/hub-notes`) | 동작 |
 |---|---|
-| 사용자 메시지마다 (UserPromptSubmit) | 다음 작업에도 중요한 말이 있으면 지시하기 전에 `HUB.md`를 먼저 고치라고 알림 |
-| 지시 전 (PreToolUse, `proj task`·`reply`·`ask`) | 이 채팅에서 아직 안 봤거나 바뀐 `HUB.md`가 있으면 한 번 막고 내용을 보여 줌. 같은 명령을 다시 보내면 통과 |
-| 지시 후 (PostToolUse) | 이번 메시지에서 `HUB.md`를 안 고쳤으면 빠진 지침이 없는지 한 번 확인시킴. 파일이 4 KB를 넘으면 압축시킴 |
+| 사용자 메시지마다 (UserPromptSubmit) | 다음 작업에도 중요한 말이 있으면 지시하기 전에 `HUB.md`를 먼저 고치라고 알림. `relay:` 줄이 있는 프로젝트는 오래 쓸 기준·지식은 Relay에 제안하고 현재 상태만 `HUB.md`에 쓰게 함 |
+| 지시 전 (PreToolUse, `proj task`·`reply`·`ask`) | 이 채팅에서 아직 안 봤거나 바뀐 `HUB.md`나 Relay 문서가 있으면 한 번 막고 내용을 함께 보여 줌. 같은 명령을 다시 보내면 통과 |
+| 지시 후 (PostToolUse) | 이번 메시지에서 `HUB.md`를 안 고쳤으면 빠진 지침이 없는지 한 번 확인시킴(`relay:` 줄이 있으면 Relay에 제안할 것이 없는지). 파일이 4 KB를 넘으면 압축시킴 |
 | 새 채팅·재개·컨텍스트 압축 (SessionStart) | 본 기록을 지워 다시 보여 줌 |
 
 막는 것은 "안 보고 지시하기"뿐이다. 기록은 알림이라 허브가 판단한다. 허브 설정은 시작할 때 읽으므로 바꾸면 `proj hub install`로 재시작한다. `proj rm --purge`는 그 프로젝트의 `HUB.md`도 지운다.
+
+#### Relay 문서
+
+일하는 기준과 지식은 Relay에 두고 `HUB.md`에는 현재 상태, 금지선 몇 줄, 읽을 문서 이름만 남길 수 있다. `HUB.md`에 `relay: <공간>/<문서>` 줄을 문서마다 하나씩 쓴다(한 줄에 쉼표로 여러 개도 가능). 이 줄이 없는 프로젝트는 서버를 부르지 않고 전과 똑같이 동작한다.
+
+| 상황 | 동작 |
+|---|---|
+| 지시 전 | `GET <RELAY_URL>/api/v1/items/<공간>%2F<문서>`로 가져와 `HUB.md` 아래에 보여 줌. 문서마다 3초 제한, 여러 문서는 동시에 |
+| 5분 안에 받은 사본이 있음 | 서버를 부르지 않고 사본 사용. 승인한 변경은 최대 5분 뒤 반영되고 한 번 다시 보여 줌 |
+| 응답 없음·실패(401, 500 등) | 마지막 사본을 `OLD COPY received <시각>`과 이유를 붙여 보여 줌. 1~2분 뒤에 다시 시도 |
+| 실패했고 사본도 없음 | 못 읽었다고 알리고, 그 이유로는 막지 않음 |
+| 문서 없음(404) | 사본을 지우고 없다고 알림 |
+
+설정은 `~/.agent-hub/config`의 `RELAY_URL`(예: `https://relay.example.com`)과 `RELAY_AUTH_FILE`(`Authorization: …` 헤더 한 줄이 든 파일, 권한 600). 기본값은 없고, 바꾸면 재시작 없이 바로 반영된다. 키는 `curl -H @파일`로만 쓰고 출력·로그·명령 인자에 남기지 않는다. 사본은 `~/.agent-hub/hub/.relay-cache/`(지워도 다시 받음). 제안(`POST /changes`)은 허브가 직접 `curl`로 하며, `hub/settings.json`에서 허용하지 않았으므로 매번 승인 창이 뜬다.
 
 계정 전환 (한도에 걸렸을 때):
 
@@ -337,6 +351,7 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | `IDLE_HOURS` | `3` (`proj idle` 기본값) | 〃 |
 | `USAGE_STALE` | `1800` (작업 시작 시 사용량 값이 이보다 오래됐으면 먼저 짧은 요청으로 갱신, 초) | 〃 |
 | `KNOWLEDGE_REPO` | 없음 (`owner/repo`, `proj knowledge`) | `~/.agent-hub/config` |
+| `RELAY_URL`, `RELAY_AUTH_FILE` | 없음 (Relay 주소, 인증 헤더 파일 경로. "Relay 문서") | `~/.agent-hub/config` |
 | `KNOWLEDGE_DOCKERFILE` | `$WORKSPACE_ROOT/refs/<repo>/Dockerfile` | 〃 |
 | `AGENT_HUB_HOME` | `~/.agent-hub` | 환경변수 (계정 토큰이 있으므로 동기화 폴더에 두지 않는다) |
 

@@ -25,7 +25,7 @@ mac-agent/
 ├── compose/project.yml      # one compose project per registered project (proj-<name>)
 ├── compose/knowledge.yml    # knowledge MCP server (one container, joined to projects with knowledge on)
 ├── dockerproxy/           # Docker API proxy sidecar (compose service `docker`): server.py + Dockerfile, stdlib Python
-├── hub/                     # main agent: CLAUDE.md (its operating guide, linked into ~/.agent-hub/hub) + settings.json (permissions, hooks) + hooks/hub-notes (shows and keeps HUB.md per project)
+├── hub/                     # main agent: CLAUDE.md (its operating guide, linked into ~/.agent-hub/hub) + settings.json (permissions, hooks) + hooks/hub-notes (shows and keeps HUB.md per project, with the Relay documents it names)
 ├── tests/proj.test.sh       # unit checks for bin/proj helpers
 ├── tests/hooks.test.sh      # agent hooks against fake hook input
 ├── tests/hub.test.sh        # hub agent hook (hub-notes)
@@ -38,7 +38,7 @@ Runtime state lives outside the repo (never commit it):
 
 | Path (host) | Contents |
 |---|---|
-| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `DEFAULT_ACCOUNT`, `MAX_TASKS` |
+| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `DEFAULT_ACCOUNT`, `MAX_TASKS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
 | `~/.agent-hub/accounts/<alias>/` | `claude.token`, `gh.token`, `git.env` — secrets, mode 700/600; `helpers` — the Codex helper account it uses (`codex=<name>`, `proj helper use`) |
 | `~/.agent-hub/helpers/codex/<name>/` | helper accounts: one ChatGPT OAuth login each (`proj helper login`), listed apart from Claude accounts, mounted writable at `~/.codex` in projects whose Claude account links it (shared by mounting, never copied); `helpers/none/<project>/` for projects without one |
 | `~/.agent-hub/projects/<name>.env` | compose variables for one project |
@@ -51,7 +51,7 @@ Runtime state lives outside the repo (never commit it):
 | `~/.agent-hub/idle.log` | `proj idle` runs from launchd (`com.agent-hub.idle`) |
 | `~/.agent-hub/hub-settings.json` | `hub/settings.json` with paths rewritten for `WORKSPACE_ROOT`/`AGENT_HUB_HOME` (`proj hub run`) |
 | `~/.agent-hub/hub/` | hub working dir (`CLAUDE.md` symlink, `hub.log`); launchd: `~/Library/LaunchAgents/com.agent-hub.hub.plist` |
-| `~/.agent-hub/hub/projects/<name>/HUB.md` | what the hub needs to direct that project today (current state, what the user stressed, needed facts; no history), written by the hub (not in the checkout: an uncommitted file there blocks `proj task`); `hub/.notes-state/` holds which chat has seen which version |
+| `~/.agent-hub/hub/projects/<name>/HUB.md` | what the hub needs to direct that project today (current state, what the user stressed, needed facts; no history), written by the hub (not in the checkout: an uncommitted file there blocks `proj task`); `hub/.notes-state/` holds which chat has seen which version, `hub/.relay-cache/` the last copies of Relay documents named by `relay:` lines |
 | `~/.claude-<alias>/` | host Claude config per account (full login, used by the hub) |
 | `~/workspace/<name>/` (`WORKSPACE_ROOT`) | project checkout (tasks run here on `agent/<id>`); `--worktree` tasks in `.worktrees/<id>/` |
 | `~/workspace/refs/<repo>/` | reference repo clones (`proj ref`), pulled on the host before each task run; mounted read-only at `/refs/<repo>` only in projects listing them (`REFS` in `<name>.env`, compose override `<name>.refs.yml`) |

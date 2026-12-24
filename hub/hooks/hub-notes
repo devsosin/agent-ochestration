@@ -7,16 +7,23 @@
 #   hub-notes post <hub home>    PostToolUse (Bash|Edit|Write): after delegating without an update in this turn, asks whether
 #                                something is missing; after editing HUB.md, asks to compact a file over the limit.
 #   hub-notes forget <hub home>  SessionStart: a new, resumed or compacted context sees every file again.
+# A HUB.md may name Relay documents (`relay: <space>/<document>`, any number): lasting rules and knowledge the user approved
+# there. `pre` shows them below HUB.md. RELAY_URL and RELAY_AUTH_FILE (a file with the whole auth header) come from
+# <hub home>/config. The key only ever goes to curl as `-H @file`: never read it into a variable, argument or message.
 # Everything fails open: a broken hook never stops the hub.
 # Outside the project checkout on purpose: an uncommitted file there makes `proj task` refuse, and a committed one goes
 # back in time on every branch switch.
 mode="${1:-}"; hub="${2:-$HOME/.agent-hub}"
 MAX_BYTES=4000
+SHOW_BYTES=8000
+RELAY_FRESH=5   # minutes a copy is used without asking the server
+RELAY_RETRY=2   # minutes before asking again after a failure
 in="$(cat)"
 sid="$(printf '%s' "$in" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9_-')" || exit 0
 [ -n "$sid" ] || exit 0
 state="$hub/hub/.notes-state/$sid"
 notes() { printf '%s/hub/projects/%s/HUB.md' "$hub" "$1"; }
+relay="$hub/hub/.relay-cache"   # <id>.copy (line 1: when received, then the text), <id>.missing (404), <id>.failed (reason)
 context() { jq -nc --arg e "$1" --arg c "$2" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'; }
 
 # Registered projects a command delegates to, one per line: `proj task|ask <name>`, `proj reply <task id>`.
@@ -33,6 +40,52 @@ targets() {
       done
 }
 
+relay_config() { # sourced in a subshell, like bin/proj does: a broken config must not end the hook (dash would exit 2 = block)
+  RELAY_URL="$( [ ! -f "$hub/config" ] || . "$hub/config" >/dev/null 2>&1; printf '%s' "${RELAY_URL:-}")"
+  RELAY_AUTH_FILE="$( [ ! -f "$hub/config" ] || . "$hub/config" >/dev/null 2>&1; printf '%s' "${RELAY_AUTH_FILE:-}")"
+  RELAY_URL="${RELAY_URL%/}"
+}
+relay_docs() { # documents a HUB.md names, one per line; several per line may be separated by commas or spaces
+  sed -nE 's/^[[:space:]]*([-*][[:space:]]+)?[Rr]elay:[[:space:]]*//p' "$1" 2>/dev/null | tr -d '`\r' | tr ',\t ' '\n\n\n' \
+    | grep -E '^[^/]+/[^/]+$' | awk '!seen[$0]++'
+}
+relay_id() { printf '%s' "$1" | cksum | tr ' ' '-'; }
+recent() { [ -n "$(find "$1" -mmin "-$2" 2>/dev/null)" ]; }
+# The document's text from an API answer on stdin; fails when there is none. The field name is not confirmed against the
+# real API, so the usual ones are tried, only at the top or one known level down: a deeper one could be an unapproved change.
+relay_text() {
+  jq -er '[(., .item?, .data?, .document?) | objects | (.body, .content, .text, .markdown) | strings | select(. != "")] | first // empty' 2>/dev/null
+}
+relay_fetch() { # refresh the copy of one document, unless the server was asked a moment ago
+  c="$relay/$(relay_id "$1")"; tmp="$c.$$"
+  recent "$c.failed" "$RELAY_RETRY" && return
+  [ -f "$c.failed" ] || ! { recent "$c.copy" "$RELAY_FRESH" || recent "$c.missing" "$RELAY_FRESH"; } || return
+  why=""; code=""
+  if [ -z "$RELAY_URL" ] || [ -z "$RELAY_AUTH_FILE" ]; then why="RELAY_URL or RELAY_AUTH_FILE is not set in $hub/config"
+  elif [ ! -r "$RELAY_AUTH_FILE" ]; then why="the key file (RELAY_AUTH_FILE) cannot be read"
+  else
+    # -q: a ~/.curlrc must not turn on tracing or redirects. Error answers are dropped, never shown.
+    code="$(curl -q -s -m 3 --proto =https -o "$tmp" -w '%{http_code}' -H "@$RELAY_AUTH_FILE" \
+      "$RELAY_URL/api/v1/items/$(jq -rn --arg d "$1" '$d | @uri')" 2>/dev/null)"
+    case "$?:$code" in
+      0:200)
+        if { date '+%Y-%m-%d %H:%M'; relay_text < "$tmp"; } > "$tmp.new"; then mv "$tmp.new" "$c.copy" && rm -f "$c.missing" "$c.failed"
+        else why="the answer has no document text; its fields: $(jq -r '[paths | select(length < 3) | map(tostring) | join(".")] | join(" ")' "$tmp" 2>/dev/null | head -c 300)"; fi ;;
+      0:404) : > "$c.missing"; rm -f "$c.copy" "$c.failed" ;;
+      0:*) why="HTTP $code" ;;
+      28:*) why="no answer within 3 seconds" ;;
+      *) why="no connection" ;;
+    esac
+  fi
+  rm -f "$tmp" "$tmp.new"
+  [ -z "$why" ] || printf '%s\n' "$why" > "$c.failed"
+}
+# How to record something for a project whose HUB.md names Relay documents.
+relay_how() {
+  [ -n "$RELAY_URL" ] && [ -n "$RELAY_AUTH_FILE" ] || { printf '%s' "lasting rules and knowledge go to Relay, but RELAY_URL or RELAY_AUTH_FILE is not set in $hub/config: tell the user nothing was proposed, keep only the current state in HUB.md, and put what this work needs now straight into the prompt"; return; }
+  printf '%s' "lasting rules and knowledge go to Relay as a proposal to the document named there (POST /changes; read how with \`curl -sS -H @'$RELAY_AUTH_FILE' $RELAY_URL/api/v1/guide\`; never print or read the key file), and only the current state goes into HUB.md. A proposal holds only after the user approves it in the Relay inbox: until then say it is proposed, not saved, and put what this work needs now straight into the prompt"
+}
+
 case "$mode" in
   forget)
     rm -rf "$state"
@@ -40,46 +93,97 @@ case "$mode" in
 
   prompt)
     mkdir -p "$state" 2>/dev/null && : > "$state/turn"
-    context UserPromptSubmit "If the user says something here that will matter for later work on a project too, update $hub/hub/projects/<project name>/HUB.md first, then act. It holds only what is true now: rewrite or delete the line it changes, no dates or history (see \"HUB.md\" in your guide). Do not mention this unless you wrote something." ;;
+    relay_config
+    split=""; [ -z "$RELAY_URL" ] || split=" Exception, projects whose HUB.md has a \`relay:\` line: $(relay_how)."
+    context UserPromptSubmit "If the user says something here that will matter for later work on a project too, update $hub/hub/projects/<project name>/HUB.md first, then act. It holds only what is true now: rewrite or delete the line it changes, no dates or history (see \"HUB.md\" in your guide).$split Do not mention this unless you wrote something." ;;
 
   pre)
-    show=""
-    for name in $(targets); do
+    show=""; note=""; names="$(targets)"
+    docs="$(for name in $names; do relay_docs "$(notes "$name")"; done | sort -u)"
+    if [ -n "$docs" ]; then
+      relay_config
+      (umask 077; mkdir -p "$relay" 2>/dev/null
+       # All at once: together they must stay under the hook's timeout.
+       set -f; for doc in $docs; do relay_fetch "$doc" & done; wait) >/dev/null 2>&1
+    fi
+    for name in $names; do
       f="$(notes "$name")"
       dir="$(sed -n 's/^PROJECT_DIR=//p' "$hub/projects/$name.env" | tail -1)"
       old=""; [ ! -f "$dir/HUB.md" ] || old="$dir/HUB.md"
       [ -s "$f" ] || [ -n "$old" ] || continue
+      mkdir -p "$state" 2>/dev/null || continue
       sum="$({ cat "$f" 2>/dev/null; echo "$old"; } | cksum)"
-      [ "$(cat "$state/$name.seen" 2>/dev/null)" != "$sum" ] || continue
-      mkdir -p "$state" 2>/dev/null && printf '%s\n' "$sum" > "$state/$name.seen" || continue   # never block twice for the same text
+      changed=""; [ "$(cat "$state/$name.seen" 2>/dev/null)" = "$sum" ] || changed=1
+      parts=""; unread=""
+      set -f
+      for doc in $(relay_docs "$f"); do
+        id="$(relay_id "$doc")"; c="$relay/$id"; seen="$state/$name.$id.relay"
+        if [ -f "$c.copy" ]; then
+          new="$(tail -n +2 "$c.copy" | cksum)"
+          part="--- Relay $doc (approved by the user)"
+          [ ! -f "$c.failed" ] || part="--- Relay $doc (OLD COPY received $(head -1 "$c.copy"); the server could not be read now: $(cat "$c.failed"))"
+          part="$part
+$(tail -n +2 "$c.copy" | head -c "$SHOW_BYTES")"
+          [ "$(tail -n +2 "$c.copy" | wc -c)" -le "$SHOW_BYTES" ] || part="$part
+(Cut here. Read the rest in $c.copy.)"
+        elif [ -f "$c.missing" ] && [ ! -f "$c.failed" ]; then
+          new=missing; part="--- Relay $doc: there is no such document (404). Tell the user, or correct the relay: line in $f."
+        else
+          # Not a reason to hold a command back: told along with what is shown, or once as a note.
+          new=""; part="--- Relay $doc: could not be read and there is no copy ($(cat "$c.failed" 2>/dev/null || echo "no cache")). Its rules are unknown to you: tell the user."
+          [ -f "$seen.unread" ] || unread="$unread
+$part"
+          : > "$seen.unread"
+        fi
+        if [ -n "$new" ]; then
+          rm -f "$seen.unread"
+          [ "$(cat "$seen" 2>/dev/null)" = "$new" ] || { printf '%s\n' "$new" > "$seen" && changed=1; }
+        fi
+        parts="$parts
+$part
+"
+      done
+      set +f
+      [ -n "$changed" ] || { note="$note$unread"; continue; }
+      printf '%s\n' "$sum" > "$state/$name.seen" || continue   # never block twice for the same text
       show="$show
 --- $name ($f)
-$(head -c 8000 "$f" 2>/dev/null)
-"
+$(head -c "$SHOW_BYTES" "$f" 2>/dev/null)
+$parts"
       [ -z "$old" ] || show="$show(The project folder has its own $old: read it too, and bring what still holds into $f, without history or decision records.)
 "
     done
     [ -z "$show" ] || { echo "Not sent yet. This is what holds for the project now. Check your prompt against it, add what this work needs in a line or two (do not paste the file), then run the command again; it will go through.
-$show" >&2; exit 2; } ;;
+$show$note" >&2; exit 2; }
+    [ -z "$note" ] || context PreToolUse "The command goes through.$note" ;;
 
   post)
     f="$(printf '%s' "$in" | jq -r '.tool_input.file_path // empty' 2>/dev/null)"
     case "$f" in
       "$hub"/hub/projects/*/HUB.md)
         size="$(wc -c < "$f" 2>/dev/null | tr -d ' ')"
-        [ "${size:-0}" -le "$MAX_BYTES" ] || context PostToolUse "$f is $size bytes (limit $MAX_BYTES). Compact it now: merge lines that say the same, drop history, dates, what is done or no longer true. Keep what the user stressed and still holds."
+        keep="Keep what the user stressed and still holds."
+        [ -z "$(relay_docs "$f")" ] || keep="Keep the relay: lines and the red lines. Lasting rules and knowledge belong in Relay: propose them there, and delete them here only once the user has approved them."
+        [ "${size:-0}" -le "$MAX_BYTES" ] || context PostToolUse "$f is $size bytes (limit $MAX_BYTES). Compact it now: merge lines that say the same, drop history, dates, what is done or no longer true. $keep"
         exit 0 ;;
       ?*) exit 0 ;;
     esac
     [ "$(printf '%s' "$in" | jq -r '.tool_response | type' 2>/dev/null)" = object ] || exit 0   # a failed call
-    miss=""
+    miss=""; rmiss=""
     for name in $(targets); do
       f="$(notes "$name")"
       # Once per user message and project, and not when the file was written in this turn.
       [ -f "$state/turn" ] && [ ! -f "$state/$name.asked" -o "$state/turn" -nt "$state/$name.asked" ] || continue
       [ ! -f "$f" ] || [ "$state/turn" -nt "$f" ] || continue
-      : > "$state/$name.asked"; miss="$miss $f"
+      : > "$state/$name.asked";
+      if [ -n "$(relay_docs "$f")" ]; then rmiss="$rmiss $f"; else miss="$miss $f"; fi
     done
-    [ -z "$miss" ] || context PostToolUse "Before you report: did the user stress anything in this chat that later work on this project needs, and that$miss does not say or says differently? Rewrite the line, or add one if there is none; no dates or history. Nothing like that: change nothing and do not mention it." ;;
+    msg=""
+    [ -z "$miss" ] || msg="Before you report: did the user stress anything in this chat that later work on this project needs, and that$miss does not say or says differently? Rewrite the line, or add one if there is none; no dates or history. Nothing like that: change nothing and do not mention it."
+    if [ -n "$rmiss" ]; then
+      relay_config
+      msg="$msg${msg:+ }Before you report, for$rmiss and the Relay documents named there: did the user say something in this chat that later work on this project needs and that they do not say or say differently, and that you have not proposed yet? If so, $(relay_how). Nothing like that: change nothing and do not mention it."
+    fi
+    [ -z "$msg" ] || context PostToolUse "$msg" ;;
 esac
 exit 0

@@ -49,4 +49,87 @@ head -c 5000 /dev/zero | tr '\0' x >> "$notes"
 check "large file: compact it" yes "$(edit "$notes" | grep -q 'Compact it now' && echo yes || echo no)"
 check "other files: silent" "" "$(edit /x/a.md)"
 
+# Relay documents named in HUB.md. curl is a fake: no test reaches a server.
+mkdir -p "$T/bin" "$T/relay" "$T/hub/projects/rel" "$T/projects"
+cat > "$T/bin/curl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE/calls"
+out=""; url=""
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; -m|-w|-H|--proto) shift ;; -*) ;; *) url="$1" ;; esac; shift
+done
+[ ! -f "$FAKE/exit" ] || { printf 000; exit "$(cat "$FAKE/exit")"; }
+[ ! -f "$FAKE/code" ] || { echo '{"error":"key SECRETKEY refused"}' > "$out"; cat "$FAKE/code"; exit 0; }
+f="$FAKE/${url##*/}"
+if [ -f "$f" ]; then jq -Rs '{body: ., served_at: "'"$(date +%s)$$"'"}' < "$f" > "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi
+EOF
+chmod +x "$T/bin/curl"
+export FAKE="$T/relay" PATH="$T/bin:$PATH"; : > "$FAKE/calls"
+unset RELAY_URL RELAY_AUTH_FILE
+has() { printf '%s' "$1" | grep -q -- "$2" && echo yes || echo no; }
+calls() { wc -l < "$FAKE/calls" | tr -d ' '; }
+expire() { find "$T/hub/.relay-cache" -type f -exec touch -t 202001010000 {} +; }   # the copies are no longer recent
+echo "PROJECT_DIR=$T/w/rel" > "$T/projects/rel.env"; rnotes="$T/hub/projects/rel/HUB.md"
+printf '## 현재\n- 베타\nrelay: space/rules\n- relay: `space/facts`, space/규칙\n' > "$rnotes"
+echo '리뷰는 한국어로' > "$FAKE/space%2Frules"; echo 'API는 v2' > "$FAKE/space%2Ffacts"; echo '한글 문서' > "$FAKE/space%2F%EA%B7%9C%EC%B9%99"
+go() { pre 'proj task rel "y"'; }
+
+r="$(go)"
+check "relay not configured: says so, no call" "yes yes 0" "$(has "$r" 'RELAY_URL or RELAY_AUTH_FILE is not set') $(has "$r" '베타') $(calls)"
+check "relay not configured: does not block again" "[allow]" "$(ends "$(go)")"
+check "relay not configured: old reminder" no "$(has "$(prompt)" Relay)"
+rm -rf "$T/hub/.relay-cache" "$T/hub/.notes-state"
+echo 'Authorization: Bearer SECRETKEY' > "$T/key"; printf 'RELAY_URL=https://relay.test/\nRELAY_AUTH_FILE=%s\n' "$T/key" > "$T/config"
+
+r="$(go)"
+check "relay documents are shown below HUB.md" "yes yes yes yes [deny]" "$(has "$r" '베타') $(has "$r" '리뷰는 한국어로') $(has "$r" 'API는 v2') $(has "$r" '한글 문서') $(ends "$r")"
+check "the item address is encoded" yes "$(has "$(cat "$FAKE/calls")" 'https://relay.test/api/v1/items/space%2Frules$')"
+check "the key goes to curl as a file" "yes no" "$(has "$(cat "$FAKE/calls")" "-H @$T/key") $(has "$(cat "$FAKE/calls")" SECRETKEY)"
+n="$(calls)"
+check "then passes without asking the server" "[allow] $n" "$(go) $(calls)"
+expire
+check "unchanged after a refresh: passes" "[allow] $((n + 3))" "$(go) $(calls)"
+echo '리뷰는 영어로' > "$FAKE/space%2Frules"
+check "a change waits while the copy is recent" "[allow]" "$(go)"
+expire; r="$(go)"
+check "a changed document is shown once" "yes [deny] [allow]" "$(has "$r" '리뷰는 영어로') $(ends "$r") $(go)"
+
+expire; echo 28 > "$FAKE/exit"; n="$(calls)"
+check "server down, seen copy: passes" "[allow]" "$(go)"
+check "a failed server is not asked on every command" "[allow] $((n + 3))" "$(go) $(calls)"
+jq -nc '{session_id: "s1"}' | "$N" forget "$T"; r="$(go)"
+check "server down, new context: old copy with its time" "yes yes yes" "$(has "$r" 'OLD COPY received 20[0-9-]* [0-9:]*') $(has "$r" 'no answer within 3 seconds') $(has "$r" '리뷰는 영어로')"
+rm -f "$FAKE/exit"; echo 401 > "$FAKE/code"; expire; jq -nc '{session_id: "s1"}' | "$N" forget "$T"; r="$(go)"
+check "refused key: old copy, error answer not shown" "yes yes no" "$(has "$r" 'HTTP 401') $(has "$r" 'OLD COPY') $(has "$r" SECRETKEY)"
+rm -f "$FAKE/code"; expire; go >/dev/null
+
+mv "$FAKE/space%2Frules" "$FAKE/gone"; expire; r="$(go)"
+check "404: says there is none, no old copy" "yes no [deny] [allow]" "$(has "$r" 'space/rules: there is no such document') $(has "$r" '리뷰는 영어로') $(ends "$r") $(go)"
+echo 7 > "$FAKE/exit"; expire
+r="$(go)"
+check "404, then server down: a note, not a block" "yes [allow]" "$(has "$r" 'space/rules: could not be read') $(ends "$r")"
+check "the note comes once" "[allow]" "$(go)"
+rm -rf "$T/hub/.relay-cache"; jq -nc '{session_id: "s1"}' | "$N" forget "$T"; r="$(go)"
+check "server down, no copy: HUB.md with a warning, then passes" "yes yes [deny] [allow]" "$(has "$r" '베타') $(has "$r" 'there is no copy') $(ends "$r") $(go)"
+rm -f "$FAKE/exit"; mv "$FAKE/gone" "$FAKE/space%2Frules"; expire; r="$(go)"
+check "server back: the documents are shown" "yes [deny]" "$(has "$r" '리뷰는 영어로') $(ends "$r")"
+
+cp "$T/bin/curl" "$T/curl.ok"
+sed -i.bak 's/{body: \., served_at/{item: {content: .}, served_at/' "$T/bin/curl"; expire
+check "the text may sit one level down: same text, passes" "[allow]" "$(go)"
+sed -i.bak 's/{content: \.}/{pending: {body: .}}/' "$T/bin/curl"; expire
+jq -nc '{session_id: "s1"}' | "$N" forget "$T"; r="$(go)"
+check "unknown answer: old copy, names the fields" "yes yes" "$(has "$r" 'OLD COPY') $(has "$r" 'its fields: item item.pending')"
+cp "$T/curl.ok" "$T/bin/curl"; expire; go >/dev/null
+
+n="$(calls)"; SID=s9 pre 'proj task smoke "y"' >/dev/null
+check "a project without a relay line never asks the server" "$n" "$(calls)"
+check "prompt: rules to Relay, state to HUB.md" "yes yes yes no" "$(r="$(prompt)"; echo "$(has "$r" 'POST /changes') $(has "$r" 'not saved') $(has "$r" 'HUB.md first') $(has "$r" SECRETKEY)")"
+r="$(post 'proj task rel "y"')"
+check "post: relay project is asked to propose" "yes yes" "$(has "$r" 'POST /changes') $(has "$r" 'approves')"
+check "post: other projects as before" "yes no" "$(r="$(post 'proj task new "y"')"; echo "$(has "$r" 'Rewrite the line') $(has "$r" Relay)")"
+echo 'if then (' > "$T/config"; expire
+check "broken config does not block" "[allow]" "$(ends "$(go)")"
+check "the key is in no file the hook wrote" "" "$(grep -rl SECRETKEY "$T/hub" || true)"
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

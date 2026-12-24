@@ -24,6 +24,7 @@ Mac mini
 | harness | `~/workspace/harness` → `/opt/harness:ro` | managed settings로 마켓플레이스 등록·활성화(기본 켬). 호스트에서 고치면 다음 세션부터 반영 |
 | 플러그인 | `~/.agent-hub/plugins/<marketplace>/` → `/opt/plugins:ro` | `proj plugin source add`로 호스트에 git clone. 프로젝트별 managed settings(`~/.agent-hub/projects/<name>.managed-settings.json` → `/etc/claude-code/managed-settings.json:ro`)로 켜고 끄고 `env`로 옵션 전달 |
 | 프로젝트별 사용자 지침 | `~/.agent-hub/hub/projects/<name>/HUB.md` | 허브가 쓰고, 허브 hook(`hub/hooks/hub-notes`)이 지시 전에 보여 줌 ([proj.md](proj.md) "HUB.md") |
+| 오래 쓸 기준·지식 | Relay 서버 (`RELAY_URL`), 사본 `~/.agent-hub/hub/.relay-cache/` | 사용자가 인박스에서 승인한 것만 적용. `HUB.md`의 `relay:` 줄이 가리키는 문서를 같은 hook이 함께 보여 줌. 허브는 제안만 함 ([proj.md](proj.md) "Relay 문서") |
 | 계정 | `~/.agent-hub/accounts/<alias>/` | [accounts.md](accounts.md) |
 
 ## 보안 경계
