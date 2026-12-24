@@ -69,6 +69,7 @@
     "SessionStart": [{ "hooks": [{ "type": "command", "command": "'@REPO@/hub/hooks/hub-notes' forget '@HUB@'", "timeout": 10 }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "'@REPO@/hub/hooks/hub-notes' prompt '@HUB@'", "timeout": 10 }] }],
     "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "'@REPO@/hub/hooks/hub-notes' pre '@HUB@'", "timeout": 10 }] }],
-    "PostToolUse": [{ "matcher": "Bash|Edit|Write", "hooks": [{ "type": "command", "command": "'@REPO@/hub/hooks/hub-notes' post '@HUB@'", "timeout": 10 }] }]
+    "PostToolUse": [{ "matcher": "Bash|Edit|Write", "hooks": [{ "type": "command", "command": "'@REPO@/hub/hooks/hub-notes' post '@HUB@'", "timeout": 10 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "'@REPO@/hub/hooks/hub-notes' stop '@HUB@'", "timeout": 10 }] }]
   }
 }

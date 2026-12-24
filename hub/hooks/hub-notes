@@ -6,6 +6,8 @@
 #                                shown (or that changed since) is blocked once, with the file in the message.
 #   hub-notes post <hub home>    PostToolUse (Bash|Edit|Write): after delegating without an update in this turn, asks whether
 #                                something is missing; after editing HUB.md, asks to compact a file over the limit.
+#   hub-notes stop <hub home>    Stop: a message that sounds like a lasting rule, answered without delegating and without a
+#                                proposal, is held once to ask whether it belongs in Relay. Only when a HUB.md names Relay.
 #   hub-notes forget <hub home>  SessionStart: a new, resumed or compacted context sees every file again.
 # A HUB.md may name Relay documents (`relay: <space>/<document>`, any number): lasting rules and knowledge the user approved
 # there. `pre` shows them below HUB.md. RELAY_URL and RELAY_AUTH_FILE (a file with the whole auth header) come from
@@ -93,6 +95,10 @@ case "$mode" in
 
   prompt)
     mkdir -p "$state" 2>/dev/null && : > "$state/turn"
+    rm -f "$state/lasting"
+    # Words of a rule that outlives this task. Too wide on purpose costs one short turn; other messages are left alone.
+    ! printf '%s' "$in" | jq -r '.prompt // empty' 2>/dev/null \
+      | grep -qiE '앞으로|이제부터|항상|언제나|매번|절대|원칙|기준|규칙|금지|하지 ?마|기억해|always|never|from now on' || : > "$state/lasting"
     relay_config
     split=""; [ -z "$RELAY_URL" ] || split=" Exception, projects whose HUB.md has a \`relay:\` line: $(relay_how)."
     context UserPromptSubmit "If the user says something here that will matter for later work on a project too, update $hub/hub/projects/<project name>/HUB.md first, then act. It holds only what is true now: rewrite or delete the line it changes, no dates or history (see \"HUB.md\" in your guide).$split Do not mention this unless you wrote something." ;;
@@ -169,21 +175,34 @@ $show$note" >&2; exit 2; }
       ?*) exit 0 ;;
     esac
     [ "$(printf '%s' "$in" | jq -r '.tool_response | type' 2>/dev/null)" = object ] || exit 0   # a failed call
+    # Proposed, or about to be asked below: the stop hook need not ask again.
+    ! printf '%s' "$in" | jq -r '.tool_input.command // empty' 2>/dev/null | grep -qE '/changes([^A-Za-z]|$)' || rm -f "$state/lasting"
     miss=""; rmiss=""
     for name in $(targets); do
       f="$(notes "$name")"
       # Once per user message and project, and not when the file was written in this turn.
       [ -f "$state/turn" ] && [ ! -f "$state/$name.asked" -o "$state/turn" -nt "$state/$name.asked" ] || continue
-      [ ! -f "$f" ] || [ "$state/turn" -nt "$f" ] || continue
+      # A file written in this turn has the current state; whether a rule went to Relay is still open.
+      [ ! -f "$f" ] || [ "$state/turn" -nt "$f" ] || [ -n "$(relay_docs "$f")" ] || continue
       : > "$state/$name.asked";
       if [ -n "$(relay_docs "$f")" ]; then rmiss="$rmiss $f"; else miss="$miss $f"; fi
     done
     msg=""
     [ -z "$miss" ] || msg="Before you report: did the user stress anything in this chat that later work on this project needs, and that$miss does not say or says differently? Rewrite the line, or add one if there is none; no dates or history. Nothing like that: change nothing and do not mention it."
     if [ -n "$rmiss" ]; then
+      rm -f "$state/lasting"
       relay_config
       msg="$msg${msg:+ }Before you report, for$rmiss and the Relay documents named there: did the user say something in this chat that later work on this project needs and that they do not say or say differently, and that you have not proposed yet? If so, $(relay_how). Nothing like that: change nothing and do not mention it."
     fi
     [ -z "$msg" ] || context PostToolUse "$msg" ;;
+
+  stop)
+    [ -f "$state/lasting" ] && [ "$(printf '%s' "$in" | jq -r '.stop_hook_active // false' 2>/dev/null)" = false ] || exit 0
+    rm -f "$state/lasting"
+    named=""
+    for f in "$hub"/hub/projects/*/HUB.md; do [ -z "$(relay_docs "$f")" ] || named="$named $f"; done
+    [ -n "$named" ] || exit 0
+    relay_config
+    jq -nc --arg r "Did the user's last message set a lasting rule or fact for a project whose HUB.md names Relay documents ($named ), that those do not say yet and that you have not proposed? If so, $(relay_how); then tell the user in one line. If not, or it is about another project, do nothing and answer only \"Relay에 올릴 내용은 없어요.\"" '{decision: "block", reason: $r}' ;;
 esac
 exit 0
