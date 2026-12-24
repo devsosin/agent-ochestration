@@ -282,7 +282,7 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | `worklog` (Stop) | 최근 1시간 안에 바뀐 파일이 있는데 `log/YYYY-MM.md`가 그 뒤에 안 바뀌었으면 한 번 막고 표에 한 행을 요청 (아래 "작업 기록") |
 | `worklog recent` (SessionStart) | 가장 최근 `log/YYYY-MM.md`의 마지막 5행을 맥락으로 넣음 |
 | `rust-check edit` (PostToolUse, dev) | Edit·Write·MultiEdit로 `.rs`에 쓴 새 텍스트에서 SQL 상태 문자열(`status = 'PENDING'`, `IN ('PAID', …)` 등)을 찾으면 바로 알림(enum + 바인딩 파라미터로). 기존 코드는 보지 않음 |
-| `rust-check stop` (Stop, dev) | 최근 1시간 안에 `.rs`가 바뀌었으면 `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`. 실패하면 한 번 막고 고치게 함(변경 전부터 있던 실패는 보고만). `Cargo.toml` 없는 저장소·cargo 없는 이미지는 통과, 워크스페이스 루트면 한 단계 아래 저장소. `.sqlx`가 있고 `DATABASE_URL`이 없으면 `SQLX_OFFLINE=true`. 제한 시간 900초 |
+| `rust-check stop` (Stop, dev) | 브랜치가 기본 브랜치보다 `.rs`를 바꿨으면(커밋 전후 모두, 파일 시각이 아니라 git 비교) `cargo fmt --check`와 바뀐 crate만 `cargo clippy -p <crate> --all-targets -- -D warnings`. 통과한 코드는 다시 검사하지 않음(`.git/agent-hub-rust-check`). 바뀐 crate를 쓰는 다른 crate와 테스트는 PR 전 전체 verify(harness `github-pr`)가 봄. 실패하면 한 번 막고 고치게 함(변경 전부터 있던 실패는 보고만). `Cargo.toml` 없는 저장소·git이 아닌 폴더·cargo 없는 이미지는 통과, 워크스페이스 루트면 한 단계 아래 저장소. `.sqlx`가 있고 `DATABASE_URL`이 없으면 `SQLX_OFFLINE=true`. 제한 시간 900초 |
 
 - 작업은 `bypassPermissions`로 돌므로 allow·ask 규칙은 효과가 없다. 막는 것은 deny와 훅뿐.
 - 훅은 문자열 검사라 셸로 우회할 수 있다. 병합을 확실히 막으려면 GitHub 저장소에서 main 브랜치 보호를 켠다. 폴더 경계(②)도 파일 도구만 막는다.

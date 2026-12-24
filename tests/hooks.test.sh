@@ -150,9 +150,40 @@ if command -v cargo >/dev/null 2>&1; then
   check "rust stop: clean crate passes" "" "$(rc_stop "$c")"
   printf 'fn main(){println!("x");}\n' > "$c/src/main.rs"
   check "rust stop: fmt blocks" yes "$(rc_stop "$c" | jq -r .reason | grep -q 'cargo fmt --check' && echo yes || echo no)"
-  touch -t 202001010000 "$c/src/main.rs"
-  check "rust stop: no recent .rs change passes" "" "$(rc_stop "$c")"
-  w2="$T/ws2"; mkdir -p "$w2"; cp -R "$c" "$w2/api"; touch "$w2/api/src/main.rs"
+  gitc() { git -C "$c" -c user.name=t -c user.email=t@t "$@"; }
+  printf '/target\n' > "$c/.gitignore"; gitc add -A; gitc commit -q -m base
+  gitc switch -q -c agent/x; touch "$c/src/main.rs"
+  check "rust stop: new file times alone pass" "" "$(rc_stop "$c")"
+  echo doc > "$c/README.md"
+  check "rust stop: a change without .rs passes" "" "$(rc_stop "$c")"
+  printf 'fn main(){println!("y");}\n' > "$c/src/main.rs"; gitc commit -q -a -m change
+  check "rust stop: a committed change is checked" block "$(rc_stop "$c" | jq -r .decision)"
+
+  # Workspace: only the crate that changed is linted, and code that passed is not checked again.
+  k="$T/kws"; mkdir -p "$k/a/src" "$k/b/src" "$T/cbin"; git init -q -b main "$k"
+  printf '[workspace]\nresolver = "2"\nmembers = ["a", "b"]\n' > "$k/Cargo.toml"; printf '/target\n' > "$k/.gitignore"
+  for m in a b; do
+    printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' "$m" > "$k/$m/Cargo.toml"
+    printf 'pub fn empty(v: &[u8]) -> bool {\n    v.len() == 0\n}\n' > "$k/$m/src/lib.rs"
+  done
+  gitk() { git -C "$k" -c user.name=t -c user.email=t@t "$@"; }
+  gitk add -A; gitk commit -q -m base; gitk switch -q -c agent/x
+  printf '#!/bin/sh\necho "$*" >> "%s/cargo.calls"\nexec "%s" "$@"\n' "$T" "$(command -v cargo)" > "$T/cbin/cargo"; chmod +x "$T/cbin/cargo"
+  rk() { : > "$T/cargo.calls"; PATH="$T/cbin:$PATH" rc_stop "$k"; }
+  linted() { grep -c '^clippy' "$T/cargo.calls" || true; }
+  printf 'pub fn empty(v: &[u8]) -> bool {\n    v.is_empty()\n}\n' > "$k/a/src/lib.rs"
+  check "rust stop: the untouched crate is not linted" "" "$(rk)"
+  check "rust stop: clippy runs for the changed crate" "clippy --quiet -p a --all-targets -- -D warnings" "$(grep '^clippy' "$T/cargo.calls")"
+  gitk commit -q -a -m a
+  check "rust stop: passed code is not checked again" " 0" "$(rk) $(linted)"
+  gitk worktree add -q -b agent/y "$k/.worktrees/y" main; echo doc > "$k/.worktrees/y/README.md"
+  : > "$T/cargo.calls"
+  check "rust stop: a docs task in a new worktree runs no cargo" " 0" "$(PATH="$T/cbin:$PATH" rc_stop "$k/.worktrees/y") $(wc -l < "$T/cargo.calls" | tr -d ' ')"
+  mkdir -p "$k/b/tests"; printf '#[test]\nfn t() {\n    assert!(vec![1].len() == 0);\n}\n' > "$k/b/tests/t.rs"
+  r2="$(rk | jq -r .reason)"
+  check "rust stop: a new file counts, with its crate" yes "$(printf '%s' "$r2" | grep -q 'cargo clippy -p a -p b --all-targets' && echo yes || echo no)"
+  check "rust stop: a failure is checked again" 1 "$(rk >/dev/null; linted)"
+  w2="$T/ws2"; mkdir -p "$w2"; cp -R "$c" "$w2/api"
   check "rust stop: workspace root checks repos below" yes "$(rc_stop "$w2" | jq -r .reason | grep -q "$w2/api" && echo yes || echo no)"
 else
   echo "skip rust stop checks: no cargo"

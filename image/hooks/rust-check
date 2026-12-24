@@ -2,8 +2,10 @@
 # Rust checks for project agents (image/settings/dev.json). Rules live in harness docs/rust/CODE_STYLE.md.
 #   rust-check edit  PostToolUse (Edit|MultiEdit|Write): status strings hard-coded in SQL in the text just written to a
 #                    .rs file ('PENDING' …) → tell the agent at once. Only the new text, so old code does not nag.
-#   rust-check stop  Stop: when .rs files changed in the last hour, cargo fmt --check and
-#                    cargo clippy --workspace --all-targets -D warnings; on failure block the stop once with the output.
+#   rust-check stop  Stop: when the branch changed .rs files, cargo fmt --check and cargo clippy --all-targets -D warnings
+#                    for the crates they are in; on failure block the stop once with the output. Code that passed is not
+#                    checked again. Crates that only depend on a changed one, and tests, are left to the full verify
+#                    before a PR (harness github-pr): tasks share one machine, so the whole workspace is not built here.
 # Repos without Cargo.toml, and images without cargo, pass straight through.
 mode="${1:-stop}"
 in="$(cat)"
@@ -19,6 +21,27 @@ if [ "$mode" = edit ]; then
   exit 0
 fi
 
+# What the branch changed against the default branch, committed or not, relative to the current folder. By content, not by
+# file time: a new worktree or a branch switch makes every file look new.
+changed() { # changed <pathspec>...
+  if git rev-parse -q --verify HEAD >/dev/null; then
+    git -c core.quotePath=false diff --name-only --no-renames --relative "$base" -- "$@"
+    git -c core.quotePath=false ls-files --others --exclude-standard -- "$@"
+  else git -c core.quotePath=false ls-files --cached --others --exclude-standard -- "$@"; fi 2>/dev/null
+}
+state() { # one line for the content of everything the result depends on
+  { pwd -P; echo "$base"; changed '*.rs' '*.toml' '*Cargo.lock' '*rust-toolchain' '*.sqlx/*' | sort -u \
+    | while IFS= read -r f; do echo "$f $(git hash-object -- "$f" 2>/dev/null)"; done; } | cksum
+}
+# Workspace members the .rs files on stdin belong to (nearest folder above), as "-p <name>" words; fails without metadata.
+crates() {
+  meta="$(cargo metadata --no-deps --offline --format-version 1 2>/dev/null)" || return 1
+  jq -Rrs --arg root "$(pwd -P)" --argjson m "$meta" '
+    ($m.packages | map({name, dir: (.manifest_path | sub("Cargo.toml$"; ""))}) | sort_by(.dir | -length)) as $p
+    | [split("\n")[] | select(. != "") | ($root + "/" + .) as $f | first($p[] | select(.dir as $d | $f | startswith($d))) | .name]
+    | unique | map("-p " + .) | join(" ")'
+}
+
 [ "$(printf '%s' "$in" | jq -r '.stop_hook_active // false' 2>/dev/null)" = false ] || exit 0
 command -v cargo >/dev/null 2>&1 || exit 0
 cwd="$(printf '%s' "$in" | jq -r '.cwd // empty')"
@@ -28,17 +51,32 @@ top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || echo "$cwd")"
 if [ -f "$top/Cargo.toml" ]; then dirs="$top"; else dirs="$(ls -d "$top"/*/Cargo.toml 2>/dev/null | sed 's|/Cargo.toml$||')"; fi
 out=""
 for d in $dirs; do
-  [ -n "$(find "$d" \( -name target -o -name .git -o -name .worktrees -o -name node_modules \) -prune -o -name '*.rs' -type f -mmin -60 -print 2>/dev/null | head -1)" ] || continue
+  cd "$d" 2>/dev/null && gitdir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || continue
+  main="$(git symbolic-ref -q --short refs/remotes/origin/HEAD || echo main)"
+  base="$(git merge-base HEAD "$main" 2>/dev/null || echo HEAD)"
+  files="$(changed '*.rs')"
+  [ -n "$files" ] || continue
+  # Same code as the last pass (a reply that only talked, a commit of what was checked): nothing to do.
+  passed="$gitdir/agent-hub-rust-check"
+  ! grep -qxF "$(state)" "$passed" 2>/dev/null || continue
+  pkgs="$(printf '%s\n' "$files" | crates)" || pkgs="--workspace"
+  bad=""
   # sqlx macros need a database or the committed offline data.
   [ -n "${DATABASE_URL:-}" ] || [ ! -d "$d/.sqlx" ] || export SQLX_OFFLINE=true
-  r="$(cd "$d" && { cargo fmt --check 2>&1 | head -30; } )"
-  [ -z "$r" ] || out="$out
+  r="$(cargo fmt --check 2>&1 | head -30)"
+  [ -z "$r" ] || bad="
 == cargo fmt --check in $d (run cargo fmt):
 $r"
-  r="$(cd "$d" && CARGO_TERM_COLOR=never cargo clippy --quiet --workspace --all-targets -- -D warnings 2>&1)" \
-    || out="$out
-== cargo clippy --workspace --all-targets -- -D warnings in $d:
+  if [ -n "$pkgs" ]; then   # empty: the files belong to no workspace member
+    # shellcheck disable=SC2086  # one word per option
+    r="$(CARGO_TERM_COLOR=never cargo clippy --quiet $pkgs --all-targets -- -D warnings 2>&1)" \
+      || bad="$bad
+== cargo clippy $pkgs --all-targets -- -D warnings in $d:
 $(printf '%s\n' "$r" | grep -v '^ *Compiling\|^ *Checking' | head -60)"
+  fi
+  # Taken again: clippy may have written Cargo.lock. A repo with several crate folders below its root keeps one line for each.
+  if [ -z "$bad" ]; then { tail -n 9 "$passed" 2>/dev/null; state; } > "$passed.$$" && mv "$passed.$$" "$passed"; fi
+  out="$out$bad"
 done
 [ -n "$out" ] || exit 0
 jq -nc --arg o "$out" '{decision: "block", reason: ("Rust checks failed. Fix what your change caused, then finish. If a failure was already there before your change, leave it and say so in your report." + $o)}'
