@@ -404,7 +404,7 @@ cmd_build() {
 }
 
 cmd_new() {
-  local name="${1:-}" repo="" create="" ws=0 account="$DEFAULT_ACCOUNT" image="" mem="6g" alias="" profile=dev dir
+  local name="${1:-}" repo="" create="" copy="" ws=0 account="$DEFAULT_ACCOUNT" image="" mem="6g" alias="" profile=dev dir
   valid_name "$name" || die "usage: proj new <name> [--repo URL|owner/name | --create [--public] | --workspace] [--alias 별칭] [--account A] [--image I] [--mem 6g] [--profile dev|marketing]"
   shift
   while [ $# -gt 0 ]; do
@@ -413,6 +413,7 @@ cmd_new() {
       --create) create="${create:-private}"; shift ;;
       --public) create=public; shift ;;
       --workspace) ws=1; shift ;;
+      --allow-copy) copy=1; shift ;;
       --account) account="$2"; shift 2 ;;
       --image) image="$2"; shift 2 ;;
       --mem) mem="$2"; shift 2 ;;
@@ -431,6 +432,7 @@ cmd_new() {
   [ -z "$repo" ] || [ -z "$create" ] || die "--repo and --create are exclusive"
 
   dir="$WORKSPACE_ROOT/$name"
+  no_copies "$dir" "$repo" "$copy"
   if [ "$ws" = 1 ]; then
     # A workspace holds several repos; add them with `proj add`.
     [ -z "$repo$create" ] || die "--workspace starts empty; add repos with proj add $name <repo> --repo|--create"
@@ -508,6 +510,38 @@ sync_lsp() { # sync_lsp <name>
   esac
 }
 
+repo_key() { # repo_key <URL | owner/name>: host/owner/name, the same for every way to write one repository
+  printf '%s\n' "$1" | tr 'A-Z' 'a-z' | sed -E 's#^[a-z+]+://##; s#^[^/@]*@##; s#^([^/:]+):([0-9]+/)?#\1/#; s#/+$##; s#\.git$##; s#^([^/]+/[^/]+)$#github.com/\1#'
+}
+repo_copies() { # repo_copies <repo key> <folder being registered>: other checkouts of it in the workspace root, one line each
+  local r p top name dirty
+  [ -n "$1" ] || return 0
+  for r in "$WORKSPACE_ROOT"/*/ "$WORKSPACE_ROOT"/*/*/; do
+    [ -e "$r/.git" ] || continue
+    p="$(cd "$r" 2>/dev/null && pwd -P)" || continue
+    case "$p/" in "$2"/*|"$(cd "$REFS_DIR" 2>/dev/null && pwd -P || echo "$REFS_DIR")"/*|"$(cd "$HARNESS_DIR" 2>/dev/null && pwd -P || echo "$HARNESS_DIR")"/*) continue ;; esac
+    [ ! -e "$(dirname "$p")/.git" ] || continue   # a submodule of a repo, not a checkout of its own
+    [ "$(repo_key "$(git -C "$p" remote get-url origin 2>/dev/null || true)")" = "$1" ] || continue
+    top="${p#"$(cd "$WORKSPACE_ROOT" && pwd -P)"/}"; name="${top%%/*}"
+    dirty=""; [ -z "$(git -C "$p" status --porcelain 2>/dev/null)" ] || dirty=", uncommitted changes"
+    if [ -f "$(env_file "$name")" ]; then echo "  $(tilde "$p") (project $name$dirty)"
+    else echo "  $(tilde "$p") (not registered$dirty; to use it: proj new $name$([ "$top" = "$name" ] || echo " --workspace"))"; fi
+  done
+}
+no_copies() { # no_copies <folder> <repo or ""> <allow>: refuses a second checkout of a repository under another name
+  local dir="$1" r all="" key found
+  [ -z "$3" ] || return 0
+  if [ -d "$dir" ]; then dir="$(cd "$dir" && pwd -P)"; else dir="$(cd "$(dirname "$dir")" 2>/dev/null && pwd -P || true)/$(basename "$dir")"; fi
+  if [ -n "$2" ]; then all="$2"
+  else for r in "$dir" "$dir"/*/; do [ ! -e "${r%/}/.git" ] || all="$all $(git -C "$r" remote get-url origin 2>/dev/null || true)"; done; fi
+  for r in $all; do
+    key="$(repo_key "$r")"; found="$(repo_copies "$key" "$dir")"
+    [ -z "$found" ] || die "${key#github.com/} is already in the workspace under another name:
+$found
+Use that one. A second copy only if the user wants it: --allow-copy"
+  done
+}
+
 fetch_repo() { # fetch_repo <dir> <repo: URL | owner/name | ""> <create: "" | private | public>
   local dir="$1" repo="$2" create="$3"
   if [ -n "$repo" ]; then
@@ -535,7 +569,7 @@ set_var() { # set_var <name> <KEY> <value>: replace one line of the project's en
 }
 
 cmd_add() { # proj add <workspace> <repo-folder> [--repo URL|owner/name | --create [--public]]
-  local name="${1:-}" sub="${2:-}" repo="" create="" dir cur want
+  local name="${1:-}" sub="${2:-}" repo="" create="" copy="" dir cur want
   require_project "$name"
   valid_name "$sub" || die "usage: proj add <workspace> <repo-folder> [--repo URL|owner/name | --create [--public]]"
   shift 2
@@ -544,12 +578,14 @@ cmd_add() { # proj add <workspace> <repo-folder> [--repo URL|owner/name | --crea
       --repo) repo="$2"; shift 2 ;;
       --create) create="${create:-private}"; shift ;;
       --public) create=public; shift ;;
+      --allow-copy) copy=1; shift ;;
       *) die "unknown option: $1" ;;
     esac
   done
   [ -z "$repo" ] || [ -z "$create" ] || die "--repo and --create are exclusive"
   dir="$(project_var "$name" PROJECT_DIR)"
   ! is_repo "$dir" || die "$name is a single-repo project; proj add is for workspaces (proj new <name> --workspace)"
+  no_copies "$dir/$sub" "$repo" "$copy"
   fetch_repo "$dir/$sub" "$repo" "$create"
   echo "added $sub to $name ($(tilde "$dir/$sub"))"
   cur="$(project_var "$name" IMAGE)"; want="$(image_union "$cur" "$(image_for "$dir/$sub")")"
@@ -2212,6 +2248,7 @@ Projects
   proj new <name> [options]                   register a folder, clone a repo or create one
       --repo <URL|owner/name> | --create [--public] | --workspace
       --alias <별칭>  --account <alias>  --image <image>  --mem 6g  --profile dev|marketing
+      --allow-copy             although the same repo is in the workspace under another name (also for add)
   proj add <workspace> <folder> [--repo <URL|owner/name> | --create [--public]]   add a repo to a workspace
   proj up|down|shell <name>                   start or re-create / stop / open a shell in the container
   proj rm <name> [--purge] [--yes]            remove containers and what the agent started in Docker

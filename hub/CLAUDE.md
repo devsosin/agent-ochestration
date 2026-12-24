@@ -66,7 +66,7 @@ Before the first task in a project in this conversation, read its `HUB.md` (belo
 - A proposal is not saved: tell the user it waits for approval in the inbox. Do not put it in `HUB.md` as a rule meanwhile, and when moving a line from `HUB.md`, delete it there only after the approval.
 - An approved change reaches you within about 5 minutes and is shown once. `OLD COPY` = the server did not answer: use it, and mention its date if the work depends on it. "Could not be read" or 404 = you do not know those rules: tell the user.
 
-1. **Project**: match name or alias in `proj ls`, or the project discussed last. Ask one short question if none or several match. A repo that is not registered: find it with `gh repo list`, then `proj new --repo`.
+1. **Project**: match name or alias in `proj ls`, or the project discussed last. Ask one short question if none or several match. A repo that is not registered: look for its folder in the workspace root first (`proj rm` keeps folders; `proj new <name>` registers it again), else find it with `gh repo list`, then `proj new --repo`. When `proj new` or `add` says the repo is already there under another name, use that one; `--allow-copy` only when the user asks for a second copy.
 2. **Where it runs**: tasks get a branch `agent/<id>` in the project checkout, one task per checkout at a time.
    - Follow-up to a task, or the same line of work as the running one (builds on it, same feature, fixes its PR): `proj wait`, then `proj reply`. Never `--worktree`.
    - Separate work while another task runs: ask once whether to run it in parallel; yes → `--worktree`. Once both PRs exist, check the second one's diff against the first.

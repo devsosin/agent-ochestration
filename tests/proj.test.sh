@@ -556,6 +556,25 @@ check "ref rm drops it from the list" "" "$(project_var refp REFS)"
 check "ref rm removes the override" no "$([ -f "$(refs_file refp)" ] && echo yes || echo no)"
 check "ref rm keeps the clone" yes "$([ -d "$REFS_DIR/api/.git" ] && echo yes || echo no)"
 check "ref rm of an unmounted ref refused" "not mounted" "$( (cmd_ref rm refp api) 2>&1 | grep -o 'not mounted' || true)"
+# The same repository under another name (proj new, add).
+for u in acme/Web https://github.com/acme/web.git git@github.com:acme/web.git ssh://git@github.com/acme/web https://tok@github.com/acme/web/ ssh://git@github.com:22/acme/web.git; do
+  check "repo key: $u" github.com/acme/web "$(repo_key "$u")"
+done
+check "repo key: another host stays apart" gitlab.com/acme/web "$(repo_key https://gitlab.com/acme/web)"
+( ws="$(cd "$(mktemp -d)" && pwd -P)"; WORKSPACE_ROOT="$ws"; REFS_DIR="$ws/refs"; HARNESS_DIR="$ws/harness"; mkdir "$ws/shop"
+  mk() { git init -q "$ws/$1"; git -C "$ws/$1" remote add origin "$2"; }
+  mk web git@github.com:acme/web.git; mk shop/api https://github.com/acme/api; mk refs/lib https://github.com/acme/lib; mk harness https://github.com/acme/harness; git init -q "$ws/none"
+  t() { (no_copies "$@") 2>&1 && echo ok || true; }
+  echo x > "$ws/web/x"; printf 'PROJECT_DIR=%s\n' "$ws/shop" > "$(env_file shop)"
+  check "copy: cloning again under another name is refused" "1 1" "$(o="$(t "$ws/site" acme/web "")"; echo "$(echo "$o" | grep -c 'acme/web is already') $(echo "$o" | grep -c 'web (not registered, uncommitted changes; to use it: proj new web)')")"
+  check "copy: found inside a registered workspace" 1 "$(t "$ws/api" https://github.com/acme/API.git "" | grep -c 'shop/api (project shop)')"
+  check "copy: other repos, references, the harness, --allow-copy pass" "ok ok ok ok" "$(echo $(t "$ws/x" acme/other "") $(t "$ws/x" acme/lib "") $(t "$ws/x" acme/harness "") $(t "$ws/site" acme/web 1))"
+  check "copy: registering a folder again passes, also without a remote" "ok ok ok" "$(echo $(t "$ws/web" "" "") $(t "$ws/shop" "" "") $(t "$ws/none" "" ""))"
+  mk web/sub https://github.com/acme/sub; check "copy: a submodule does not count" ok "$(t "$ws/x" acme/sub "")"
+  mk site https://github.com/acme/web
+  check "copy: a folder that is a copy is refused" 1 "$(t "$ws/site" "" "" | grep -c 'already in the workspace')"
+  check "copy: proj new stops before cloning" "yes no" "$(echo $(mkdir -p "$(account_dir a)" "$ws/harness"; echo t > "$(account_dir a)/claude.token"; o="$( (cmd_new w2 --repo acme/web --account a) 2>&1 || true)"; case "$o" in *"already in the workspace"*) echo yes ;; *) echo "$o" ;; esac; [ -e "$ws/w2" ] && echo yes || echo no))"
+  rm -rf "$ws" "$(env_file shop)" "$(account_dir a)"; [ "$fails" = 0 ] ) || fails=$((fails + 1))
 check "project name refs is reserved" reserved "$( (cmd_new Refs) 2>&1 | grep -o reserved || true)"
 eval "$(declare -f dc_real | sed '1s/^dc_real /dc /')"; rm -rf "$o" "$(dirname "$REFS_DIR")"
 
