@@ -36,7 +36,7 @@ COPY agent-run /usr/local/bin/agent-run
 COPY plugin-dirs /usr/local/lib/agent-hub/plugin-dirs
 COPY install-web /usr/local/lib/agent-hub/install-web
 COPY mcp.json /etc/agent-hub/mcp.json
-COPY ask-codex agent-usage heavy /usr/local/bin/
+COPY ask-codex agent-usage heavy relay /usr/local/bin/
 # Builds and tests of all projects take turns (heavy): shims/ comes first on PATH and queues pnpm and, in Rust images, cargo.
 COPY shim /usr/local/lib/agent-hub/shim
 # Codex system config: managed guard hook (hooks/cli-guard); user and project hooks are ignored. Root-owned, not
@@ -46,7 +46,7 @@ RUN chown -R root:root /etc/codex /etc/agent-hub \
  && chmod 755 /etc/codex /etc/agent-hub && chmod 644 /etc/codex/requirements.toml /etc/agent-hub/*
 # Hooks the settings profiles point at (image/settings/common.json).
 COPY hooks/ /usr/local/lib/agent-hub/hooks/
-RUN chmod 755 /usr/local/bin/agent-run /usr/local/bin/ask-codex /usr/local/bin/agent-usage /usr/local/bin/heavy /usr/local/lib/agent-hub/shim /usr/local/lib/agent-hub/plugin-dirs /usr/local/lib/agent-hub/install-web /usr/local/lib/agent-hub/hooks/* \
+RUN chmod 755 /usr/local/bin/agent-run /usr/local/bin/ask-codex /usr/local/bin/agent-usage /usr/local/bin/heavy /usr/local/bin/relay /usr/local/lib/agent-hub/shim /usr/local/lib/agent-hub/plugin-dirs /usr/local/lib/agent-hub/install-web /usr/local/lib/agent-hub/hooks/* \
  && install -d /usr/local/lib/agent-hub/shims && ln -s ../shim /usr/local/lib/agent-hub/shims/pnpm \
  && echo '. /etc/profile.d/agent-hub.sh' >> /etc/bash.bashrc \
  # Mount points owned by node so named volumes copy that ownership on first mount.

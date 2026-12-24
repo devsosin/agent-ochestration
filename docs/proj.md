@@ -49,6 +49,7 @@
 | `proj knowledge build` / `up` / `down` / `status` / `update` | 지식 저장소(`KNOWLEDGE_REPO`)를 `refs/`에 clone하고 서버 이미지 빌드 / 서버 기동·중지 / 상태와 켠 프로젝트 / 호스트 pull 후 인덱스 재빌드 (아래 "지식") |
 | `proj knowledge <name> on [--max internal\|confidential] [--propose]` / `off` / `rotate` | 그 프로젝트에 knowledge 켜기(토큰 발급, 기본 `internal`) / 끄기(토큰 폐기) / 토큰 교체. 실행 중 작업이 있으면 거부 |
 | `proj knowledge github-token` | 서버용 GitHub 토큰(지식 저장소 하나에 contents·PR 쓰기) 입력. 터미널에서 사용자만 |
+| `proj relay <name>… on` / `off`, `proj relay` | 프로젝트 에이전트가 Relay를 읽게 함(읽기 전용 키를 한 번 입력해 여러 프로젝트에. 터미널에서 사용자만) / 끔 / 켠 프로젝트 목록. 컨테이너를 다시 만들므로 실행 중 작업이 있으면 거부 |
 | `proj actions <name> [--repo <folder>]` | 워크플로(`.github/workflows/*.yml`)가 읽는 `vars.*`·`secrets.*` 이름과 GitHub에 등록된 이름(저장소, Environment, 조직 공유)을 호스트 `gh`로 비교. 이름만 읽고 값은 읽지 않음. `ok` / `MISSING`(미등록) / `WRONG`(variable↔secret 반대로 등록, variable을 secret으로 넣으면 빈 값) / `default`(`vars.X \|\| 'app'`, `!= ''`처럼 선택 항목). `MISSING`·`WRONG`이 있으면 exit 1. 주석 안 예시 이름은 무시 |
 
 ### 계정·사용량
@@ -164,6 +165,15 @@
 | 문서 없음(404) | 사본을 지우고 없다고 알림 |
 
 설정은 `~/.agent-hub/config`의 `RELAY_URL`(예: `https://relay.example.com`)과 `RELAY_AUTH_FILE`(`Authorization: …` 헤더 한 줄이 든 파일, 권한 600). 기본값은 없고, 바꾸면 재시작 없이 바로 반영된다. 키는 `curl -H @파일`로만 쓰고 출력·로그·명령 인자에 남기지 않는다. 사본은 `~/.agent-hub/hub/.relay-cache/`(지워도 다시 받음). 제안(`POST /changes`)은 허브가 직접 `curl`로 하며, `hub/settings.json`에서 허용하지 않았으므로 매번 승인 창이 뜬다.
+
+프로젝트 에이전트의 Relay 읽기 (`proj relay <name> on`):
+
+| 항목 | 내용 |
+|---|---|
+| 쓰는 법 | 컨테이너의 `relay`(인자 없이: 서버 안내, `relay <공간>/<문서>`, `relay /api/v1/… [이름=값]`). GET만 하고, 쓰기는 서버가 키로 거부. 필요할 때만 찾아 읽으라고 작업 지침에 들어감 |
+| 키 | `~/.agent-hub/projects/<name>.relay.token`(0600) → secret `/run/secrets/relay_token`. 도구 출력과 로그에서 가려짐. 허브 키는 거부. 어느 공간을 읽을지는 Relay에서 키마다 정함 |
+| 제안 | 에이전트는 못 함. 문서가 틀렸거나 없어서 일이 크게 막혔을 때만 보고에 한 줄, 제안할지는 허브가 판단 |
+| 키 교체 | 새 키로 다시 `on` |
 
 계정 전환 (한도에 걸렸을 때):
 

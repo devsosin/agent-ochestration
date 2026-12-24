@@ -231,6 +231,7 @@ ok 'printenv AGENT_HUB_PROFILE'; ok 'gh auth status'; ok 'docker compose --env-f
 ok '[ -n "$GH_TOKEN" ] && echo set'; ok 'echo ${GH_TOKEN:+set}'; ok 'echo ${#GH_TOKEN}'; ok 'echo $MAX_TOKENS'; ok "echo '\$GH_TOKEN'"
 ok 'curl -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/user'; ok 'docker login --password-stdin <<<"$GH_TOKEN"'
 ok 'git commit -m "block env, set; and /proc/1/environ"'; ok 'grep -rn "printenv" docs'; ok 'which env'; ok 'cat env'; ok 'npm run env'
+ok "relay living/rules"; no 'cat /run/secrets/relay_token'
 ok 'case $1 in set) a;; env) b;; esac'; ok 'env() { :; }'; ok 'ls # env'; ok 'X=$(cat /run/secrets/gh_token) ./run'
 ok "$(printf 'gh pr create --body "$(cat <<%sEOF%s\n1) `env` and `set` don%st print\nenv\nEOF\n)"' "'" "'" "'")"
 ok 'git push -u origin agent/1'; ok 'gh pr create --fill'
