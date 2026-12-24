@@ -629,6 +629,11 @@ check "lsp: off without rust" null "$(jq -r '.env.AGENT_HUB_PLUGINS' "$(settings
 check "lsp: harness stays on" 1 "$(jq -r '.env.AGENT_HUB_HARNESS' "$(settings_file lsp)")"
 rm -rf "$PLUGINS_DIR/claude-plugins-official"
 
+# Build queue volume (image/heavy): made once, writable for every container's user.
+( docker() { echo "$*" >> "$AGENT_HUB_HOME/slots.log"; [ "$1 $2" != "volume inspect" ] || [ -f "$AGENT_HUB_HOME/slots.there" ]; }
+  slots_volume agent-hub:base; : > "$AGENT_HUB_HOME/slots.there"; slots_volume agent-hub:base )
+check "slots volume: created and opened once" "1 1" "$(grep -c '^volume create agent-hub-slots' "$AGENT_HUB_HOME/slots.log") $(grep -c 'agent-hub:base 1777 /slots' "$AGENT_HUB_HOME/slots.log")"
+
 # knowledge MCP (proj knowledge): per-project tokens, the server's config, network joins. docker is stubbed.
 dlog="$AGENT_HUB_HOME/docker.log"; : > "$dlog"; krun=no
 docker() { echo "$*" >> "$dlog"; case "$1" in image) return 1 ;; inspect) [ "$krun" = yes ] && [ "${3:-}" = '{{.State.Running}}' ] && echo true; return 0 ;; esac; return 0; }

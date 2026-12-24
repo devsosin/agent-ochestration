@@ -213,6 +213,7 @@ rm -rf "$b"
 # Printing the environment or a token (./secrets check through guard). All values here are fake.
 no() { check "secrets: $1" deny "$(verdict Bash command "$1")"; }
 ok() { check "secrets: $1" allow "$(verdict Bash command "$1")"; }
+no 'heavy env'; ok 'heavy cargo test'
 no "env | grep -i -E 'docker|hub' | sed 's/=.*TOKEN.*//'"   # the incident (2026-12-23)
 no 'env'; no 'printenv'; no 'export -p'; no 'export'; no 'set'; no 'declare -p'; no 'declare -x'
 no '/usr/bin/env | sort'; no 'env -0'; no 'env > /tmp/x'; no 'FOO=1 env'; no 'env FOO=1'; no 'env -u HOME'

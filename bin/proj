@@ -15,6 +15,8 @@ KNOWLEDGE_CTR=knowledge-mcp
 KNOWLEDGE_IMAGE=agent-hub:knowledge-mcp
 DEFAULT_ACCOUNT="${DEFAULT_ACCOUNT:-}"
 MAX_TASKS="${MAX_TASKS:-2}"
+HEAVY_SLOTS="${HEAVY_SLOTS:-2}"           # builds and tests at once on this machine, per lane (image/heavy); 0 = no queue
+SLOTS_VOLUME=agent-hub-slots
 IDLE_HOURS="${IDLE_HOURS:-3}"
 USAGE_MAX="${USAGE_MAX:-0.95}"
 USAGE_STALE="${USAGE_STALE:-1800}"
@@ -58,6 +60,14 @@ project_var() { # project_var <name> <KEY>
   sed -n "s/^$2=//p" "$(env_file "$1")" | head -1
 }
 
+slots_volume() { # slots_volume <image>: the shared volume for build turns, writable for every container's user
+  ! docker volume inspect "$SLOTS_VOLUME" >/dev/null 2>&1 || return 0
+  docker volume create "$SLOTS_VOLUME" >/dev/null
+  # An image from before the queue has no such folder to copy the ownership from.
+  docker run --rm --network none -u root --entrypoint chmod -v "$SLOTS_VOLUME:/slots" "$1" 1777 /slots >/dev/null \
+    || echo "warning: volume $SLOTS_VOLUME is not writable; builds and tests will not wait for each other" >&2
+}
+
 dc() { # dc <name> <compose args...>
   local name="$1"; shift
   ensure_settings "$name"; mkdir -p "$PLUGINS_DIR"   # missing bind sources would become empty directories
@@ -67,6 +77,7 @@ dc() { # dc <name> <compose args...>
   # made here so Docker does not.
   export CODEX_DIR; CODEX_DIR="$(helper_mount "$name" codex)"
   ( umask 077; mkdir -p "$CODEX_DIR" )
+  case " $* " in *" up "*) slots_volume "$(project_var "$name" IMAGE)" ;; esac
   local refs rc=0; refs="$(refs_override "$name")"   # read-only reference repos (proj ref), if any
   # The knowledge secret must exist even while knowledge is off (empty token).
   export KNOWLEDGE_TOKEN_FILE; KNOWLEDGE_TOKEN_FILE="$(knowledge_token_file "$name")"
@@ -927,7 +938,7 @@ unsaved_work() { # prints what would be lost by deleting the checkout; empty whe
     # Workspace: check each repo; anything else at the top level exists only here.
     for e in "$1"/* "$1"/.[!.]*; do
       [ -e "$e" ] || continue
-      case "$(basename "$e")" in .worktrees|.DS_Store) continue ;; esac
+      case "$(basename "$e")" in .worktrees|.pnpm-store|.DS_Store) continue ;; esac
       if [ -d "$e" ] && is_repo "$e"; then unsaved_work "$e"; else echo "not in any repo: $e"; fi
     done
     return 0
@@ -1242,7 +1253,7 @@ uninstall_agent() {
 
 cmd_shell() {
   require_project "${1:-}"; ensure_up "$1"
-  docker exec -it -w "$(project_var "$1" PROJECT_DIR)" "$(container "$1")" bash -l
+  docker exec -it -e HEAVY_SLOTS="$HEAVY_SLOTS" -w "$(project_var "$1" PROJECT_DIR)" "$(container "$1")" bash -l
 }
 
 # --- usage, model, idle ---------------------------------------------------------
@@ -1549,7 +1560,8 @@ launch() { # launch <task dir> [session id to resume]
   else
     sys="$sys Do not merge pull requests, git merge into the default branch, or push to it: merging happens only in merge tasks the user asks for."
   fi
-  sys="$sys Run subagents in the foreground and wait for them: never end your turn while a background subagent runs (ending the task stops it and leaves its worktree uncommitted). Before you finish, remove what this task created outside the commit: caches inside the checkout (e.g. .pnpm-store), scratch containers, temp files. Name temp files with the task id or use mktemp, never a fixed /tmp name (parallel tasks share /tmp)."
+  sys="$sys Run subagents in the foreground and wait for them: never end your turn while a background subagent runs (ending the task stops it and leaves its worktree uncommitted). Before you finish, remove what this task created outside the commit: scratch containers, temp files, caches it made in odd places. Keep what later tasks reuse: target/, node_modules and .pnpm-store at the project root (never commit them). Name temp files with the task id or use mktemp, never a fixed /tmp name (parallel tasks share /tmp)."
+  sys="$sys Builds and tests of all projects on this machine take turns: cargo and pnpm wait by themselves, put \`heavy\` in front of other heavy commands (docker build, cargo or tests inside another container). Give such commands a long timeout (up to 3600000 ms); a wait is normal, never stop or repeat a waiting command."
   sys="$sys Helper on your PATH, for work you can hand off (see --help): ask-codex (read-only analysis; --write for one scoped change; --image <file> for a GPT image). --write runs do not commit: review its diff and commit yourself. Give them a narrow scope and ask for a short structured answer; never use them to review whole diffs."
   sys="$sys Do not push or open pull requests unless the task asks. End with a short report: what changed, how you verified it, open questions. In the report, give file paths relative to the working directory, never absolute."
   rm -f "$d/exit" "$d/pid"
@@ -1557,7 +1569,7 @@ launch() { # launch <task dir> [session id to resume]
   ensure_up "$project"; ensure_settings "$project"   # profile rules from the repo, for this run
   image_stale "$project"
   # Detached inside the container so the run outlives this shell; the sh pid marks it running.
-  docker exec -d ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" "$(container "$project")" sh -c '
+  docker exec -d ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
     t="$1"; w="$2"; s="$3"; shift 3
     echo $$ > "$t/pid"
     cd "$w" || { echo 127 > "$t/exit"; exit 0; }
@@ -1583,7 +1595,7 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
       sys="$sys on the checked-out branch. Do not commit unless the task asks."
     fi
     is_repo "$workdir" || sys="$sys This is a multi-repo workspace: each subfolder with its own .git is a separate repository. Commit in the repository you changed, on a new branch, never on its default branch."
-    sys="$sys Do not merge, push, open pull requests, or read .env files. Run the project's checks for what you changed. Remove what this task created outside the commit (caches, temp files). End with a short report: what changed, how you verified it, open questions; file paths relative to the working directory."
+    sys="$sys Do not merge, push, open pull requests, or read .env files. Run the project's checks for what you changed. Builds and tests of all projects take turns: cargo and pnpm may wait a long time, so give them a long timeout and never stop or repeat a waiting command. Remove what this task created outside the commit (temp files; keep target/, node_modules and .pnpm-store). End with a short report: what changed, how you verified it, open questions; file paths relative to the working directory."
     printf '%s\n\nTask:\n%s\n' "$sys" "$(cat "$d/prompt.txt")" > "$d/codex-prompt.txt"
   else
     cp "$d/prompt.txt" "$d/codex-prompt.txt"
@@ -1593,7 +1605,7 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
   ensure_up "$project"
   image_stale "$project"
   # The guard judges writes against the whole project folder, as for Claude tasks.
-  docker exec -d -e AGENT_HUB_PROJECT_DIR="$(project_var "$project" PROJECT_DIR)" "$(container "$project")" sh -c '
+  docker exec -d -e AGENT_HUB_PROJECT_DIR="$(project_var "$project" PROJECT_DIR)" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
     t="$1"; w="$2"; shift 2
     echo $$ > "$t/pid"
     cd "$w" || { echo 127 > "$t/exit"; exit 0; }
@@ -1665,7 +1677,7 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
   }
   BRANCH="agent/$id"
   [ -z "${4:-}" ] || git -C "$dir" rev-parse -q --verify "refs/heads/$4" >/dev/null || die "no branch $4 in $(tilde "$dir") (wrong --repo?)"
-  for t in /.worktrees/ /.claude/worktrees/; do   # task and subagent worktrees stay out of git status
+  for t in /.worktrees/ /.claude/worktrees/ /.pnpm-store/; do   # worktrees and pnpm's store stay out of git status
     grep -qxF "$t" "$dir/.git/info/exclude" 2>/dev/null || echo "$t" >> "$dir/.git/info/exclude"
   done
   [ "$wt" = 1 ] || [ -z "$(git -C "$dir" status --porcelain)" ] \

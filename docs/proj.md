@@ -102,7 +102,7 @@
    - 커밋이 있는 저장소: 체크아웃에서 기본 브랜치(`origin/HEAD`, 없으면 `main`)로부터 `agent/<id>`를 만들어 전환하고 실행. 커밋까지 하고 push·PR은 지시할 때만. 이전 작업 브랜치에 남아 있어도 새 작업은 기본 브랜치에서 시작.
    - 시작 전 호스트에서 `git fetch origin` + `git remote set-head origin --auto`: 원격에서 default branch를 바꾸면 따라가고(로컬에 없으면 만듦), 로컬 기본 브랜치가 뒤처졌으면 `origin/<기본>`에서 갈라 나온 뒤 로컬도 fast-forward. `agent/<id>`에는 upstream을 걸지 않음. 원격이 없으면 건너뛰고, fetch 실패·로컬과 원격이 갈라진 경우는 경고 후 로컬 기본 브랜치에서 시작. `--from`은 fetch하지 않음.
    - 에이전트가 서브에이전트로 병렬 작업을 나누면 서브에이전트마다 worktree 격리(`isolation: worktree`, `.claude/worktrees/`)를 쓰도록 시스템 프롬프트로 안내.
-   - 모든 작업에 시스템 프롬프트로 안내: 서브에이전트는 foreground 로 실행하고 기다림(턴 종료 시 중단·미커밋 worktree 남음), 끝내기 전에 작업이 만든 캐시(체크아웃 안 `.pnpm-store` 등)·스크래치 컨테이너·임시 파일 정리, 임시 파일 이름에 작업 id 포함 또는 `mktemp`(병렬 작업이 `/tmp` 공유).
+   - 모든 작업에 시스템 프롬프트로 안내: 서브에이전트는 foreground 로 실행하고 기다림(턴 종료 시 중단·미커밋 worktree 남음), 끝내기 전에 작업이 만든 스크래치 컨테이너·임시 파일 정리(`target/`·`node_modules`·`.pnpm-store`는 남김), 빌드·테스트는 차례를 기다릴 수 있으니 제한 시간을 길게, 임시 파일 이름에 작업 id 포함 또는 `mktemp`(병렬 작업이 `/tmp` 공유).
    - `--worktree`: `.worktrees/<id>`에 같은 브랜치를 만들고 거기서 실행(같은 프로젝트 병렬 작업용).
    - 커밋이 없는 저장소·워크스페이스 루트: 폴더에서 바로 실행하고 브랜치를 만들지 않음.
 2. `proj status` / `proj logs <id> -f`로 진행 확인.
@@ -198,6 +198,25 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | 외부 사이트 | 페이지 읽기는 WebFetch·WebSearch가 먼저. headless Chromium은 봇으로 판별되기 쉬움(`navigator.webdriver`, `HeadlessChrome` UA, 반복 접속). 차단·CAPTCHA가 나오면 우회하지 않고 멈춰서 보고 |
 | 적용 | `proj build` 후 `proj up <name>` |
 
+## 빌드·테스트 순서 (`heavy`)
+
+여러 작업이 빌드와 테스트를 겹쳐 돌리면 메모리가 모자라 실패하고 다시 시도한다. 그래서 모든 프로젝트 컨테이너가 맥미니 전체에서 정해진 수(기본 2개)만 동시에 돌린다. 코드 작성은 겹쳐도 되고, 무거운 명령만 기다린다.
+
+| 항목 | 내용 |
+|---|---|
+| 전체 차례 | `cargo build`·`test`·`clippy`·`sqlx prepare`, `pnpm test`·`build`·`e2e`, vitest·playwright 전체 실행 |
+| 좁은 차례 (따로 셈) | `cargo check`, `-p <crate>`를 준 cargo 명령, 파일을 지정한 테스트, `vitest related`. 긴 전체 검사를 기다리지 않음 |
+| 기다리지 않음 | `cargo run`·`fmt`, `pnpm install`·`dev`·`lint`·`typecheck`, rust-analyzer |
+| 동작 | `cargo`·`pnpm`은 PATH 앞의 shim이 자동으로 줄 세움. 그 밖(이미지 빌드, 다른 컨테이너 안의 테스트)은 에이전트가 `heavy <명령>`. 기다릴 때 앞의 수와 예상 시간(최근 20번 평균)을 출력하고, 차례가 오면 바로 실행 |
+| 안전장치 | 45분을 기다리면 그냥 실행. 명령이 죽으면 차례를 돌려줌. 큐를 쓸 수 없으면 그냥 실행 |
+| 동시 실행 수 | `HEAVY_SLOTS`(기본 2, 차례마다. `0`이면 끔). 다음 작업 실행부터 적용. `heavy.log`에 종료 코드 137이 보이면 메모리가 모자란 것이니 `1`로 낮춤 |
+| 기록 | `~/.agent-hub/tasks/<name>/heavy.log`: 시각, 차례, 대기 초(`wait`), 실행 초(`run`), 종료 코드(137이면 메모리 부족일 수 있음), 명령 이름 |
+
+- 에이전트의 Bash 제한 시간은 기본 10분, 최대 60분(`image/agent-run`). 기다리다 끊겨 다시 시도하지 않게.
+- 프로젝트가 자체 빌드 대기열을 갖고 있으면 빼야 한다. 두 대기열이 서로를 기다릴 수 있다.
+- pnpm 저장소(`.pnpm-store`, 프로젝트 폴더 바로 아래)는 지우지 않고 그 프로젝트의 작업들이 함께 쓴다. git에는 보이지 않게 `.git/info/exclude`에 넣는다. pnpm이 이미지에 없으면 corepack으로 `packageManager` 버전을 받는다.
+- 적용: `proj build` 후 프로젝트마다 `proj up <name>`. 옛 이미지의 컨테이너는 줄을 서지 않는다.
+
 ## Docker (프로젝트 컨테이너 안)
 
 | 항목 | 내용 |
@@ -282,7 +301,7 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | `worklog` (Stop) | 최근 1시간 안에 바뀐 파일이 있는데 `log/YYYY-MM.md`가 그 뒤에 안 바뀌었으면 한 번 막고 표에 한 행을 요청 (아래 "작업 기록") |
 | `worklog recent` (SessionStart) | 가장 최근 `log/YYYY-MM.md`의 마지막 5행을 맥락으로 넣음 |
 | `rust-check edit` (PostToolUse, dev) | Edit·Write·MultiEdit로 `.rs`에 쓴 새 텍스트에서 SQL 상태 문자열(`status = 'PENDING'`, `IN ('PAID', …)` 등)을 찾으면 바로 알림(enum + 바인딩 파라미터로). 기존 코드는 보지 않음 |
-| `rust-check stop` (Stop, dev) | 브랜치가 기본 브랜치보다 `.rs`를 바꿨으면(커밋 전후 모두, 파일 시각이 아니라 git 비교) `cargo fmt --check`와 바뀐 crate만 `cargo clippy -p <crate> --all-targets -- -D warnings`. 통과한 코드는 다시 검사하지 않음(`.git/agent-hub-rust-check`). 바뀐 crate를 쓰는 다른 crate와 테스트는 PR 전 전체 verify(harness `github-pr`)가 봄. 실패하면 한 번 막고 고치게 함(변경 전부터 있던 실패는 보고만). `Cargo.toml` 없는 저장소·git이 아닌 폴더·cargo 없는 이미지는 통과, 워크스페이스 루트면 한 단계 아래 저장소. `.sqlx`가 있고 `DATABASE_URL`이 없으면 `SQLX_OFFLINE=true`. 제한 시간 900초 |
+| `rust-check stop` (Stop, dev) | 브랜치가 기본 브랜치보다 `.rs`를 바꿨으면(커밋 전후 모두, 파일 시각이 아니라 git 비교) `cargo fmt --check`와 바뀐 crate만 `cargo clippy -p <crate> --all-targets -- -D warnings`. 통과한 코드는 다시 검사하지 않음(`.git/agent-hub-rust-check`). 바뀐 crate를 쓰는 다른 crate와 테스트는 PR 전 전체 verify(harness `github-pr`)가 봄. 실패하면 한 번 막고 고치게 함(변경 전부터 있던 실패는 보고만). `Cargo.toml` 없는 저장소·git이 아닌 폴더·cargo 없는 이미지는 통과, 워크스페이스 루트면 한 단계 아래 저장소. `.sqlx`가 있고 `DATABASE_URL`이 없으면 `SQLX_OFFLINE=true`. 제한 시간 1800초(차례 대기 포함) |
 
 - 작업은 `bypassPermissions`로 돌므로 allow·ask 규칙은 효과가 없다. 막는 것은 deny와 훅뿐.
 - 훅은 문자열 검사라 셸로 우회할 수 있다. 병합을 확실히 막으려면 GitHub 저장소에서 main 브랜치 보호를 켠다. 폴더 경계(②)도 파일 도구만 막는다.
@@ -347,6 +366,7 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | `HARNESS_DIR` | `$WORKSPACE_ROOT/harness` | 〃 |
 | `DEFAULT_ACCOUNT` | 없음 | 〃 |
 | `MAX_TASKS` | `2` (전체 동시 실행. 넘으면 거부. `proj`가 실행마다 config를 읽으므로 재시작 없이 바로 반영, `proj status` 첫 줄에 표시) | 〃 |
+| `HEAVY_SLOTS` | `2` (동시에 돌 빌드·테스트 수. "빌드·테스트 순서") | 〃 |
 | `USAGE_MAX` | `0.95` (계정의 5시간·7일 한도 중 하나라도 넘으면 새 작업 거부) | 〃 |
 | `IDLE_HOURS` | `3` (`proj idle` 기본값) | 〃 |
 | `USAGE_STALE` | `1800` (작업 시작 시 사용량 값이 이보다 오래됐으면 먼저 짧은 요청으로 갱신, 초) | 〃 |

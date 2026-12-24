@@ -36,7 +36,9 @@ COPY agent-run /usr/local/bin/agent-run
 COPY plugin-dirs /usr/local/lib/agent-hub/plugin-dirs
 COPY install-web /usr/local/lib/agent-hub/install-web
 COPY mcp.json /etc/agent-hub/mcp.json
-COPY ask-codex agent-usage /usr/local/bin/
+COPY ask-codex agent-usage heavy /usr/local/bin/
+# Builds and tests of all projects take turns (heavy): shims/ comes first on PATH and queues pnpm and, in Rust images, cargo.
+COPY shim /usr/local/lib/agent-hub/shim
 # Codex system config: managed guard hook (hooks/cli-guard); user and project hooks are ignored. Root-owned, not
 # writable by the agent (COPY keeps the checkout's file mode).
 COPY codex-requirements.toml /etc/codex/requirements.toml
@@ -44,13 +46,15 @@ RUN chown -R root:root /etc/codex /etc/agent-hub \
  && chmod 755 /etc/codex /etc/agent-hub && chmod 644 /etc/codex/requirements.toml /etc/agent-hub/*
 # Hooks the settings profiles point at (image/settings/common.json).
 COPY hooks/ /usr/local/lib/agent-hub/hooks/
-RUN chmod 755 /usr/local/bin/agent-run /usr/local/bin/ask-codex /usr/local/bin/agent-usage /usr/local/lib/agent-hub/plugin-dirs /usr/local/lib/agent-hub/install-web /usr/local/lib/agent-hub/hooks/* \
+RUN chmod 755 /usr/local/bin/agent-run /usr/local/bin/ask-codex /usr/local/bin/agent-usage /usr/local/bin/heavy /usr/local/lib/agent-hub/shim /usr/local/lib/agent-hub/plugin-dirs /usr/local/lib/agent-hub/install-web /usr/local/lib/agent-hub/hooks/* \
+ && install -d /usr/local/lib/agent-hub/shims && ln -s ../shim /usr/local/lib/agent-hub/shims/pnpm \
  && echo '. /etc/profile.d/agent-hub.sh' >> /etc/bash.bashrc \
  # Mount points owned by node so named volumes copy that ownership on first mount.
- && install -d -o node -g node /home/node/.claude /home/node/.codex /usr/local/cargo/registry /usr/local/cargo/git /var/agent-hub/tasks
+ && install -d -o node -g node /home/node/.claude /home/node/.codex /usr/local/cargo/registry /usr/local/cargo/git /var/agent-hub/tasks /var/agent-hub/slots
 
 # Updates come from rebuilding the image, not from inside a running container.
-ENV DISABLE_AUTOUPDATER=1 \
+ENV PATH=/usr/local/lib/agent-hub/shims:$PATH \
+    DISABLE_AUTOUPDATER=1 \
     TZ=Asia/Seoul \
     CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 \
     CLAUDE_CONFIG_DIR=/home/node/.claude
@@ -71,13 +75,14 @@ USER node
 
 FROM base AS rust
 USER root
-ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/lib/agent-hub/shims:/usr/local/cargo/bin:$PATH
 # rust-analyzer: Claude Code's LSP (plugin rust-analyzer-lsp@claude-plugins-official, which bin/proj turns on).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --component rustfmt,clippy,rust-analyzer --no-modify-path \
- && chown -R node:node /usr/local/cargo /usr/local/rustup
+ && chown -R node:node /usr/local/cargo /usr/local/rustup \
+ && ln -s ../shim /usr/local/lib/agent-hub/shims/cargo
 USER node
 
 
