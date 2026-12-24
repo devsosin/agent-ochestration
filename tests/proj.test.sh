@@ -380,6 +380,19 @@ td="$(mktemp -d)"
 printf '## 2026-12-23\nFix #12 and (acme/api#7), see https://github.com/acme/web/issues/9#issuecomment-1. #12 again, color #fff, a&#39;b, x#3\n' > "$td/prompts.log"
 check "task issues: forms, once each" "#12 acme/api#7 acme/web#9" "$(task_issues "$td")"
 echo 'rename the helper' > "$td/prompts.log"; check "task issues: none" "" "$(task_issues "$td")"
+echo 'Review client PR #231, #232와 #90 for issue #12' > "$td/prompts.log"; check "task issues: pull requests left out" "#12" "$(task_issues "$td")"
+echo MERGE=1 > "$td/meta"; echo 'Merge #5 and acme/web PR #6. 이슈 #13, Refs acme/api#7' > "$td/prompts.log"
+check "task issues: merge task, bare numbers are pull requests" "#13 acme/api#7" "$(task_issues "$td")"
+
+# The report a Stop hook interrupted stays in the result.
+ev() { jq -nc --arg t "$1" --arg i "$2" --arg x "$3" '{type: $t, message: {id: $i, content: [{type: "text", text: $x}]}, parent_tool_use_id: null}'; }
+{ echo '{"type":"system","subtype":"init"}'; ev assistant m0 "old report"; ev user u "Stop hook feedback:
+x"; echo '{"type":"result","result":"old"}'
+  echo '{"type":"system","subtype":"init"}'; ev assistant m1 "full"; ev assistant m1 "report"; ev user u "Stop hook feedback:
+add a row"; ev assistant m2 "row added"; echo '{"type":"result","result":"row added"}'; } > "$td/log.jsonl"
+check "task result: report before the hook, last run only" "full||report||--- after a stop hook:||row added|" "$(task_result "$td" | tr '\n' '|')"
+{ echo '{"type":"system","subtype":"init"}'; ev assistant m1 "done"; echo '{"type":"result","result":"done"}'; } > "$td/log.jsonl"
+check "task result: no hook, unchanged" "done" "$(task_result "$td")"
 rm -rf "$td"
 
 # transcript.md is built from Claude Code's session files ($HUB/sessions/<project>/, bind-mounted .claude/projects).

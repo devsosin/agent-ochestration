@@ -11,7 +11,7 @@ ARG CLAUDE_CODE_VERSION=latest
 ARG CODEX_VERSION=latest
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git jq ripgrep less procps openssh-client bubblewrap \
+ && apt-get install -y --no-install-recommends ca-certificates curl git jq python3 ripgrep less procps openssh-client bubblewrap \
  && install -d -m 0755 /etc/apt/keyrings \
  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
