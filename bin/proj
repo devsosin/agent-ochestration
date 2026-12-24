@@ -404,7 +404,7 @@ cmd_build() {
 }
 
 cmd_new() {
-  local name="${1:-}" repo="" create="" ws=0 account="$DEFAULT_ACCOUNT" image="" mem="6g" alias="" profile=dev dir
+  local name="${1:-}" repo="" create="" copy="" ws=0 account="$DEFAULT_ACCOUNT" image="" mem="6g" alias="" profile=dev dir found=""
   valid_name "$name" || die "usage: proj new <name> [--repo URL|owner/name | --create [--public] | --workspace] [--alias 별칭] [--account A] [--image I] [--mem 6g] [--profile dev|marketing]"
   shift
   while [ $# -gt 0 ]; do
@@ -413,6 +413,7 @@ cmd_new() {
       --create) create="${create:-private}"; shift ;;
       --public) create=public; shift ;;
       --workspace) ws=1; shift ;;
+      --allow-copy) copy=1; shift ;;
       --account) account="$2"; shift 2 ;;
       --image) image="$2"; shift 2 ;;
       --mem) mem="$2"; shift 2 ;;
@@ -421,14 +422,30 @@ cmd_new() {
       *) die "unknown option: $1" ;;
     esac
   done
+  [ -z "$repo" ] || [ -z "$create" ] || die "--repo and --create are exclusive"
+  # The repository may be here already, also under another name: open that folder instead of a second copy.
+  if [ -n "$repo" ] && [ -z "$copy" ]; then
+    found="$(checkouts "$repo")"
+    ! printf '%s\n' "$found" | grep -xF "$name" >/dev/null || [ -f "$(env_file "$(printf '%s\n' "$found" | sed 's#/.*##;q')")" ] || found="$name"
+    if [ -n "$found" ]; then
+      name="$(printf '%s\n' "$found" | sed 's#/.*##;q')"
+      if [ -f "$(env_file "$name")" ]; then
+        [ -n "$(running_tasks "$name")" ] || dc "$name" up -d
+        echo "already here: project '$name' ($(tilde "$WORKSPACE_ROOT/$(printf '%s\n' "$found" | head -1)"))"
+        return
+      fi
+      [ "$(printf '%s\n' "$found" | wc -l | tr -d ' ')" = 1 ] || die "several folders hold $repo: $(echo $found). Pick one: proj new <folder>"
+      valid_name "$name" || die "$repo is already at $(tilde "$WORKSPACE_ROOT/$found"); rename that folder to register it"
+      echo "already here: $(tilde "$WORKSPACE_ROOT/$found")"
+      repo=""; [ "$found" = "$name" ] || ws=1
+    fi
+  fi
   [ ! -f "$(env_file "$name")" ] || die "project already registered: $name"
   [ "$(printf '%s' "$name" | tr 'A-Z' 'a-z')" != refs ] || die "refs is reserved for reference repos ($(tilde "$REFS_DIR"), proj ref)"
   valid_profile "$profile" || die "unknown profile: $profile (profiles: $(profiles))"
   [ -n "$account" ] || die "no account: pass --account or set DEFAULT_ACCOUNT in $HUB/config"
   [ -s "$(account_dir "$account")/claude.token" ] || die "account '$account' has no Claude token (proj account add $account)"
   [ -d "$HARNESS_DIR" ] || die "harness not found at $HARNESS_DIR (set HARNESS_DIR)"
-
-  [ -z "$repo" ] || [ -z "$create" ] || die "--repo and --create are exclusive"
 
   dir="$WORKSPACE_ROOT/$name"
   if [ "$ws" = 1 ]; then
@@ -508,6 +525,25 @@ sync_lsp() { # sync_lsp <name>
   esac
 }
 
+repo_key() { # repo_key <URL | owner/name>: host/owner/name, the same for every way to write one repository
+  printf '%s\n' "$1" | tr 'A-Z' 'a-z' | sed -E 's#^[a-z+]+://##; s#^[^/@]*@##; s#^([^/:]+):([0-9]+/)?#\1/#; s#/+$##; s#\.git$##; s#^([^/]+/[^/]+)$#github.com/\1#'
+}
+checkouts() { # checkouts <URL | owner/name>: its folders in the workspace root (web, shop/api), registered ones first
+  local key root r p new=""
+  key="$(repo_key "$1")"; root="$(cd "$WORKSPACE_ROOT" && pwd -P)"
+  for r in "$root"/*/ "$root"/*/*/; do
+    p="${r%/}"
+    # Not reference repos, the harness, or a submodule of a repo.
+    [ -e "$p/.git" ] && [ ! -e "$(dirname "$p")/.git" ] || continue
+    [ ! "$p" -ef "$HARNESS_DIR" ] && [ ! "$(dirname "$p")" -ef "$REFS_DIR" ] || continue
+    [ "$(repo_key "$(git -C "$p" remote get-url origin 2>/dev/null || true)")" = "$key" ] || continue
+    p="${p#"$root"/}"
+    if [ -f "$(env_file "${p%%/*}")" ]; then echo "$p"; else new="$new$p
+"; fi
+  done
+  printf '%s' "$new"
+}
+
 fetch_repo() { # fetch_repo <dir> <repo: URL | owner/name | ""> <create: "" | private | public>
   local dir="$1" repo="$2" create="$3"
   if [ -n "$repo" ]; then
@@ -535,7 +571,7 @@ set_var() { # set_var <name> <KEY> <value>: replace one line of the project's en
 }
 
 cmd_add() { # proj add <workspace> <repo-folder> [--repo URL|owner/name | --create [--public]]
-  local name="${1:-}" sub="${2:-}" repo="" create="" dir cur want
+  local name="${1:-}" sub="${2:-}" repo="" create="" copy="" dir cur want
   require_project "$name"
   valid_name "$sub" || die "usage: proj add <workspace> <repo-folder> [--repo URL|owner/name | --create [--public]]"
   shift 2
@@ -544,12 +580,17 @@ cmd_add() { # proj add <workspace> <repo-folder> [--repo URL|owner/name | --crea
       --repo) repo="$2"; shift 2 ;;
       --create) create="${create:-private}"; shift ;;
       --public) create=public; shift ;;
+      --allow-copy) copy=1; shift ;;
       *) die "unknown option: $1" ;;
     esac
   done
   [ -z "$repo" ] || [ -z "$create" ] || die "--repo and --create are exclusive"
   dir="$(project_var "$name" PROJECT_DIR)"
   ! is_repo "$dir" || die "$name is a single-repo project; proj add is for workspaces (proj new <name> --workspace)"
+  if [ -n "$repo" ] && [ -z "$copy" ]; then
+    cur="$(checkouts "$repo" | head -1)"
+    [ -z "$cur" ] || die "$repo is already at $(tilde "$WORKSPACE_ROOT/$cur") (a second one: --allow-copy)"
+  fi
   fetch_repo "$dir/$sub" "$repo" "$create"
   echo "added $sub to $name ($(tilde "$dir/$sub"))"
   cur="$(project_var "$name" IMAGE)"; want="$(image_union "$cur" "$(image_for "$dir/$sub")")"
@@ -2212,6 +2253,7 @@ Projects
   proj new <name> [options]                   register a folder, clone a repo or create one
       --repo <URL|owner/name> | --create [--public] | --workspace
       --alias <별칭>  --account <alias>  --image <image>  --mem 6g  --profile dev|marketing
+      --allow-copy             clone although the repo is in the workspace already (otherwise that folder is opened)
   proj add <workspace> <folder> [--repo <URL|owner/name> | --create [--public]]   add a repo to a workspace
   proj up|down|shell <name>                   start or re-create / stop / open a shell in the container
   proj rm <name> [--purge] [--yes]            remove containers and what the agent started in Docker

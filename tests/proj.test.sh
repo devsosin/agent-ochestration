@@ -556,6 +556,30 @@ check "ref rm drops it from the list" "" "$(project_var refp REFS)"
 check "ref rm removes the override" no "$([ -f "$(refs_file refp)" ] && echo yes || echo no)"
 check "ref rm keeps the clone" yes "$([ -d "$REFS_DIR/api/.git" ] && echo yes || echo no)"
 check "ref rm of an unmounted ref refused" "not mounted" "$( (cmd_ref rm refp api) 2>&1 | grep -o 'not mounted' || true)"
+# The same repository under another name (proj new, add).
+for u in acme/Web https://github.com/acme/web.git git@github.com:acme/web.git ssh://git@github.com/acme/web https://tok@github.com/acme/web/ ssh://git@github.com:22/acme/web.git; do
+  check "repo key: $u" github.com/acme/web "$(repo_key "$u")"
+done
+check "repo key: another host stays apart" gitlab.com/acme/web "$(repo_key https://gitlab.com/acme/web)"
+( ws="$(cd "$(mktemp -d)" && pwd -P)"; WORKSPACE_ROOT="$ws"; REFS_DIR="$ws/refs"; HARNESS_DIR="$ws/harness"; mkdir "$ws/shop"
+  mk() { git init -q "$ws/$1"; git -C "$ws/$1" remote add origin "https://github.com/acme/$2"; }
+  dc() { echo "dc $*"; }; docker() { :; }; sync_lsp() { :; }; fetch_repo() { [ -d "$1" ] || { echo "cloned $2"; mkdir -p "$1"; }; }
+  n() { (cmd_new "$@" --account a) 2>&1 || true; }
+  mkdir -p "$(account_dir a)"; echo t > "$(account_dir a)/claude.token"
+  mk web web.git; mk web/sub sub; mk shop/api api; mk refs/lib lib; mk harness harness
+  check "new: finds the folder under another name and registers it" "1 1 0" "$(o="$(n site --repo git@github.com:Acme/web.git)"; echo "$(echo "$o" | grep -c "project 'web' ready") $(echo "$o" | grep -c '^dc web up') $(echo "$o" | grep -c cloned)")"
+  check "new: a registered one is only started" "dc web up -d|already here: project 'web' ($(tilde "$ws/web"))" "$(n site --repo acme/web | tr '\n' '|' | sed 's/|$//')"
+  check "new: not while a task runs there" 0 "$( (running_tasks() { echo x; }; n web --repo acme/web) | grep -c '^dc')"
+  check "new: a repo inside a workspace opens the workspace" "1 $ws/shop" "$(n api --repo acme/api | grep -c "project 'shop' ready") $(project_var shop PROJECT_DIR)"
+  check "new: other repos, submodules, references and the harness are cloned" 4 "$(for r in other sub lib harness; do n "x-$r" --repo "acme/$r"; done | grep -c cloned)"
+  check "new: --allow-copy clones" 1 "$(n copy --repo acme/web --allow-copy | grep -c cloned)"
+  check "add: says where the repo is" 1 "$( (cmd_add shop web --repo acme/web) 2>&1 | grep -c 'already at .*/web ')"
+  mk two-a two; mk two-b two
+  check "new: several unregistered folders, the user picks" 1 "$(n two --repo acme/two | grep -c 'two-a two-b. Pick one')"
+  check "new: the folder of that name is picked" 1 "$(n two-b --repo acme/two | grep -c "project 'two-b' ready")"
+  check "new: then the registered one wins" 1 "$(n two-a --repo acme/two | grep -c "already here: project 'two-b'")"
+  for p in web shop copy two-b x-other x-sub x-lib x-harness; do rm -f "$(env_file "$p")"; done
+  rm -rf "$ws" "$(account_dir a)"; [ "$fails" = 0 ] ) || fails=$((fails + 1))
 check "project name refs is reserved" reserved "$( (cmd_new Refs) 2>&1 | grep -o reserved || true)"
 eval "$(declare -f dc_real | sed '1s/^dc_real /dc /')"; rm -rf "$o" "$(dirname "$REFS_DIR")"
 
