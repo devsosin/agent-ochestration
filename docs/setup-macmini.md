@@ -97,7 +97,7 @@ proj idle install 3           # 30분마다 3시간 쉰 컨테이너 중지 (로
 
 ```bash
 proj new shop-be --repo devsosin/SosinCommerce-BE --alias 커머스백엔드      # Rust면 rust 이미지 자동
-proj new shop --workspace --alias 쇼핑몰 && proj add shop api --repo devsosin/SosinCommerce-BE
+proj new shop --workspace --alias 쇼핑몰 && proj add shop api --repo <owner/name>
 ```
 
 ## 8. 확인
