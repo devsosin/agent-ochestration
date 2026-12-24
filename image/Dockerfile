@@ -73,6 +73,13 @@ COPY mcp-web.json /etc/agent-hub/mcp.json
 USER node
 
 
+# Compiled apart from base, so that a new Claude Code version does not compile it again. Same Debian as base.
+# The version and features are the ones of harness docs/rust/templates/verify.sh, which installs it when it is missing.
+FROM rust:1-slim-bookworm AS sqlx-cli
+ARG SQLX_CLI_VERSION=0.9.0
+RUN cargo install sqlx-cli --version "$SQLX_CLI_VERSION" --locked --no-default-features --features postgres,rustls --root /out
+
+
 FROM base AS rust
 USER root
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/lib/agent-hub/shims:/usr/local/cargo/bin:$PATH
@@ -83,6 +90,7 @@ RUN apt-get update \
  && curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --component rustfmt,clippy,rust-analyzer --no-modify-path \
  && chown -R node:node /usr/local/cargo /usr/local/rustup \
  && ln -s ../shim /usr/local/lib/agent-hub/shims/cargo
+COPY --from=sqlx-cli --chown=node:node /out/bin/ /usr/local/cargo/bin/
 USER node
 
 

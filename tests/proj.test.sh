@@ -375,6 +375,35 @@ check "sync: unreachable origin only warns" "could not fetch" "$( (task_workdir 
 check "sync: unreachable origin still starts the task" "develop" "$(task_workdir "$r" s4 1 2>/dev/null && echo "$BASE")"
 rm -rf "$o"
 
+# proj clean: worktrees of merged work go, everything else stays.
+c="$(cd "$(mktemp -d)" && pwd -P)"; git init -q --bare -b main "$c/o.git"; git clone -q "$c/o.git" "$c/r" 2>/dev/null; r="$c/r"
+g() { git -c user.name=t -c user.email=t@t "$@"; }
+git -C "$r" switch -q -c main 2>/dev/null || true; g -C "$r" commit -q --allow-empty -m a; git -C "$r" push -q origin main 2>/dev/null; git -C "$r" remote set-head origin main
+echo /.worktrees/ >> "$r/.git/info/exclude"; echo /.claude/worktrees/ >> "$r/.git/info/exclude"
+printf 'PROJECT_DIR=%s\n' "$r" > "$(env_file cl)"
+wt() { git -C "$r" worktree add -q -b "$2" "$r/$1/$3"; }   # wt <folder> <branch> <name>
+for n in merged squash open dirty busy; do wt .worktrees "agent/$n" "$n"; mkdir -p "$HUB/tasks/cl/$n"; printf 'BRANCH=agent/%s\nWORKDIR=%s\n' "$n" "$r/.worktrees/$n" > "$HUB/tasks/cl/$n/meta"; done
+for n in merged squash open dirty busy; do g -C "$r/.worktrees/$n" commit -q --allow-empty -m "$n"; done
+for n in merged dirty busy; do g -C "$r" merge -q -m m "agent/$n"; done; git -C "$r" push -q origin main 2>/dev/null
+echo x > "$r/.worktrees/dirty/x"; git -C "$r/.worktrees/merged" branch -m feat/merged
+wt .claude/worktrees sub sub; wt .claude/worktrees lock lock; git -C "$r" worktree lock "$r/.claude/worktrees/lock"
+wt .worktrees outer outer; git -C "$r" worktree add -q -b inner "$r/.worktrees/outer/.claude/worktrees/inner"; echo x > "$r/.worktrees/outer/.claude/worktrees/inner/x"
+( set +e; gh() { git -C "$c/r" rev-parse agent/squash; }; running_tasks() { echo "$HUB/tasks/cl/busy"; }
+  o="$(cmd_clean cl --dry-run)"; echo "$o" | grep -c '^would remove' > "$c/dry"; ls "$r/.worktrees" | wc -l | tr -d ' ' >> "$c/dry"
+  CLEAN_HOURS=24 clean_auto > "$c/auto"; cmd_clean cl > "$c/out" )
+check "clean: dry run removes nothing" "4 6" "$(tr '\n' ' ' < "$c/dry" | sed 's/ $//')"
+check "clean: automatic run leaves fresh ones" "" "$(cat "$c/auto")"
+check "clean: merged, squash-merged and subagent worktrees go" "merged squash sub" "$(sed -n 's/^removed  .*worktrees\/\([a-z]*\) .*/\1/p' "$c/out" | sort | tr '\n' ' ' | sed 's/ $//')"
+check "clean: the rest stays, with the reason" "busy:a task is running dirty:uncommitted changes inner:uncommitted changes lock:locked open:not merged outer:holds another worktree" \
+  "$(sed -n 's/^kept .*worktrees\/\([a-z]*\): /\1:/p' "$c/out" | sort | tr '\n' ' ' | sed 's/ $//')"
+check "clean: branches stay" 2 "$(git -C "$r" branch --list feat/merged agent/squash | wc -l | tr -d ' ')"
+check "clean: a renamed branch is remembered" feat/merged "$(meta "$HUB/tasks/cl/merged" BRANCH)"
+check "close refuses a folder holding another worktree" yes "$(d="$HUB/tasks/cl/outer"; mkdir -p "$d"; printf 'PROJECT=cl\nBRANCH=outer\nWORKDIR=%s\n' "$r/.worktrees/outer" > "$d/meta"; echo 0 > "$d/exit"; o="$( (cmd_close outer) 2>&1 || true)"; case "$o" in *"another worktree is inside"*) echo yes ;; *) echo no ;; esac)"
+d="$HUB/tasks/cl/merged"; echo PROJECT=cl >> "$d/meta"; echo 0 > "$d/exit"; echo '{"type":"system","subtype":"init","session_id":"s-9"}' > "$d/log.jsonl"; mkdir -p "$HUB/sessions/cl"; : > "$HUB/sessions/cl/s-9.jsonl"
+( launch() { :; }; cmd_reply merged more )
+check "reply brings a removed worktree back" feat/merged "$(git -C "$r/.worktrees/merged" rev-parse --abbrev-ref HEAD)"
+rm -rf "$c" "$(env_file cl)" "$HUB/tasks/cl" "$HUB/sessions/cl"
+
 # Issues named in a task's prompts (image/hooks/pr-check acts on them).
 td="$(mktemp -d)"
 printf '## 2026-12-23\nFix #12 and (acme/api#7), see https://github.com/acme/web/issues/9#issuecomment-1. #12 again, color #fff, a&#39;b, x#3\n' > "$td/prompts.log"

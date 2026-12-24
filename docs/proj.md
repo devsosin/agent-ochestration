@@ -18,6 +18,7 @@
 | `proj diff <task>` | 커밋 안 된 변경, base 이후 작업 브랜치 커밋, diffstat, VS Code로 여는 경로 |
 | `proj transcript <task>` | 대화 기록 `transcript.md`를 지금 다시 만듦 (진행 중이면 그 시점까지). 아래 "대화 기록" |
 | `proj close <task>` | 체크아웃 작업: 아무것도 지우지 않음. 작업 브랜치에 있고 변경이 없으면 기본 브랜치로 돌아감. worktree 작업: worktree 삭제(브랜치 유지), 커밋 안 된 변경이 있으면 거부 |
+| `proj clean [name] [--dry-run]` | merge된 worktree를 지금 모두 정리하고 남긴 것은 이유를 출력. `--dry-run`은 목록만. 평소에는 자동 (아래 "worktree 정리") |
 | `proj ask <name> codex [--repo <folder>] [--image <file.png> [--ref <path>]…] [--timeout 초] <지시…\|->` | 그 프로젝트 컨테이너에서 `ask-codex`를 읽기 전용으로 한 번 실행하고 답을 출력(작업 아님, `MAX_TASKS`·Claude 한도와 무관). `--image`는 GPT 이미지를 만들어 ask 폴더에 저장(컨테이너에서 `/var/agent-hub/tasks/asks/<id>/`). Codex의 도구 호출은 guard 훅을 거침. 기록 `tasks/<name>/asks/<id>/`, `~/.agent-hub/ask.log` |
 
 ### 프로젝트
@@ -68,7 +69,7 @@
 |---|---|
 | `proj build` | 이미지 `agent-hub:base`, `web`, `rust`, `rust-web`, `dockerproxy` 빌드 (Claude Code 업데이트도 이것으로: npm의 최신 버전 번호를 build arg로 넘겨 캐시된 옛 버전을 쓰지 않음. 반영은 `proj up <name>`). 코드에 맞지 않는 이미지를 쓰는 프로젝트는 `proj image` 명령을 안내 (아래 "이미지"). 이미지에 `agent-hub.image-rev`(빌드한 `image/` 폴더의 git tree) 라벨을 붙임 → 작업 시작과 `proj plugin <name> ls`가 컨테이너 이미지가 이 checkout보다 오래됐으면 경고(`git pull` 뒤 `image/`가 바뀌었으면 `proj build` 후 `proj up <name>`) |
 | `proj hub init` / `login` / `run` / `install` / `uninstall` / `status` | 메인 에이전트 관리 (아래 "메인 에이전트") |
-| `proj idle [시간]` / `idle install [시간]` / `idle uninstall` | 작업·셸·활동이 없는 지 N시간(기본 3) 지난 컨테이너 중지. 에이전트가 띄운 컨테이너(DB 등)는 활동으로 보지 않고 함께 멈춤. `install`은 30분마다 실행하도록 launchd 등록. 멈춘 컨테이너는 다음 작업이나 `proj up`에서 다시 켜짐 |
+| `proj idle [시간]` / `idle install [시간]` / `idle uninstall` | 작업·셸·활동이 없는 지 N시간(기본 3) 지난 컨테이너 중지. 에이전트가 띄운 컨테이너(DB 등)는 활동으로 보지 않고 함께 멈춤. `install`은 30분마다 실행하도록 launchd 등록. 멈춘 컨테이너는 다음 작업이나 `proj up`에서 다시 켜짐. merge된 worktree 정리도 함께 함 |
 
 ## Codex 작업
 
@@ -109,6 +110,18 @@
 3. `proj diff <id>` → VS Code로 프로젝트 폴더(`--worktree`면 worktree)를 열어 diff 확인.
 4. 고칠 점은 `proj reply <id> "…"`(같은 세션). 대화는 새로 시작하되 그 결과에서 이어 가려면 `proj task <name> --from <id> "…"`(새 세션, 그 브랜치에서 딴 새 브랜치). 끝나면 PR은 `proj reply <id> "harness github-pr로 PR 올려줘"`, 정리는 `proj close <id>`.
 
+### worktree 정리
+
+`proj idle install`을 해 두면 6시간마다 뒤에서 정리하므로 작업이 기다리지 않는다. 대상은 프로젝트 저장소의 `.worktrees/`(작업)와 `.claude/worktrees/`(서브에이전트).
+
+| 항목 | 내용 |
+|---|---|
+| 지우는 조건 | 커밋이 원격 기본 브랜치에 있거나 merge된 PR의 마지막 커밋과 같고(호스트 `gh`로 확인, squash 포함), `CLEAN_HOURS` 동안 쓰지 않음 |
+| 남기는 것 | 커밋 안 된 변경, merge 안 됨, 실행 중 작업의 폴더, 잠긴 worktree, 안에 다른 worktree가 있는 폴더 |
+| 사라지는 것 | 폴더와 그 안의 git이 무시하는 파일(`target/`, `node_modules`, 폴더에 따로 둔 `.env`). 브랜치와 작업 기록은 남음 |
+| 되돌리기 | 지운 작업에 `proj reply`를 하면 브랜치에서 폴더를 다시 만들어 이어 감 |
+
+
 ## 메인 에이전트 (hub)
 
 호스트에서 `claude remote-control`로 상시 대기하며, 폰·브라우저 채팅으로 받은 지시를 `proj`로 나눠 맡긴다. 운영 지침은 `hub/CLAUDE.md`, 권한은 `hub/settings.json`(proj·읽기 전용 git/gh, 이미지·HTML 게시용 Artifact 도구(`mcp__claude-artifacts__*` 중 삭제를 뺀 조회·게시)만 허용, 계정 폴더 읽기와 docker 직접 실행 금지). `proj hub run`이 그 안의 `~/workspace`·`~/.agent-hub`를 설정한 경로로 바꿔 `~/.agent-hub/hub-settings.json`으로 넘긴다.
@@ -131,7 +144,8 @@
 |---|---|
 | 사용자 메시지마다 (UserPromptSubmit) | 다음 작업에도 중요한 말이 있으면 지시하기 전에 `HUB.md`를 먼저 고치라고 알림. `relay:` 줄이 있는 프로젝트는 오래 쓸 기준·지식은 Relay에 제안하고 현재 상태만 `HUB.md`에 쓰게 함 |
 | 지시 전 (PreToolUse, `proj task`·`reply`·`ask`) | 이 채팅에서 아직 안 봤거나 바뀐 `HUB.md`나 Relay 문서가 있으면 한 번 막고 내용을 함께 보여 줌. 같은 명령을 다시 보내면 통과 |
-| 지시 후 (PostToolUse) | 이번 메시지에서 `HUB.md`를 안 고쳤으면 빠진 지침이 없는지 한 번 확인시킴(`relay:` 줄이 있으면 Relay에 제안할 것이 없는지). 파일이 4 KB를 넘으면 압축시킴 |
+| 지시 후 (PostToolUse) | 이번 메시지에서 `HUB.md`를 안 고쳤으면 빠진 지침이 없는지 한 번 확인시킴. `relay:` 줄이 있으면 `HUB.md`를 고쳤어도 Relay에 제안할 것이 없는지 확인시킴. 파일이 4 KB를 넘으면 압축시킴 |
+| 답을 마칠 때 (Stop) | 사용자 메시지에 오래 쓸 기준 같은 말(`앞으로`, `항상`, `기준`, `금지` 등)이 있었는데 지시도 제안도 없이 끝나면, Relay에 제안할 것인지 한 번 확인시킴. `relay:` 줄이 있는 프로젝트가 하나도 없으면 아무것도 안 함 |
 | 새 채팅·재개·컨텍스트 압축 (SessionStart) | 본 기록을 지워 다시 보여 줌 |
 
 막는 것은 "안 보고 지시하기"뿐이다. 기록은 알림이라 허브가 판단한다. 허브 설정은 시작할 때 읽으므로 바꾸면 `proj hub install`로 재시작한다. `proj rm --purge`는 그 프로젝트의 `HUB.md`도 지운다.
@@ -177,7 +191,7 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 |---|---|---|
 | `agent-hub:base` | Claude Code, gh, git, Node, Docker CLI | 아래에 해당 없음, 마케팅 프로필 |
 | `agent-hub:web` | base + Playwright MCP, Chromium, 한글 글꼴 | `package.json` |
-| `agent-hub:rust` | base + Rust(rustfmt, clippy, rust-analyzer) | `Cargo.toml` |
+| `agent-hub:rust` | base + Rust(rustfmt, clippy, rust-analyzer), `sqlx-cli`(PostgreSQL) | `Cargo.toml` |
 | `agent-hub:rust-web` | rust + web | 둘 다 |
 
 - 판단: 프로젝트 폴더와 한 단계 아래(워크스페이스의 저장소). `proj add`는 넓히기만 하고 줄이지 않음. 직접 지정한 다른 이미지는 건드리지 않음.
@@ -369,6 +383,7 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | `HEAVY_SLOTS` | `2` (동시에 돌 빌드·테스트 수. "빌드·테스트 순서") | 〃 |
 | `USAGE_MAX` | `0.95` (계정의 5시간·7일 한도 중 하나라도 넘으면 새 작업 거부) | 〃 |
 | `IDLE_HOURS` | `3` (`proj idle` 기본값) | 〃 |
+| `CLEAN_HOURS` | `24` (이 시간 동안 쓰지 않은 merge된 worktree를 `proj idle`이 정리. `0`이면 자동 정리 끔) | 〃 |
 | `USAGE_STALE` | `1800` (작업 시작 시 사용량 값이 이보다 오래됐으면 먼저 짧은 요청으로 갱신, 초) | 〃 |
 | `KNOWLEDGE_REPO` | 없음 (`owner/repo`, `proj knowledge`) | `~/.agent-hub/config` |
 | `RELAY_URL`, `RELAY_AUTH_FILE` | 없음 (Relay 주소, 인증 헤더 파일 경로. "Relay 문서") | `~/.agent-hub/config` |

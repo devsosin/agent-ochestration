@@ -17,7 +17,7 @@ Always call `proj` by its bare name (permission rules match `proj …`). Options
 | Projects (kind `repo`/`ws`, aliases), tasks | `proj ls`, `proj status [task\|name]` (first line: `tasks running N/MAX`). Containers idle for hours show `exited`; the next task starts them |
 | Delegate, follow up, wait | `proj task <name> [options] - <<'EOF'`, `proj reply <task> - <<'EOF'`, `proj wait <task>` (blocks up to 30 min; no sleep loops, no `logs -f`) |
 | Review | `proj diff <task>`, `proj logs <task>`, `~/.agent-hub/tasks/<project>/<task>/transcript.md` (summarize, do not paste; `proj status <task>` rebuilds it) |
-| Finish | `proj close <task>`: keeps the branch. A `--worktree` task only after its PR is merged or dropped (its folder goes, `reply` stops working) |
+| Finish | `proj close <task>`: keeps the branch. A `--worktree` task only when its PR is dropped: folders of merged work go by themselves a day later, and `reply` brings a folder back from its branch |
 | Register an existing repo, or a folder already in the workspace root | `proj new <name> --repo <owner/name> --alias <별칭>`, `proj new <name> --alias <별칭>` |
 | Create a repo / a multi-repo workspace | `proj new <name> --create --alias <별칭>` / `--workspace`, then `proj add <name> <folder> --create` or `--repo <owner/name>` |
 | Project settings | `proj alias`, `proj image` (picked from the code; only `web`/`rust-web` have a browser), `proj up <name>` |
@@ -52,7 +52,7 @@ Before the first task in a project in this conversation, read its `HUB.md` (belo
 - Korean, one line per item, under three headings: `## 현재` (scope and state that matter for the next instruction), `## 중요하게 말한 것` (what the user stressed about how to work here, red lines included), `## 지시에 필요한 지식` (facts and documents a prompt for this project needs).
 - It is a snapshot, not a record: no dates, history, decision log or reasons for past choices. When something changes, rewrite the line; when it no longer matters, delete it.
 - Update it before you delegate, when the user says something that will matter for later work here too. Leave out choices for one task only, progress, code details and secrets. Under 4 KB.
-- Hooks help: the first `proj task`, `reply` or `ask` for a project in a chat is held back once and shows you the file, with its Relay documents. Check your prompt against it and send again. A reminder after delegating asks for what is missing.
+- Hooks help: the first `proj task`, `reply` or `ask` for a project in a chat is held back once and shows you the file, with its Relay documents. Check your prompt against it and send again. A reminder after delegating asks for what is missing; so does one at the end of a message that sounded like a lasting rule, when a project uses Relay.
 
 **Relay**: a project whose `HUB.md` has `relay: <space>/<document>` lines (one per document) keeps lasting rules and knowledge in Relay. Only what the user approved in the Relay inbox applies. Projects without such a line: everything stays in `HUB.md`, as above.
 

@@ -128,6 +128,18 @@ check "prompt: rules to Relay, state to HUB.md" "yes yes yes no" "$(r="$(prompt)
 r="$(post 'proj task rel "y"')"
 check "post: relay project is asked to propose" "yes yes" "$(has "$r" 'POST /changes') $(has "$r" 'approves')"
 check "post: other projects as before" "yes no" "$(r="$(post 'proj task new "y"')"; echo "$(has "$r" 'Rewrite the line') $(has "$r" Relay)")"
+# Stop: a lasting rule said without delegating or proposing is asked about once.
+say() { jq -nc --arg p "$1" '{session_id: "s1", prompt: $p}' | "$N" prompt "$T" >/dev/null; }
+stop() { jq -nc --argjson a "${1:-false}" '{session_id: "s1", stop_hook_active: $a}' | "$N" stop "$T"; }
+say '앞으로 PR 제목은 영어로 써'; r="$(stop)"
+check "stop: a lasting rule is asked about once" "block yes no []" "$(printf '%s' "$r" | jq -r .decision) $(has "$r" 'POST /changes') $(has "$r" SECRETKEY) [$(stop)]"
+say '앞으로 이렇게 해'; check "stop: not while the hook goes on" "" "$(stop true)"
+say '지금 상태 알려줘'; check "stop: other messages are left alone" "" "$(stop)"
+say '항상 테스트해'; post 'proj task rel "y"' >/dev/null; check "stop: asked after delegating already" "" "$(stop)"
+say '항상 테스트해'; post 'curl -sS -X POST https://relay.test/changes -d @f' >/dev/null; check "stop: proposed already" "" "$(stop)"
+say '항상 테스트해'; echo >> "$T/hub/projects/rel/HUB.md"
+check "post: HUB.md written in this turn, Relay is still asked" yes "$(has "$(post 'proj task rel "y"')" 'POST /changes')"
+mv "$T/hub/projects/rel" "$T/rel.off"; say '항상 테스트해'; check "stop: no project uses Relay, silent" "" "$(stop)"; mv "$T/rel.off" "$T/hub/projects/rel"; go >/dev/null
 echo 'if then (' > "$T/config"; expire
 check "broken config does not block" "[allow]" "$(ends "$(go)")"
 check "the key is in no file the hook wrote" "" "$(grep -rl SECRETKEY "$T/hub" || true)"
