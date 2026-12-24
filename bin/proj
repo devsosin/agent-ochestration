@@ -15,7 +15,7 @@ KNOWLEDGE_CTR=knowledge-mcp
 KNOWLEDGE_IMAGE=agent-hub:knowledge-mcp
 DEFAULT_ACCOUNT="${DEFAULT_ACCOUNT:-}"
 MAX_TASKS="${MAX_TASKS:-2}"
-HEAVY_SLOTS="${HEAVY_SLOTS:-1}"           # builds and tests at once on this machine, per lane (image/heavy); 0 = no queue
+HEAVY_SLOTS="${HEAVY_SLOTS:-2}"           # builds and tests at once on this machine, per lane (image/heavy); 0 = no queue
 SLOTS_VOLUME=agent-hub-slots
 IDLE_HOURS="${IDLE_HOURS:-3}"
 USAGE_MAX="${USAGE_MAX:-0.95}"

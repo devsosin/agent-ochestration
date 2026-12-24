@@ -3,14 +3,14 @@
 # the queue (volume agent-hub-slots at /var/agent-hub/slots), so checks of parallel tasks do not run out of memory together.
 #   full (default)  whole-workspace checks, builds, e2e
 #   --narrow        one crate or one test file: an own lane, so that short checks do not wait for a long one
-# Each lane runs HEAVY_SLOTS commands at once (default 1, 0 = no queue; proj passes it from ~/.agent-hub/config).
+# Each lane runs HEAVY_SLOTS commands at once (default 2, 0 = no queue; proj passes it from ~/.agent-hub/config).
 # cargo and pnpm go through it by themselves (shim). Never fails because of the queue: without the volume, or after
 # HEAVY_WAIT seconds, the command just runs. Only the command's process holds the slot, not what it leaves behind.
 # Log: /var/agent-hub/tasks/heavy.log (time, lane, seconds waited, seconds run, exit code, first two words).
 lane=full; [ "${1:-}" != --narrow ] || { lane=narrow; shift; }
 [ $# -gt 0 ] || { echo "usage: heavy [--narrow] <command...>" >&2; exit 2; }
-slots="${HEAVY_SLOTS:-1}"; dir="${HEAVY_DIR:-/var/agent-hub/slots}"; log="${HEAVY_LOG:-/var/agent-hub/tasks/heavy.log}"
-case "$slots" in ''|*[!0-9]*) slots=1 ;; esac
+slots="${HEAVY_SLOTS:-2}"; dir="${HEAVY_DIR:-/var/agent-hub/slots}"; log="${HEAVY_LOG:-/var/agent-hub/tasks/heavy.log}"
+case "$slots" in ''|*[!0-9]*) slots=2 ;; esac
 [ -z "${AGENT_HUB_HEAVY_HELD:-}" ] && [ "$slots" != 0 ] || exec "$@"   # inside a command that has its turn
 command -v flock >/dev/null 2>&1 && [ -d "$dir" ] || exec "$@"
 if [ ! -w "$dir" ]; then echo "heavy: $dir is not writable, running without the queue" >&2; exec "$@"; fi

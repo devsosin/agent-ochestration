@@ -47,8 +47,9 @@ peak() { # peak <jobs>: the most jobs at once
   for i in $(seq "$1"); do "$heavy" "$T/job" "$T/p" 2>/dev/null & done; wait
   echo "$(wc -l < "$T/p/peak" | tr -d ' ') $(sort -n "$T/p/peak" | tail -1)"
 }
+check "default: two at a time" "4 2" "$(peak 4)"
+export HEAVY_SLOTS=1
 check "one at a time, all of them run" "4 1" "$(peak 4)"
-check "HEAVY_SLOTS=2: two at a time" "4 2" "$(HEAVY_SLOTS=2 peak 4)"
 check "HEAVY_SLOTS=0: no queue" "" "$(HEAVY_SLOTS=0 "$heavy" sh -c 'echo "$AGENT_HUB_HEAVY_HELD"')"
 rc=0; "$heavy" sh -c 'exit 7' || rc=$?; check "exit code" 7 "$rc"
 check "stdin reaches the command" hi "$(echo hi | "$heavy" cat)"
