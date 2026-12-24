@@ -4,6 +4,7 @@
 #  2. File tools write only inside the project (AGENT_HUB_PROJECT_DIR), /tmp and Claude's project memory.
 #  3. .claude/settings.json and settings.local.json stay with the user (repo permission rules and hooks live there).
 #  4. git commit: no token or private key in what is being committed.
+#  4a. git commit (or --continue): no conflict markers left in what is being committed.
 #  4b. docker build: no secret-named build arg, no ENV of a secret name, COPY of token files or token values in Dockerfiles.
 #  4c. No printing of the environment or a token (./secrets check); ./secrets redact covers what gets past it.
 #  5. Merge gate: no `gh pr merge`, no push to the default branch and no commit or `git merge` on it, unless the task was started with
@@ -81,6 +82,18 @@ if [ -n "$commits" ]; then
         { git diff --cached -U0 -- "$f" | sed -n 's/^+//p'; [ -z "$all" ] || cat -- "$f" 2>/dev/null; } | grep -qE "$pat" && printf '%s ' "$f"
       done)"
   [ -z "$leaks" ] || block "possible secret (token or private key) in: $leaks- take it out of the commit; secrets go in environment variables, never in the repo."
+fi
+
+# Conflict markers: added lines of a file, both ends. Also in the folders the command goes to (cd, git -C).
+if printf '%s\n' "$text" | grep -qE '(^|[^[:alnum:]_-])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(commit|(merge|rebase|cherry-pick|revert)[[:space:]]+--continue)'; then
+  left="$( { echo .; printf '%s\n' "$text" | grep -oE '(^|[^[:alnum:]_-])(cd|git[[:space:]]+-C)[[:space:]]+[^[:space:];&|]+' | sed -E "s/.*[[:space:]]//; s/[\"']//g"; } | sort -u \
+    | while IFS= read -r d; do
+        cd "${cwd:-.}" 2>/dev/null && cd "$d" 2>/dev/null && cd "$(git rev-parse --show-toplevel 2>/dev/null)" 2>/dev/null || continue
+        git -c core.quotePath=false diff HEAD --name-only -G'^(<<<<<<<|>>>>>>>) ' 2>/dev/null | while IFS= read -r f; do
+          git diff HEAD -U0 -- "$f" 2>/dev/null | awk '/^\+<<<<<<< / { a = 1 } /^\+>>>>>>> / { b = 1 } END { exit !(a && b) }' && printf '%s ' "$f"
+        done
+      done)"
+  [ -z "$left" ] || block "conflict markers (<<<<<<< … >>>>>>>) are still in: $left- resolve them first, check with git diff --check, then commit in a separate command. If a script should have removed them, it failed."
 fi
 
 [ "${AGENT_HUB_ALLOW_MERGE:-}" != 1 ] || exit 0

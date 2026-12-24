@@ -1499,7 +1499,18 @@ task_model() { # the model Claude reported for the last run (an alias resolved b
   jq -r 'select(.type == "system" and .subtype == "init") | .model // empty' "$1/log.jsonl" 2>/dev/null | tail -1
 }
 task_result() { # the final answer: Claude's result event, or the last Codex message (result.md)
-  if [ "$(meta "$1" AGENT)" = codex ]; then [ ! -f "$1/result.md" ] || cat "$1/result.md"; else result_field "$1" result; fi
+  if [ "$(meta "$1" AGENT)" = codex ]; then [ ! -f "$1/result.md" ] || cat "$1/result.md"; return; fi
+  # A Stop hook (work log, issue, Rust check) makes the agent go on, and its last words are then about that only:
+  # show what it had reported at each of those stops of the last run, too.
+  LC_ALL=C grep -E '"subtype":"init"|"type":"text"' "$1/log.jsonl" 2>/dev/null | jq -nr '
+    reduce (inputs | select(.parent_tool_use_id == null)) as $e ({};
+      ([$e.message.content[]? | select(.type == "text") | .text] | join("\n\n")) as $t
+      | if $e.subtype == "init" then {}
+        elif $e.type == "assistant" and $t != "" then (if .id == $e.message.id then .last += "\n\n" + $t else .last = $t end) | .id = $e.message.id
+        elif $e.type == "user" and ($t | startswith("Stop hook feedback:")) and .last then .kept += [.last] | .last = null
+        else . end)
+    | .kept[]? + "\n\n--- after a stop hook:\n"' 2>/dev/null || true
+  result_field "$1" result
 }
 
 can_launch() { # can_launch <project> [claude|codex]: checks that must pass before a task leaves any trace (branch, worktree, record)
@@ -1518,9 +1529,14 @@ can_launch() { # can_launch <project> [claude|codex]: checks that must pass befo
 LOG_FILTER_SH='log_filter() { f=/usr/local/lib/agent-hub/hooks/secrets; if [ -x "$f" ]; then "$f" stream; else cat; fi; }'
 
 # The issues a task was given: #N, owner/repo#N or an issue URL in any of its prompts, at most five, space-separated.
+# Not numbers introduced as pull requests ("PR #1, #2"): #1 may be another repo's, and an issue in the agent's own. In a
+# merge task a bare #N is a pull request unless "issue" stands before it.
 # pr-check (image/hooks) acts only on tasks that have some; it drops numbers that turn out to be pull requests.
 task_issues() { # task_issues <task dir>
+  local ref='([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' sep='([ ,/&]|·|와|과|및|and|then|→|->)+' bare='s/^$//'
+  [ -z "$(meta "$1" MERGE)" ] || bare="s/([Ii]ssues?|이슈)[ :]*#/\\1 @/g; s/(^|[^A-Za-z0-9_.-])#[0-9]+/\\1/g; s/ @([0-9])/ #\\1/g"
   sed -E 's|https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([0-9]+)|\1#\2|g' "$1/prompts.log" 2>/dev/null \
+    | sed -E "s~(^|[^A-Za-z])([Pp][Rr][Ss]?|[Pp]ull [Rr]equests?)[ :(]*$ref($sep$ref)*~\\1~g; $bare" \
     | grep -oE '(^|[^A-Za-z0-9_/.&#-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' \
     | sed -E 's/^[^A-Za-z0-9#]//' | awk '!seen[$0]++' | head -5 | tr '\n' ' ' | sed 's/ $//' || true
 }

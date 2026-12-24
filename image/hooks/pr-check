@@ -5,6 +5,7 @@
 #   pr-check pre   PreToolUse (Bash), only with a task issue: `gh pr create` needs a link (Closes|Fixes|Resolves|Refs
 #                  [owner/repo]#N) or a line "No issue: <reason>" in its body. Exit 2 blocks and tells the agent what to add.
 #                  A body that cannot be read (--fill, --web, a variable set elsewhere) is blocked too, asking for --body-file.
+#                  Any task: `gh pr merge` is blocked while the pull request adds conflict markers.
 #   pr-check post  PostToolUse (Bash), for issues the PR links: after a created PR, open checklist boxes; after a merged PR,
 #                  `Closes` issues still open or closed with open boxes, and the parent epic. Only context, never a block.
 #   pr-check stop  Stop, only with a task issue: blocks once when one of them was not touched since the run started.
@@ -236,6 +237,13 @@ found="$(scan)"
 [ -n "$found" ] || exit 0
 
 if [ "$mode" = pre ]; then
+  marked="$(printf '%s\n' "$found" | head -4 | while IFS="$tab" read -r kind a b dir; do
+    [ "$kind" = merge ] || continue
+    [ "$a" != - ] || a=""; [ "$b" != - ] || b=""
+    (cd "$dir" 2>/dev/null; ghq pr diff ${a:+"$a"} ${b:+-R "$b"}) | awk -v p="${a:-of this branch}" '
+      /^\+\+\+ / { f = substr($0, 7); a = 0 } /^\+<<<<<<< / { a = 1 } /^\+>>>>>>> / && a { a = 0; printf "%s: %s\n", p, f }'
+  done)"
+  [ -z "$marked" ] || { printf 'agent-hub pr-check: conflict markers (<<<<<<< … >>>>>>>) are still in the pull request:\n%s\nResolve them on its branch, check with git diff --check, push, then merge.\n' "$marked" >&2; exit 2; }
   printf '%s\n' "$found" | grep -qE "^create$tab(none|unreadable)" || exit 0
   given="$(task_issues | awk '{ printf "%s ", $1 }')"
   [ -n "$given" ] || exit 0   # work without an issue

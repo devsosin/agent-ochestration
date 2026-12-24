@@ -293,13 +293,28 @@ check "codex: bash reads its config"    allow "$(cli codex Bash '{"command":"cat
 check "codex: unknown tool passes"     allow "$(cli codex web_search '{"query":"x"}')"
 
 # pr-check: issue link in `gh pr create`, reminders after create and merge (dev profile). gh is a fake reading $G.
+# guard: conflict markers left in a commit.
+M="$(mktemp -d)"; git init -q -b feat/x "$M/r"; mg() { git -C "$M/r" -c user.name=t -c user.email=t@t "$@"; }
+echo a > "$M/r/a.md"; mg add .; mg commit -qm a
+mk() { jq -nc --arg c "$1" --arg d "$2" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' | "$H/guard" 2>&1 >/dev/null && echo allow || echo deny; }
+check "markers: clean commit passes" allow "$(mk 'git commit -am x' "$M/r")"
+printf '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n' > "$M/r/a.md"
+for c in 'git commit -am x' 'git add -A && git commit -m x' 'git merge --continue' 'git rebase --continue'; do
+  check "markers: $c" deny "$(mk "$c" "$M/r" | tail -1)"
+done
+check "markers: cd into the repo, file named" 1 "$(mk 'cd r && git commit -am x' "$M" | grep -c 'still in: a.md')"
+check "markers: git -C" deny "$(mk 'git -C r commit -am x' "$M" | tail -1)"
+check "markers: other git commands pass" allow "$(mk 'git status; git diff' "$M/r")"
+printf 'Title\n=======\n  <<<<<<< HEAD\n' > "$M/r/a.md"; check "markers: heading and indented example pass" allow "$(mk 'git commit -am x' "$M/r")"
+rm -rf "$M"
+
 G="$T/gh"; mkdir -p "$G/bin" "$G/w"
 cat > "$G/bin/gh" <<'EOF'
 #!/bin/sh
 # gh pr view [x] … → $G/pr.json; gh issue view N -R o/r … → $G/issue-<o>-<r>-N.json; $G/fail makes every call fail.
 [ ! -f "$G/fail" ] || { echo "HTTP 401 token ghp_should_not_show" >&2; exit 1; }
 echo "$*" >> "$G/calls"
-case "$1 $2" in "pr view") cat "$G/pr.json" ;; "issue view") r=acme/web; [ "$4" != -R ] || r="$5"; cat "$G/issue-$(echo "$r" | tr / -)-$3.json" ;; *) exit 1 ;; esac
+case "$1 $2" in "pr view") cat "$G/pr.json" ;; "pr diff") cat "$G/pr.diff" 2>/dev/null ;; "issue view") r=acme/web; [ "$4" != -R ] || r="$5"; cat "$G/issue-$(echo "$r" | tr / -)-$3.json" ;; *) exit 1 ;; esac
 EOF
 chmod +x "$G/bin/gh"; export G
 yn() { if printf '%s\n' "$1" | grep -qF -- "$2"; then echo yes; else echo no; fi; }
@@ -368,6 +383,12 @@ prv "talk about it in a heredoc"    allow "cat > notes.md <<'EOF'
 gh pr create --fill
 EOF"
 prv "other gh commands"             allow 'gh pr view 3; gh pr list; gh issue create -t x -b y; gh pr merge 3'
+printf '+++ b/docs/a b.md\n+<<<<<<< HEAD\n+x\n+=======\n+y\n+>>>>>>> main\n' > "$G/pr.diff"
+check "merge: conflict markers in the PR block" "yes deny" "$(o="$(prc 'cd /tmp && gh pr merge 3 -R acme/api --merge')"; yn "$o" '3: docs/a b.md') $(prc 'gh pr merge 3' | tail -1)"
+check "merge: markers block without a task issue too" deny "$(AGENT_HUB_TASK_ISSUES="" prc 'gh pr merge 3' | tail -1)"
+printf '+++ b/docs/a.md\n+Title\n+=======\n+text <<<<<<< x\n->>>>>>> main\n' > "$G/pr.diff"
+prv "merge: headings and removed markers pass" allow 'gh pr merge 3'
+rm "$G/pr.diff"
 check "pr: jq failing passes" allow "$(mkdir -p "$G/nojq"; printf '#!/bin/sh\nexit 1\n' > "$G/nojq/jq"; chmod +x "$G/nojq/jq"
   jq -nc '{tool_name: "Bash", tool_input: {command: "gh pr create --fill"}}' | PATH="$G/nojq:$PATH" "$H/pr-check" pre && echo allow || echo deny)"
 
