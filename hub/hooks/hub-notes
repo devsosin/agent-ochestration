@@ -3,14 +3,15 @@
 # <hub home>/hub/projects/<name>/HUB.md so that no chat, compacted context or other account forgets them.
 #   hub-notes prompt <hub home>  UserPromptSubmit: asks to update the file before acting on a new instruction.
 #   hub-notes pre <hub home>     PreToolUse (Bash): `proj task|reply|ask` for a project whose HUB.md this chat has not been
-#                                shown (or that changed since) is blocked once, with the file in the message.
+#                                shown is blocked once, with the file in the message; later only its changed lines.
 #   hub-notes post <hub home>    PostToolUse (Bash|Edit|Write): after delegating without an update in this turn, asks whether
 #                                something is missing; after editing HUB.md, asks to compact a file over the limit.
 #   hub-notes stop <hub home>    Stop: a message that sounds like a lasting rule, answered without delegating and without a
 #                                proposal, is held once to ask whether it belongs in Relay. Only when a HUB.md names Relay.
 #   hub-notes forget <hub home>  SessionStart: a new, resumed or compacted context sees every file again.
 # A HUB.md may name Relay documents (`relay: <space>/<document>`, any number): lasting rules and knowledge the user approved
-# there. `pre` shows them below HUB.md. RELAY_URL and RELAY_AUTH_FILE (a file with the whole auth header) come from
+# there. `pre` lists their names, shows sections approved since the last time (once) and the few that match the prompt being
+# sent; never whole documents. RELAY_URL and RELAY_AUTH_FILE (a file with the whole auth header) come from
 # <hub home>/config. The key only ever goes to curl as `-H @file`: never read it into a variable, argument or message.
 # Everything fails open: a broken hook never stops the hub.
 # Outside the project checkout on purpose: an uncommitted file there makes `proj task` refuse, and a committed one goes
@@ -18,6 +19,7 @@
 mode="${1:-}"; hub="${2:-$HOME/.agent-hub}"
 MAX_BYTES=4000
 SHOW_BYTES=8000
+RELAY_CHARS=2600   # everything about Relay in one message; with the fixed sentences under 3,000
 RELAY_FRESH=5   # minutes a copy is used without asking the server
 RELAY_RETRY=2   # minutes before asking again after a failure
 in="$(cat)"
@@ -25,7 +27,9 @@ sid="$(printf '%s' "$in" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-
 [ -n "$sid" ] || exit 0
 state="$hub/hub/.notes-state/$sid"
 notes() { printf '%s/hub/projects/%s/HUB.md' "$hub" "$1"; }
-relay="$hub/hub/.relay-cache"   # <id>.copy (line 1: when received, then the text), <id>.missing (404), <id>.failed (reason)
+# <space>%2F<document>.json ({at, sections: [{key, title, rev, body}]}), .missing (404), .failed (reason);
+# <project>.<…>.revs: the sections' revisions the hub was last shown, in any chat.
+relay="$hub/hub/.relay-cache"
 context() { jq -nc --arg e "$1" --arg c "$2" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'; }
 
 # Registered projects a command delegates to, one per line: `proj task|ask <name>`, `proj reply <task id>`.
@@ -51,29 +55,34 @@ relay_docs() { # documents a HUB.md names, one per line; several per line may be
   sed -nE 's/^[[:space:]]*([-*][[:space:]]+)?[Rr]elay:[[:space:]]*//p' "$1" 2>/dev/null | tr -d '`\r' | tr ',\t ' '\n\n\n' \
     | grep -E '^[^/]+/[^/]+$' | awk '!seen[$0]++'
 }
-relay_id() { printf '%s' "$1" | cksum | tr ' ' '-'; }
+relay_id() { printf '%s' "$1" | sed 's#/#%2F#'; }
 recent() { [ -n "$(find "$1" -mmin "-$2" 2>/dev/null)" ]; }
-# The document's text from an API answer on stdin; fails when there is none. The field name is not confirmed against the
-# real API, so the usual ones are tried, only at the top or one known level down: a deeper one could be an unapproved change.
-relay_text() {
-  jq -er '[(., .item?, .data?, .document?) | objects | (.body, .content, .text, .markdown) | strings | select(. != "")] | first // empty' 2>/dev/null
+chars() { jq -Rrs --argjson n "$1" 'if length > $n then .[:$n] + "…" else . end' 2>/dev/null; }   # characters, not bytes
+relay_get() { # relay_get <answer file> <path> [curl options]: prints the status; the caller reads curl's exit code
+  # -q: a ~/.curlrc must not turn on tracing or redirects. Error answers are dropped, never shown.
+  o="$1"; u="$RELAY_URL/api/v1/$2"; shift 2
+  curl -q -s -m 3 --proto =https -G -o "$o" -w '%{http_code}' -H "@$RELAY_AUTH_FILE" "$@" "$u" 2>/dev/null
+}
+relay_sections() { # a document's sections from an API answer on stdin; fails when there are none
+  jq -e --arg at "$(date '+%Y-%m-%d %H:%M')" '[., .item?, .data?, .document?] | map(objects | select(.sections | type == "array"))[0].sections
+    | if . == null then error("no sections") else {at: $at, sections: map(objects
+      | {key: ((.ref // .slug // .key // .anchor // .id // .title // "") | tostring | sub("^.*#"; "")), title: (.title // ""), body: (.body // "" | tostring)}
+        + {rev: (.rev // .body)})} end' 2>/dev/null
 }
 relay_fetch() { # refresh the copy of one document, unless the server was asked a moment ago
   c="$relay/$(relay_id "$1")"; tmp="$c.$$"
   recent "$c.failed" "$RELAY_RETRY" && return
-  [ -f "$c.failed" ] || ! { recent "$c.copy" "$RELAY_FRESH" || recent "$c.missing" "$RELAY_FRESH"; } || return
+  [ -f "$c.failed" ] || ! { recent "$c.json" "$RELAY_FRESH" || recent "$c.missing" "$RELAY_FRESH"; } || return
   why=""; code=""
   if [ -z "$RELAY_URL" ] || [ -z "$RELAY_AUTH_FILE" ]; then why="RELAY_URL or RELAY_AUTH_FILE is not set in $hub/config"
   elif [ ! -r "$RELAY_AUTH_FILE" ]; then why="the key file (RELAY_AUTH_FILE) cannot be read"
   else
-    # -q: a ~/.curlrc must not turn on tracing or redirects. Error answers are dropped, never shown.
-    code="$(curl -q -s -m 3 --proto =https -o "$tmp" -w '%{http_code}' -H "@$RELAY_AUTH_FILE" \
-      "$RELAY_URL/api/v1/items/$(jq -rn --arg d "$1" '$d | @uri')" 2>/dev/null)"
+    code="$(relay_get "$tmp" "items/$(jq -rn --arg d "$1" '$d | @uri')")"
     case "$?:$code" in
       0:200)
-        if { date '+%Y-%m-%d %H:%M'; relay_text < "$tmp"; } > "$tmp.new"; then mv "$tmp.new" "$c.copy" && rm -f "$c.missing" "$c.failed"
-        else why="the answer has no document text; its fields: $(jq -r '[paths | select(length < 3) | map(tostring) | join(".")] | join(" ")' "$tmp" 2>/dev/null | head -c 300)"; fi ;;
-      0:404) : > "$c.missing"; rm -f "$c.copy" "$c.failed" ;;
+        if relay_sections < "$tmp" > "$tmp.new"; then mv "$tmp.new" "$c.json" && rm -f "$c.missing" "$c.failed"
+        else why="the answer has no sections; its fields: $(jq -r '[paths | select(length < 3) | map(tostring) | join(".")] | join(" ")' "$tmp" 2>/dev/null | head -c 300)"; fi ;;
+      0:404) : > "$c.missing"; rm -f "$c.json" "$c.failed" ;;
       0:*) why="HTTP $code" ;;
       28:*) why="no answer within 3 seconds" ;;
       *) why="no connection" ;;
@@ -81,6 +90,34 @@ relay_fetch() { # refresh the copy of one document, unless the server was asked 
   fi
   rm -f "$tmp" "$tmp.new"
   [ -z "$why" ] || printf '%s\n' "$why" > "$c.failed"
+}
+words() { # up to 8 words of the command to search for, the most repeated first, Korean particles removed
+  printf '%s' "$in" | jq -r --arg names " $names " '.tool_input.command // ""
+    | [scan("[\\p{L}\\p{N}][\\p{L}\\p{N}_-]+") | ascii_downcase | sub("[_-]+$"; "")
+       | if test("\\p{Hangul}{3}") then sub("(?<=\\p{Hangul}{2})(으로|에서|에게|까지|부터|처럼|하고|이랑|은|는|이|가|을|를|의|에|도|로|와|과|만)$"; "") else . end
+       | select(length > 1 and (test("^[0-9_-]+$") | not)) | . as $w | select($names | ascii_downcase | contains(" \($w) ") | not)
+       | select(IN("proj","task","reply","ask","codex","worktree","repo","model","opus","sonnet","haiku","from","merge","eof","cat","cd","the","and","for","with","this","that","not","of","to","in","is","it","on","or","pr","issue","commit","push","main","develop","harness",
+                   "작업","수정","추가","확인","변경","구현","반영","진행","보고","그리고","하지","해줘","해주세요","고쳐줘","고치","만들어","올려","있는","없는","하는","대로","위해","다음","현재","기존","관련") | not)]
+    | to_entries | group_by(.value) | sort_by(-length, .[0].key) | .[:8][] | .[0].value' 2>/dev/null
+}
+relay_search() { # relay_search <documents>: the 3 approved sections that fit the command best, at most 2,000 characters
+  # One request per word: a query of many words may match nothing. Only the spaces HUB.md names.
+  s="$relay/search.$$"; i=0
+  for space in $(printf '%s\n' $1 | sed 's#/.*##' | sort -u); do
+    for w in $(words); do
+      i=$((i + 1))
+      { [ "$(relay_get "$s.$i" search --data-urlencode "q=$w" --data-urlencode "workspace=$space" --data-urlencode limit=5)" = 200 ] \
+        && jq -c --arg w "$w" --arg s "$space/" '(if type == "array" then . else [.[]? | arrays][0] // [] end) | map(objects | select(.ref | strings | startswith($s))) | to_entries[]
+          | .value + {score: (1 / (.key + 1) + (if "\(.value.itemTitle) \(.value.title)" | ascii_downcase | contains($w) then 1 else 0 end))}' "$s.$i" > "$s.$i.hits"; } 2>/dev/null &
+    done
+  done
+  wait
+  for d in $1; do c="$relay/$(relay_id "$d").json"; [ ! -f "$c" ] || jq -c --arg d "$d" '.sections[] | {full: "\($d)#\(.key)", body}' "$c"; done 2>/dev/null > "$s.bodies"
+  set +f
+  cat "$s".*.hits 2>/dev/null | jq -rs --slurpfile b "$s.bodies" '($b | map({key: .full, value: .body}) | from_entries) as $body
+    | group_by(.ref) | sort_by(-(map(.score) | add)) | .[:3][] | .[0]
+    | "* \(.ref) (\([.itemTitle, .title] | map(strings) | join(" > ")))\n\($body[.ref] // .excerpt // "")" | if length > 650 then .[:649] + "…" else . end' 2>/dev/null
+  rm -f "$s".*
 }
 # How to record something for a project whose HUB.md names Relay documents.
 relay_how() {
@@ -90,7 +127,7 @@ relay_how() {
 
 case "$mode" in
   forget)
-    rm -rf "$state"
+    rm -rf "$state"; rm -f "$relay"/*.copy   # .copy: the format before sections
     find "$hub/hub/.notes-state" -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {} + 2>/dev/null ;;
 
   prompt)
@@ -104,13 +141,13 @@ case "$mode" in
     context UserPromptSubmit "If the user says something here that will matter for later work on a project too, update $hub/hub/projects/<project name>/HUB.md first, then act. It holds only what is true now: rewrite or delete the line it changes, no dates or history (see \"HUB.md\" in your guide).$split Do not mention this unless you wrote something." ;;
 
   pre)
-    show=""; note=""; names="$(targets)"
+    show=""; note=""; rshow=""; held=""; names="$(targets | tr '\n' ' ')"
+    set -f
     docs="$(for name in $names; do relay_docs "$(notes "$name")"; done | sort -u)"
     if [ -n "$docs" ]; then
-      relay_config
-      (umask 077; mkdir -p "$relay" 2>/dev/null
-       # All at once: together they must stay under the hook's timeout.
-       set -f; for doc in $docs; do relay_fetch "$doc" & done; wait) >/dev/null 2>&1
+      relay_config; umask 077
+      # All at once: together they must stay under the hook's timeout.
+      (mkdir -p "$relay" 2>/dev/null; for doc in $docs; do relay_fetch "$doc" & done; wait) >/dev/null 2>&1
     fi
     for name in $names; do
       f="$(notes "$name")"
@@ -118,50 +155,67 @@ case "$mode" in
       old=""; [ ! -f "$dir/HUB.md" ] || old="$dir/HUB.md"
       [ -s "$f" ] || [ -n "$old" ] || continue
       mkdir -p "$state" 2>/dev/null || continue
-      sum="$({ cat "$f" 2>/dev/null; echo "$old"; } | cksum)"
-      changed=""; [ "$(cat "$state/$name.seen" 2>/dev/null)" = "$sum" ] || changed=1
-      parts=""; unread=""
-      set -f
+      hold=""; list=""; gone=""; stale=""; unread=""; why=""; news=""
       for doc in $(relay_docs "$f"); do
-        id="$(relay_id "$doc")"; c="$relay/$id"; seen="$state/$name.$id.relay"
-        if [ -f "$c.copy" ]; then
-          new="$(tail -n +2 "$c.copy" | cksum)"
-          part="--- Relay $doc (approved by the user)"
-          [ ! -f "$c.failed" ] || part="--- Relay $doc (OLD COPY received $(head -1 "$c.copy"); the server could not be read now: $(cat "$c.failed"))"
-          part="$part
-$(tail -n +2 "$c.copy" | head -c "$SHOW_BYTES")"
-          [ "$(tail -n +2 "$c.copy" | wc -c)" -le "$SHOW_BYTES" ] || part="$part
-(Cut here. Read the rest in $c.copy.)"
+        id="$(relay_id "$doc")"; c="$relay/$id"; seen="$state/$name.$id"; list="$list${list:+, }$doc"
+        [ ! -f "$c.failed" ] || why="$(cat "$c.failed")"
+        if [ -f "$c.json" ]; then
+          [ ! -f "$c.failed" ] || stale="$stale${stale:+, }$doc ($(jq -r .at "$c.json"))"
+          rm -f "$seen.gone" "$seen.unread"
+          # A chat that saw nothing yet starts from what any chat was shown last.
+          base="$seen.revs"; [ -f "$base" ] || base="$relay/$name.$id.revs"; [ -f "$base" ] || base=/dev/null
+          new="$(jq -r --arg d "$doc" --slurpfile b "$base" 'if $b[0] == null then empty else $b[0] as $b
+            | (.sections[] | select($b[.key] != .rev) | "* \($d)#\(.key) (\(.title))\n\(.body)"),
+              (([$b | keys[]] - [.sections[].key])[] | "* \($d)#\(.) was removed") end' "$c.json" 2>/dev/null)"
+          [ -z "$new" ] || { hold=1; news="$news$new
+"; }
+          jq -c '.sections | map({key, value: .rev}) | from_entries' "$c.json" > "$seen.revs" 2>/dev/null && cp "$seen.revs" "$relay/$name.$id.revs"
         elif [ -f "$c.missing" ] && [ ! -f "$c.failed" ]; then
-          new=missing; part="--- Relay $doc: there is no such document (404). Tell the user, or correct the relay: line in $f."
+          rm -f "$seen.unread"
+          [ -f "$seen.gone" ] || { hold=1; gone="$gone${gone:+, }$doc"; : > "$seen.gone"; }
         else
           # Not a reason to hold a command back: told along with what is shown, or once as a note.
-          new=""; part="--- Relay $doc: could not be read and there is no copy ($(cat "$c.failed" 2>/dev/null || echo "no cache")). Its rules are unknown to you: tell the user."
-          [ -f "$seen.unread" ] || unread="$unread
-$part"
+          [ -f "$seen.unread" ] || unread="$unread${unread:+, }$doc"
           : > "$seen.unread"
         fi
-        if [ -n "$new" ]; then
-          rm -f "$seen.unread"
-          [ "$(cat "$seen" 2>/dev/null)" = "$new" ] || { printf '%s\n' "$new" > "$seen" && changed=1; }
-        fi
-        parts="$parts
-$part
-"
       done
-      set +f
-      [ -n "$changed" ] || { note="$note$unread"; continue; }
-      printf '%s\n' "$sum" > "$state/$name.seen" || continue   # never block twice for the same text
-      show="$show
---- $name ($f)
-$(head -c "$SHOW_BYTES" "$f" 2>/dev/null)
-$parts"
-      [ -z "$old" ] || show="$show(The project folder has its own $old: read it too, and bring what still holds into $f, without history or decision records.)
+      warn=""
+      [ -z "$gone" ] || warn="There is no such document (404): $gone. Tell the user, or correct the relay: line in $f.
 "
+      [ -z "$unread" ] || warn="${warn}Could not be read, and there is no copy: $unread ($why). Their rules are unknown to you: tell the user.
+"
+      now="$(cat "$f" 2>/dev/null; [ -z "$old" ] || echo "(The project folder has its own $old: read it too, and bring what still holds into $f, without history or decision records.)")"
+      if [ ! -f "$state/$name.seen" ]; then hold=1; text="$(printf '%s\n' "$now" | head -c "$SHOW_BYTES")"
+      else text="$(printf '%s\n' "$now" | diff "$state/$name.seen" - | sed -n 's/^> /+ /p; s/^< /- /p')"; [ -z "$text" ] || { hold=1; text="Changed lines (+ now, - before):
+$text"; }; fi
+      if [ -z "$hold" ]; then [ -z "$warn" ] || note="$note
+$name, Relay: $warn"; continue; fi
+      printf '%s\n' "$now" > "$state/$name.seen" || continue   # never block twice for the same text
+      held=1
+      [ -z "$text" ] || show="$show
+--- $name ($f)
+$text
+"
+      [ -n "$list" ] || continue
+      [ -z "$stale" ] || warn="${warn}The server could not be read now ($why); OLD COPY of: $stale.
+"
+      [ -z "$news" ] || news="Approved since you last looked:
+$(printf '%s' "$news" | chars 1500)
+"
+      hits=""; [ -n "$why" ] || hits="$(relay_search "$(relay_docs "$f")")"
+      [ -z "$hits" ] || hits="Found with words of your prompt:
+$(printf '%s' "$hits" | chars 1950)
+"
+      rshow="$rshow
+--- $name, Relay
+${warn}Documents: $(printf '%s' "$list" | chars 500)
+$news$hits"
     done
-    [ -z "$show" ] || { echo "Not sent yet. This is what holds for the project now. Check your prompt against it, add what this work needs in a line or two (do not paste the file), then run the command again; it will go through.
-$show$note" >&2; exit 2; }
-    [ -z "$note" ] || context PreToolUse "The command goes through.$note" ;;
+    [ -z "$held" ] || { printf '%s\n' "NOT RUN: the command was held back once, nothing was started. Check your prompt against what is below, add what this work needs in a line or two (do not paste it), then run the command again; it will go through." "$show" >&2
+      [ -z "$rshow$note" ] || printf '%s' "$rshow$note" | chars "$RELAY_CHARS" >&2
+      [ -z "$rshow" ] || echo "(Whole documents: $relay/<space>%2F<document>.json)" >&2
+      exit 2; }
+    [ -z "$note" ] || context PreToolUse "The command goes through.$(printf '%s' "$note" | chars "$RELAY_CHARS")" ;;
 
   post)
     f="$(printf '%s' "$in" | jq -r '.tool_input.file_path // empty' 2>/dev/null)"
