@@ -1,6 +1,6 @@
 # proj 명령
 
-`bin/proj` — 맥미니 호스트에서 실행한다. 저장소의 `bin`을 PATH에 추가해 두면 `proj`로 쓴다.
+`bin/proj` — 맥미니 호스트에서 실행한다. 저장소의 `bin`을 PATH에 추가해 두면 `proj`로 쓴다. 고칠 때 볼 파일은 맨 아래 "코드 구성".
 
 ## 명령
 
@@ -426,3 +426,23 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 - 상한을 넘으면 대기하지 않고 거부한다 (대기열은 3단계).
 - 컨테이너의 네트워크 송신은 제한하지 않는다.
 - 작업은 `bypassPermissions`로 실행된다. 컨테이너에 넣은 토큰 범위 안에서는 확인 없이 무엇이든 할 수 있다.
+
+## 코드 구성
+
+`bin/proj`는 설정과 명령 연결만 하고, 명령은 `lib/`에 주제별로 있다. 도움말은 각 파일 맨 위의 `#?` 줄이고, 테스트는 같은 이름의 `tests/proj/<이름>.test.sh`다.
+
+| 파일 | 명령 |
+|---|---|
+| `lib/tasks.sh` | `task` `reply` `wait` `status` `logs` `transcript` (Codex 작업 포함) |
+| `lib/worktrees.sh` | `diff` `close` `clean` |
+| `lib/projects.sh` | `ls` `new` `add` `up` `down` `shell` `rm` `alias` `image` `build` |
+| `lib/plugins.sh` | `plugin` `profile` |
+| `lib/knowledge.sh` | `ref` `knowledge` `relay` |
+| `lib/accounts.sh` | `account` `helper` |
+| `lib/usage.sh` | `usage` `model` `idle` |
+| `lib/hub.sh` | `hub` |
+| `lib/codex.sh` | `ask` (테스트는 `tests/ask.test.sh`) |
+| `lib/actions.sh` | `actions` |
+| `lib/core.sh` | 명령 없음. 여러 파일이 쓰는 이름·경로·compose·git·launchd 함수 |
+
+명령 추가: 맞는 파일에 `cmd_<이름>` 함수와 `#?` 도움말, 이 문서에 한 줄. 빠뜨리면 `bash tests/proj.test.sh cli`가 실패한다.

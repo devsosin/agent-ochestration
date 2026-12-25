@@ -8,7 +8,8 @@ Git repository: `devsosin/agent-ochestration` (public — never commit tokens, h
 
 ```text
 mac-agent/
-├── bin/proj                 # CLI: projects, accounts, tasks (bash 3.2-compatible)
+├── bin/proj                 # CLI entry: settings, help, dispatch (bash 3.2-compatible)
+├── lib/                     # its commands, one file per topic; the "#?" lines on top are the help. core.sh: shared helpers
 ├── image/                   # Agent image: Dockerfile (targets base, web, rust, rust-web) + files copied into it
 │   ├── managed-settings.json  # default managed settings; bin/proj copies it per project (harness switch AGENT_HUB_HARNESS)
 │   ├── settings/            # permission + hook profiles: common.json + one team file (dev, marketing), merged per project
@@ -28,7 +29,7 @@ mac-agent/
 ├── compose/knowledge.yml    # knowledge MCP server (one container, joined to projects with knowledge on)
 ├── dockerproxy/           # Docker API proxy sidecar (compose service `docker`): server.py + Dockerfile, stdlib Python
 ├── hub/                     # main agent: CLAUDE.md (its operating guide, linked into ~/.agent-hub/hub) + settings.json (permissions, hooks) + hooks/hub-notes (shows and keeps HUB.md per project, with the Relay documents it names)
-├── tests/proj.test.sh       # unit checks for bin/proj helpers
+├── tests/proj.test.sh       # runs tests/proj/<name>.test.sh, one per lib/<name>.sh (cli: bin/proj itself)
 ├── tests/hooks.test.sh      # agent hooks against fake hook input
 ├── tests/hub.test.sh        # hub agent hook (hub-notes)
 ├── tests/heavy.test.sh      # build queue and cargo/pnpm shim
@@ -75,7 +76,7 @@ Runtime state lives outside the repo (never commit it):
 - `hub/settings.json` is the hub's permission boundary: widen it only with the user's agreement, and keep the deny on `~/.agent-hub/accounts/**`.
 - Project containers never get the Docker socket, host `~/.ssh`, or the hub's Claude login — whoever holds the socket controls every bind-mountable path under `/Users`. They use host Docker only through their own `docker` proxy service (`dockerproxy/server.py`), which limits them to objects labelled `agent-hub.project=<name>` and bind mounts inside the project dir. Widen its rules only with the user's agreement; never label the `agent` or `docker` services, and never let a project write `agent-hub:*` images.
 - Mount the project dir at the same absolute path in the container — git worktrees store absolute paths, and the host (VS Code, hub) must open worktrees the container created.
-- `bin/proj` must run on macOS `/bin/bash` 3.2: no `${x,,}`, associative arrays, `mapfile`.
+- `bin/proj` and `lib/` must run on macOS `/bin/bash` 3.2: no `${x,,}`, associative arrays, `mapfile`.
 - `proj rm` removes the project's containers, its Claude config volume, and the containers/networks/volumes labelled `agent-hub.project=<name>` (user decision: projects keep their compose/seed so these can be re-created). Never delete a project directory (except `--purge` checks), unlabelled volumes, or the shared `cargo-*` and `agent-hub-slots` volumes from code.
 - No unscoped `docker system prune` / `volume prune` — it deletes other projects' data. Clean up per compose project (`harness:cleanup`).
 - Secrets: never print token values or write them to logs, commits, or chat. Read them only from `/run/secrets` inside containers.
@@ -83,7 +84,7 @@ Runtime state lives outside the repo (never commit it):
 ## 4. Build & test
 
 ```bash
-bash tests/proj.test.sh                 # helper unit checks
+bash tests/proj.test.sh [tasks …]       # bin/proj and lib/: all, or only the named files
 bash tests/hooks.test.sh                # agent hooks (guard, worklog)
 bash tests/hub.test.sh                  # hub agent hook (hub-notes)
 bash tests/heavy.test.sh                # build queue, cargo/pnpm shim (queue part needs flock)
@@ -106,7 +107,7 @@ bin/proj rm smoke
 ## 5. Workflow
 
 - harness skills (`github-issue`, `implement`, `github-pr`) once the repo has a remote. Commit only when the user asks.
-- Changes to `bin/proj` commands update `docs/proj.md` in the same change.
+- Changes to `proj` commands update their `#?` help lines and `docs/proj.md` in the same change. A new command is a function `cmd_<name>` in a `lib/` file; `bin/proj` needs no edit.
 
 ## 6. Documentation
 
