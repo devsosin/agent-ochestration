@@ -1,17 +1,51 @@
 #!/bin/sh
-# Reads Relay (rules and knowledge the user approved) with the project's read-only key (proj relay <name> on).
-#   relay                              the server's guide: how to list and search
-#   relay <space>/<document>           one document
-#   relay /api/v1/<path> [name=value]  anything the guide names; values are encoded
-# GET only. The key goes to curl on stdin, so it is in no argument list.
-case "${1:-}" in -h|--help) sed -n '2,6s/^# \{0,1\}//p' "$0"; exit ;; esac
+# Relay: rules and knowledge the user approved. Search first, then open only the section that fits.
+#   relay search <words>               up to 5 sections: address, title, excerpt; short words find more
+#   relay <space>/<document>#<section> one section
+#   relay <space>/<document>           a whole document (long)
+#   relay                              the server's guide
+#   relay /api/v1/<path> [name=value]  anything the guide names, as the server answers it
+# Read-only (GET), with the project's key (proj relay <name> on).
+# The key goes to curl on stdin, so it is in no argument list. RELAY_SPACE (bin/proj launch) is the project's space.
+case "${1:-}" in -h|--help) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit ;; esac
 key="$(cat /run/secrets/relay_token 2>/dev/null)"
-[ -n "$key" ] && [ -n "${RELAY_URL:-}" ] || { echo "relay: not on for this project" >&2; exit 3; }
-path="${1:-/api/v1/guide}"; [ $# = 0 ] || shift
-case "$path" in
-  /api/v1/*) ;;
+[ -n "$key" ] && [ -n "${RELAY_URL:-}" ] || { echo "relay: not on for this project; go on without it" >&2; exit 3; }
+get() { # get <path> [curl options]
+  p="$1"; shift
+  printf 'Authorization: Bearer %s\n' "$key" | curl -q -sS -m 10 --proto =https -G -H @- "$@" "${RELAY_URL%/}$p"
+}
+failed() { # failed <curl's exit code>: curl already said why
+  [ "$1" = 22 ] && echo "relay: nothing readable there. Find the address with: relay search <words>" >&2 \
+    || echo "relay: no answer from the server; go on without it and say so in the report" >&2
+  exit "$1"
+}
+strange() { echo "relay: the server's answer has an unknown form; go on without it and say so in the report" >&2; exit 1; }
+
+case "${1:-}" in
+  '') echo "Search first (relay search <words>), then open only the section that fits (relay <space>/<document>#<section>)."; echo
+    get /api/v1/guide --fail-with-body ;;
+  search)
+    shift; q="$*"; [ -n "$q" ] || { echo "usage: relay search <words>" >&2; exit 64; }
+    out="$(get /api/v1/search -f --data-urlencode "q=$q" ${RELAY_SPACE:+--data-urlencode "workspace=$RELAY_SPACE"} --data-urlencode limit=5)" || failed $?
+    out="$(printf '%s' "$out" | jq -er '(if type == "array" then . else [.[]? | arrays][0] end)
+      | if . == null then error("form") else . end | map(objects | select(.ref)) | .[:5]
+      | map("\(.ref)\n  \([.itemTitle, .title] | map(strings) | join(" > "))\n  \(.excerpt // "" | tostring | gsub("\\s+"; " ") | .[:200])") | join("\n")' 2>/dev/null)" || strange
+    if [ -n "$out" ]; then printf '%s\n' "$out"; else echo "Nothing found for \"$q\". Try again with one short word."; fi ;;
+  /api/v1/*)
+    path="$1"; shift
+    n=$#; while [ "$n" -gt 0 ]; do set -- "$@" --data-urlencode "$1"; shift; n=$((n - 1)); done
+    get "$path" --fail-with-body "$@" ;;
   /*|*://*) echo "relay: a path starts with /api/v1/ (relay --help)" >&2; exit 64 ;;
-  *) path="/api/v1/items/$(jq -rn --arg d "$path" '$d | @uri')" ;;
+  */*)
+    sec=""; case "$1" in *'#'*) sec="${1#*#}" ;; esac
+    out="$(get "/api/v1/items/$(jq -rn --arg d "$1" '$d | @uri')" -f)" || failed $?
+    printf '%s' "$out" | jq -er --arg s "$sec" '
+      def key: (.ref // .slug // .key // .anchor // .id // "") | tostring | sub("^.*#"; "");
+      def show: "## \(.title // key)\(if key == "" then "" else " [#\(key)]" end)\n\(.body // "")";
+      [., .item?, .data?, .document?, .section?] | map(objects)
+      | (map(select(.sections | type == "array"))[0]) as $doc | (map(select(.body | type == "string"))[0]) as $one
+      | if $doc and $s != "" then ($doc.sections | (map(select(key == $s))[0] // (if length == 1 then .[0] else null end)) // $one | if . then show else error("form") end)
+        elif $doc then ([("# \($doc.title // "")" | select(. != "# "))] + ($doc.sections | map(show)) | join("\n\n"))
+        elif $one then ($one | show) else error("form") end' 2>/dev/null || strange ;;
+  *) echo "relay: to look something up: relay search $*" >&2; exit 64 ;;
 esac
-n=$#; while [ "$n" -gt 0 ]; do set -- "$@" --data-urlencode "$1"; shift; n=$((n - 1)); done
-printf 'Authorization: Bearer %s\n' "$key" | curl -q -sS --fail-with-body -m 20 --proto =https -G -H @- "$@" "${RELAY_URL%/}$path"

@@ -52,7 +52,7 @@ Before the first task in a project in this conversation, read its `HUB.md` (belo
 - Korean, one line per item, under three headings: `## 현재` (scope and state that matter for the next instruction), `## 중요하게 말한 것` (what the user stressed about how to work here, red lines included), `## 지시에 필요한 지식` (facts and documents a prompt for this project needs).
 - It is a snapshot, not a record: no dates, history, decision log or reasons for past choices. When something changes, rewrite the line; when it no longer matters, delete it.
 - Update it before you delegate, when the user says something that will matter for later work here too. Leave out choices for one task only, progress, code details and secrets. Under 4 KB.
-- Hooks help: the first `proj task`, `reply` or `ask` for a project in a chat is held back once and shows you the file, with its Relay documents. Check your prompt against it and send again. A reminder after delegating asks for what is missing; so does one at the end of a message that sounded like a lasting rule, when a project uses Relay.
+- Hooks help: the first `proj task`, `reply` or `ask` for a project in a chat is held back once and shows you the file (later only its changed lines), with the names of its Relay documents, sections approved since you last looked and up to three that match your prompt. Nothing has run then: check your prompt and send again. A reminder after delegating asks for what is missing; so does one at the end of a message that sounded like a lasting rule, when a project uses Relay.
 
 **Relay**: a project whose `HUB.md` has `relay: <space>/<document>` lines (one per document) keeps lasting rules and knowledge in Relay. Only what the user approved in the Relay inbox applies. Projects without such a line: everything stays in `HUB.md`, as above.
 
@@ -64,8 +64,8 @@ Before the first task in a project in this conversation, read its `HUB.md` (belo
 
 - Propose with `POST /changes`; read how in `GET /api/v1/guide` first. The reminders show the address and the key file. Use the key only as `curl -H @<file>`; never open, print or copy that file.
 - A proposal is not saved: tell the user it waits for approval in the inbox. Do not put it in `HUB.md` as a rule meanwhile, and when moving a line from `HUB.md`, delete it there only after the approval.
-- Agents of the projects `proj relay` lists can read Relay themselves: name the document in the prompt instead of copying it. They cannot propose; when a report says a document is wrong or missing, you decide whether to propose it.
-- An approved change reaches you within about 5 minutes and is shown once. `OLD COPY` = the server did not answer: use it, and mention its date if the work depends on it. "Could not be read" or 404 = you do not know those rules: tell the user.
+- Agents of the projects `proj relay` lists can read Relay themselves: put two or three words to look for in the prompt and have the agent find them with `relay search`, instead of naming or copying documents. They cannot propose; when a report says a document is wrong or missing, you decide whether to propose it.
+- An approved change reaches you within about 5 minutes and is shown once. Only names and matching sections are shown: open the copy named in the message when you need more. `OLD COPY` = the server did not answer: use it, and mention its date if the work depends on it. "Could not be read" or 404 = you do not know those rules: tell the user.
 
 1. **Project**: match name or alias in `proj ls`, or the project discussed last. Ask one short question if none or several match. A repo that is not registered: find it with `gh repo list`, then `proj new --repo`; it opens the folder if one exists, so use the project name it prints.
 2. **Where it runs**: tasks get a branch `agent/<id>` in the project checkout, one task per checkout at a time.
