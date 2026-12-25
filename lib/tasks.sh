@@ -1,0 +1,531 @@
+# Tasks: start, resume, wait, look at them.
+# Task state is files only; see the comment above task_dir.
+#
+#? Tasks
+#?   proj task <name> [options] <prompt...|->    new task on a new branch agent/<id> (- reads the prompt from stdin)
+#?       --repo <folder>          a workspace's repo (without it: the workspace root)
+#?       --worktree               run in .worktrees/<id>, in parallel with the checkout's task
+#?       --from <task|branch>     new session on top of that branch
+#?       --model <model>          opus|sonnet|haiku or a full name, for this task and its replies
+#?       --merge                  the user asked to merge: lifts the merge guard
+#?       --codex                  Codex does the task, on the project's Codex account (not with --merge, --model)
+#?   proj reply <task> <prompt...|->             continue the task's session
+#?   proj wait <task> [secs]                     wait until it ends (default 1800 s), then show its status
+#?   proj status [task|name]                     running count and task list, or one task's state, model, cost, result
+#?   proj logs <task> [-f]                       messages and tool calls
+#?   proj transcript <task>                      rebuild transcript.md (status and wait do it when a task has ended)
+
+# Task dir: $HUB/tasks/<project>/<id>/ — meta (KEY=value), prompt.txt, prompts.log, log.jsonl,
+# stderr.log, pid (pid inside the container), exit (written when claude ends), transcript.md (built on the host).
+
+task_dir() { # task_dir <id> -> path, searching all projects
+  local d
+  for d in "$HUB"/tasks/*/"$1"; do [ -d "$d" ] && { echo "$d"; return; }; done
+  die "unknown task: $1"
+}
+
+meta() { sed -n "s/^$2=//p" "$1/meta" | tail -1; }
+
+task_state() { # done | failed | running | lost
+  local d="$1" project
+  if [ -f "$d/exit" ]; then
+    [ "$(cat "$d/exit")" = 0 ] && [ "$(result_field "$d" is_error)" != true ] && echo done || echo failed
+    return
+  fi
+  project="$(meta "$d" PROJECT)"
+  if [ -s "$d/pid" ] && docker exec "$(container "$project")" kill -0 "$(cat "$d/pid")" 2>/dev/null; then
+    echo running
+  else
+    echo lost
+  fi
+}
+
+running_tasks() { # running_tasks [project] -> task dirs; one docker exec per project, however many tasks have no exit file
+  local p d pid pids alive
+  for p in "$HUB"/tasks/${1:-*}/; do
+    pids=""
+    for d in "$p"*/; do
+      [ -f "$d/meta" ] && [ ! -f "$d/exit" ] && [ -s "$d/pid" ] || continue
+      pids="$pids $(cat "$d/pid" 2>/dev/null)" || continue
+    done
+    [ -n "$pids" ] || continue
+    # shellcheck disable=SC2086  # one argument per pid
+    alive="$(docker exec "$(container "$(basename "$p")")" sh -c \
+      'for p; do kill -0 "$p" 2>/dev/null && echo "$p"; done; :' sh $pids 2>/dev/null | tr '\n' ' ')" || true
+    for d in "$p"*/; do
+      [ -f "$d/meta" ] && [ ! -f "$d/exit" ] && [ -s "$d/pid" ] || continue
+      pid="$(cat "$d/pid" 2>/dev/null)" || continue
+      case " $alive " in *" $pid "*) echo "${d%/}" ;; esac
+    done
+  done
+  return 0
+}
+
+result_field() { # last result event's field from log.jsonl
+  [ -s "$1/log.jsonl" ] || return 0
+  # grep first: it drops nearly the whole log, which jq is slow to parse; jq then picks the real result events.
+  LC_ALL=C grep -F '"result"' "$1/log.jsonl" 2>/dev/null \
+    | jq -rs --arg k "$2" '[.[] | select(.type == "result")] | last | .[$k] // empty' 2>/dev/null || true
+}
+
+session_id() { # Claude's session id, or the Codex thread id of a --codex task
+  [ -s "$1/log.jsonl" ] || return 0
+  jq -r 'if .type == "system" and .subtype == "init" then .session_id elif .type == "thread.started" then .thread_id else empty end' \
+    "$1/log.jsonl" 2>/dev/null | tail -1
+}
+
+task_model() { # the model Claude reported for the last run (an alias resolved by the container's CLI)
+  [ -s "$1/log.jsonl" ] || return 0
+  jq -r 'select(.type == "system" and .subtype == "init") | .model // empty' "$1/log.jsonl" 2>/dev/null | tail -1
+}
+
+task_result() { # the final answer: Claude's result event, or the last Codex message (result.md)
+  if [ "$(meta "$1" AGENT)" = codex ]; then [ ! -f "$1/result.md" ] || cat "$1/result.md"; return; fi
+  # A Stop hook (work log, issue, Rust check) makes the agent go on, and its last words are then about that only:
+  # show what it had reported at each of those stops of the last run, too.
+  LC_ALL=C grep -E '"subtype":"init"|"type":"text"' "$1/log.jsonl" 2>/dev/null | jq -nr '
+    reduce (inputs | select(.parent_tool_use_id == null)) as $e ({};
+      ([$e.message.content[]? | select(.type == "text") | .text] | join("\n\n")) as $t
+      | if $e.subtype == "init" then {}
+        elif $e.type == "assistant" and $t != "" then (if .id == $e.message.id then .last += "\n\n" + $t else .last = $t end) | .id = $e.message.id
+        elif $e.type == "user" and ($t | startswith("Stop hook feedback:")) and .last then .kept += [.last] | .last = null
+        else . end)
+    | .kept[]? + "\n\n--- after a stop hook:\n"' 2>/dev/null || true
+  result_field "$1" result
+}
+
+can_launch() { # can_launch <project> [claude|codex]: checks that must pass before a task leaves any trace (branch, worktree, record)
+  [ "$(running_tasks | wc -l | tr -d ' ')" -lt "$MAX_TASKS" ] || die "MAX_TASKS=$MAX_TASKS tasks already running (proj status)"
+  if [ "${2:-claude}" = codex ]; then
+    helper_need "$1" codex
+    helper_usage_ok codex "$(helper_link "$(project_var "$1" ACCOUNT)" codex)"
+  else
+    usage_ok "$(project_var "$1" ACCOUNT)"
+  fi
+}
+
+# Runs in the container: log.jsonl gets secret values as [REDACTED] (image/hooks/secrets). The hook
+# does not see failed commands of subagents or Monitor events, and Codex has no such hook, so the log is filtered too. `exit` is
+# written after the filter is done. An image from before the filter logs as it did.
+LOG_FILTER_SH='log_filter() { f=/usr/local/lib/agent-hub/hooks/secrets; if [ -x "$f" ]; then "$f" stream; else cat; fi; }'
+
+# The issues a task was given: #N, owner/repo#N or an issue URL in any of its prompts, at most five, space-separated.
+# Not numbers introduced as pull requests ("PR #1, #2"): #1 may be another repo's, and an issue in the agent's own. In a
+# merge task a bare #N is a pull request unless "issue" stands before it.
+# pr-check (image/hooks) acts only on tasks that have some; it drops numbers that turn out to be pull requests.
+task_issues() { # task_issues <task dir>
+  local ref='([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' sep='([ ,/&]|·|와|과|및|and|then|→|->)+' bare='s/^$//'
+  [ -z "$(meta "$1" MERGE)" ] || bare="s/([Ii]ssues?|이슈)[ :]*#/\\1 @/g; s/(^|[^A-Za-z0-9_.-])#[0-9]+/\\1/g; s/ @([0-9])/ #\\1/g"
+  sed -E 's|https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([0-9]+)|\1#\2|g' "$1/prompts.log" 2>/dev/null \
+    | sed -E "s~(^|[^A-Za-z])([Pp][Rr][Ss]?|[Pp]ull [Rr]equests?)[ :(]*$ref($sep$ref)*~\\1~g; $bare" \
+    | grep -oE '(^|[^A-Za-z0-9_/.&#-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' \
+    | sed -E 's/^[^A-Za-z0-9#]//' | awk '!seen[$0]++' | head -5 | tr '\n' ' ' | sed 's/ $//' || true
+}
+
+launch() { # launch <task dir> [session id to resume]
+  local d="$1" resume="${2:-}" id project workdir sys model merge
+  id="$(basename "$d")"; project="$(meta "$d" PROJECT)"; workdir="$(meta "$d" WORKDIR)"
+  if [ "$(meta "$d" AGENT)" = codex ]; then launch_codex "$d" "$resume"; return; fi
+  can_launch "$project"
+  refresh_harness "$project" "$d"; refresh_refs "$project"; knowledge_ready "$project"
+  model="$(meta "$d" MODEL)"; [ -n "$model" ] || model="$(project_var "$project" MODEL || true)"
+  sys="You run inside an agent-hub project container. Task $id, working directory $workdir"
+  if [ -n "$(meta "$d" BRANCH)" ]; then
+    sys="$sys on branch $(meta "$d" BRANCH) (from $(meta "$d" BASE)). Commit your changes on this branch with clear messages; do not switch branches."
+    [ -z "$(meta "$d" FROM)" ] || sys="$sys $(meta "$d" BASE) holds earlier work on this topic from another session: read its git log and its diff against the default branch before you continue."
+    sys="$sys If you split work across parallel subagents that edit files, give each one its own worktree (Agent tool isolation: \"worktree\") and merge their results into this branch."
+  else
+    sys="$sys on the checked-out branch. Do not commit unless the task asks."
+  fi
+  if ! is_repo "$workdir"; then
+    sys="$sys This is a multi-repo workspace: each subfolder with its own .git is a separate repository. Commit in the repository you changed, on a new branch, never on its default branch."
+  fi
+  merge="$(meta "$d" MERGE)"
+  if [ -n "$merge" ]; then
+    sys="$sys This is a merge task: the user asked to merge. You may switch to the pull requests' branches. Merge them one at a time in the order the task gives: bring each up to date with its base branch, resolve conflicts, run the project's checks, push, then merge with gh pr merge (a repo without a remote, or branches without a pull request: git merge into the default branch locally). Stop and report if a conflict needs a product decision."
+  else
+    sys="$sys Do not merge pull requests, git merge into the default branch, or push to it: merging happens only in merge tasks the user asks for."
+  fi
+  sys="$sys Run subagents in the foreground and wait for them: never end your turn while a background subagent runs (ending the task stops it and leaves its worktree uncommitted). Before you finish, remove what this task created outside the commit: scratch containers, temp files, caches it made in odd places. Keep what later tasks reuse: target/, node_modules and .pnpm-store at the project root (never commit them). Name temp files with the task id or use mktemp, never a fixed /tmp name (parallel tasks share /tmp)."
+  sys="$sys Builds and tests of all projects on this machine take turns: cargo and pnpm wait by themselves, put \`heavy\` in front of other heavy commands (docker build, cargo or tests inside another container). Give such commands a long timeout (up to 3600000 ms); a wait is normal, never stop or repeat a waiting command."
+  sys="$sys Helper on your PATH, for work you can hand off (see --help): ask-codex (read-only analysis; --write for one scoped change; --image <file> for a GPT image). --write runs do not commit: review its diff and commit yourself. Give them a narrow scope and ask for a short structured answer; never use them to review whole diffs."
+  sys="$sys$(relay_note "$project")"
+  sys="$sys Do not push or open pull requests unless the task asks. End with a short report: what changed, how you verified it, open questions. In the report, give file paths relative to the working directory, never absolute."
+  rm -f "$d/exit" "$d/pid"
+  echo "ACCOUNT=$(project_var "$project" ACCOUNT)" >> "$d/meta"   # usage is tracked per account
+  ensure_up "$project"; ensure_settings "$project"   # profile rules from the repo, for this run
+  image_stale "$project"
+  # Detached inside the container so the run outlives this shell; the sh pid marks it running.
+  docker exec -d ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" -e RELAY_SPACE="$(relay_space "$project")" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
+    t="$1"; w="$2"; s="$3"; shift 3
+    echo $$ > "$t/pid"
+    cd "$w" || { echo 127 > "$t/exit"; exit 0; }
+    '"$LOG_FILTER_SH"'
+    { agent-run -p --output-format stream-json --verbose --permission-mode bypassPermissions \
+      --append-system-prompt "$s" "$@" < "$t/prompt.txt" 2>> "$t/stderr.log"; echo $? > "$t/rc"; } | log_filter >> "$t/log.jsonl"
+    mv "$t/rc" "$t/exit" || echo 1 > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" "$sys" ${model:+--model "$model"} ${resume:+--resume "$resume"}
+  echo "$id started ($project). proj status $id · proj logs $id -f"
+}
+
+launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs Codex (ask-codex --task) instead of Claude
+  local d="$1" resume="${2:-}" id project workdir sys
+  id="$(basename "$d")"; project="$(meta "$d" PROJECT)"; workdir="$(meta "$d" WORKDIR)"
+  can_launch "$project" codex
+  refresh_refs "$project"
+  # Codex exec has no system prompt option: the rules go in front of the first prompt (a resumed thread has them).
+  if [ -z "$resume" ]; then
+    sys="You are the task agent of an agent-hub project container (not a helper). Task $id, working directory $workdir"
+    if [ -n "$(meta "$d" BRANCH)" ]; then
+      sys="$sys on branch $(meta "$d" BRANCH) (from $(meta "$d" BASE)). Commit your changes on this branch with clear messages; do not switch branches."
+      [ -z "$(meta "$d" FROM)" ] || sys="$sys $(meta "$d" BASE) holds earlier work on this topic: read its git log and its diff against the default branch before you continue."
+    else
+      sys="$sys on the checked-out branch. Do not commit unless the task asks."
+    fi
+    is_repo "$workdir" || sys="$sys This is a multi-repo workspace: each subfolder with its own .git is a separate repository. Commit in the repository you changed, on a new branch, never on its default branch."
+    sys="$sys Do not merge, push, open pull requests, or read .env files. Run the project's checks for what you changed. Builds and tests of all projects take turns: cargo and pnpm may wait a long time, so give them a long timeout and never stop or repeat a waiting command. Remove what this task created outside the commit (temp files; keep target/, node_modules and .pnpm-store). End with a short report: what changed, how you verified it, open questions; file paths relative to the working directory."
+    sys="$sys$(relay_note "$project")"
+    printf '%s\n\nTask:\n%s\n' "$sys" "$(cat "$d/prompt.txt")" > "$d/codex-prompt.txt"
+  else
+    cp "$d/prompt.txt" "$d/codex-prompt.txt"
+  fi
+  rm -f "$d/exit" "$d/pid" "$d/result.md"
+  printf 'ACCOUNT=%s\nHELPER=%s\n' "$(project_var "$project" ACCOUNT)" "$(helper_link "$(project_var "$project" ACCOUNT)" codex)" >> "$d/meta"
+  ensure_up "$project"
+  image_stale "$project"
+  # The guard judges writes against the whole project folder, as for Claude tasks.
+  docker exec -d -e RELAY_SPACE="$(relay_space "$project")" -e AGENT_HUB_PROJECT_DIR="$(project_var "$project" PROJECT_DIR)" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
+    t="$1"; w="$2"; shift 2
+    echo $$ > "$t/pid"
+    cd "$w" || { echo 127 > "$t/exit"; exit 0; }
+    '"$LOG_FILTER_SH"'
+    { ask-codex --task --last "$t/result.md" "$@" - < "$t/codex-prompt.txt" 2>> "$t/stderr.log"; echo $? > "$t/rc"; } | log_filter >> "$t/log.jsonl"
+    mv "$t/rc" "$t/exit" || echo 1 > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" ${resume:+--resume "$resume"}
+  echo "$id started ($project, codex). proj status $id · proj logs $id -f"
+}
+
+new_task_id() { # new_task_id <project> -> yymmdd-HHMMSS-NNNN (random NNNN), unique in all projects (task_dir looks ids up globally).
+  # The id is reserved by creating its task dir (mkdir is atomic), so tasks started in the same second never share one.
+  local id
+  mkdir -p "$HUB/tasks/$1"
+  while :; do
+    id="$(date +%y%m%d-%H%M%S)-$(printf '%04d' $((RANDOM % 10000)))"
+    ls -d "$HUB"/tasks/*/"$id" >/dev/null 2>&1 && continue
+    mkdir "$HUB/tasks/$1/$id" 2>/dev/null && { echo "$id"; return; }
+  done
+}
+
+base_start() { # base_start <repo> <branch>: origin/<branch> when the local branch is behind it, else <branch>
+  local b="$2"
+  if git -C "$1" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null \
+    && git -C "$1" merge-base --is-ancestor "refs/heads/$b" "refs/remotes/origin/$b"; then
+    echo "origin/$b"
+  else
+    git -C "$1" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null \
+      && ! git -C "$1" merge-base --is-ancestor "refs/remotes/origin/$b" "refs/heads/$b" \
+      && echo "proj: warning: $b and origin/$b have diverged in $(tilde "$1"); branching from local $b" >&2
+    echo "$b"
+  fi
+}
+
+task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks, then sets WORKDIR BRANCH BASE (git changes only after all checks)
+  local dir="$1" id="$2" wt="$3" t tw start
+  WORKDIR="$dir"; BRANCH=""; BASE=""
+  if [ "$wt" = 0 ]; then
+    # One agent per checkout: refuse when a running task works in this folder, inside it, or above it.
+    for t in $(running_tasks); do
+      tw="$(meta "$t" WORKDIR)"
+      case "$tw" in */.worktrees/*) continue ;; esac   # --worktree tasks have their own folder
+      case "$dir/" in "$tw/"*) die "task $(basename "$t") is already working in $(tilde "$tw"); wait for it, or use --worktree for parallel work" ;; esac
+      case "$tw/" in "$dir/"*) die "task $(basename "$t") is already working in $(tilde "$tw"); wait for it, or use --worktree for parallel work" ;; esac
+    done
+  fi
+  is_repo "$dir" && git -C "$dir" rev-parse -q --verify HEAD >/dev/null 2>&1 || {
+    [ "$wt" = 0 ] || die "--worktree needs a git repository with a commit"
+    [ -z "${4:-}" ] || die "--from needs a git repository; pick one with --repo <folder>"
+    return 0   # workspace root or empty repo: in place, no branch
+  }
+  BRANCH="agent/$id"
+  [ -z "${4:-}" ] || git -C "$dir" rev-parse -q --verify "refs/heads/$4" >/dev/null || die "no branch $4 in $(tilde "$dir") (wrong --repo?)"
+  for t in /.worktrees/ /.claude/worktrees/ /.pnpm-store/; do   # worktrees and pnpm's store stay out of git status
+    grep -qxF "$t" "$dir/.git/info/exclude" 2>/dev/null || echo "$t" >> "$dir/.git/info/exclude"
+  done
+  [ "$wt" = 1 ] || [ -z "$(git -C "$dir" status --porcelain)" ] \
+    || die "$(tilde "$dir") has uncommitted changes ($(git -C "$dir" rev-parse --abbrev-ref HEAD)); commit or discard them first, or use --worktree"
+  # New work starts from the remote's current default branch; --from continues a local branch as it is.
+  if [ -n "${4:-}" ]; then
+    BASE="$4"; start="$4"
+  else
+    sync_origin "$dir"; BASE="$(default_branch "$dir")"
+    git -C "$dir" rev-parse -q --verify "refs/heads/$BASE" >/dev/null || die "no default branch in $(tilde "$dir") (HEAD is detached)"
+    start="$(base_start "$dir" "$BASE")"
+  fi
+  if [ "$wt" = 1 ]; then
+    WORKDIR="$dir/.worktrees/$id"
+    git -C "$dir" worktree add -q --no-track -b "$BRANCH" "$WORKDIR" "$start"
+  else
+    git -C "$dir" switch -q --no-track -c "$BRANCH" "$start"
+  fi
+  # Fast-forward the local default branch too (diff and close use it); skipped while another worktree has it checked out.
+  [ "$start" = "$BASE" ] || git -C "$dir" fetch -q . "refs/remotes/origin/$BASE:refs/heads/$BASE" >/dev/null 2>&1 || true
+}
+
+cmd_task() {
+  local name="${1:-}" wt=0 sub="" from="" merge="" model="" agent=claude id dir d prompt WORKDIR BRANCH BASE
+  require_project "$name"; shift
+  while :; do
+    case "${1:-}" in
+      --codex) agent=codex; shift ;;   # Codex does the task (the project's Codex account), not Claude
+      --worktree) wt=1; shift ;;
+      --repo) sub="${2:-}"; shift 2 ;;
+      --from) from="${2:-}"; shift 2 ;;   # task id or branch: new session on a new branch cut from it
+      --model)   # this task and its replies only; the project's model (proj model) stays as it is
+        case "${2:-}" in ''|-*|*[[:space:]]*) die "--model takes a model alias or name (opus, sonnet, haiku, claude-…)" ;; esac
+        model="$2"; shift 2 ;;
+      --merge) merge=1; shift ;;   # the user asked to merge: lifts the guard hook's merge gate for this task
+      --*) die "unknown option: $1" ;;   # not silently part of the prompt
+      *) break ;;
+    esac
+  done
+  if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
+  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--merge | --codex] <prompt...|->"
+  [ "$agent" = claude ] || [ -z "$merge" ] || die "--merge tasks run Claude only"
+  [ "$agent" = claude ] || [ -z "$model" ] || die "--model picks a Claude model; it does not go with --codex"
+  if [ -n "$from" ] && [ -d "$(task_dir "$from" 2>/dev/null || true)" ]; then
+    from="$(meta "$(task_dir "$from")" BRANCH)"
+    [ -n "$from" ] || die "task has no branch to continue from"
+  fi
+  dir="$(project_var "$name" PROJECT_DIR)"
+  [ -d "$dir" ] || die "$name's folder $(tilde "$dir") is gone (proj rm $name, or restore the folder)"
+  if [ -n "$sub" ]; then
+    [ -d "$dir/$sub" ] || die "no folder $sub in $name ($(tilde "$dir/$sub") is gone); repos: $(ws_repos "$dir")"
+    is_repo "$dir/$sub" || die "$sub is not a git repository in $name (proj add $name $sub …); repos: $(ws_repos "$dir")"
+    dir="$dir/$sub"
+  fi
+  can_launch "$name" "$agent"
+  id="$(new_task_id "$name")"
+  d="$HUB/tasks/$name/$id"
+  trap "rmdir $(printf %q "$d") 2>/dev/null || true" EXIT   # a failed check drops the empty reservation
+  task_workdir "$dir" "$id" "$wt" "$from"
+  printf '%s\n' "$prompt" > "$d/prompt.txt"
+  printf '## %s\n%s\n\n' "$(date '+%F %T')" "$prompt" > "$d/prompts.log"
+  printf 'PROJECT=%s\nWORKDIR=%s\nBRANCH=%s\nBASE=%s\nCREATED=%s\n' \
+    "$name" "$WORKDIR" "$BRANCH" "$BASE" "$(date '+%F %T')" > "$d/meta"
+  [ -z "$from" ] || echo "FROM=$from" >> "$d/meta"
+  [ -z "$merge" ] || echo "MERGE=1" >> "$d/meta"
+  [ -z "$model" ] || echo "MODEL=$model" >> "$d/meta"
+  [ "$agent" = claude ] || echo "AGENT=$agent" >> "$d/meta"
+  trap - EXIT
+  launch "$d"
+}
+
+cmd_reply() {
+  local id="${1:-}" d sid prompt w b t
+  [ -n "$id" ] || die "usage: proj reply <task> <prompt...|->"
+  d="$(task_dir "$id")"; shift
+  [ "$(task_state "$d")" != running ] || die "$id is still running"
+  if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
+  [ -n "$prompt" ] || die "empty prompt"
+  sid="$(session_id "$d")"
+  [ -n "$sid" ] || die "$id has no session to resume (see $d/stderr.log)"
+  w="$(meta "$d" WORKDIR)"; b="$(meta "$d" BRANCH)"
+  # A removed worktree (proj clean, close) comes back from its branch.
+  case "$w" in */.worktrees/*)
+    [ -d "$w" ] || [ -z "$b" ] || git -C "$(dirname "$(dirname "$w")")" worktree add -q "$w" "$b" >/dev/null 2>&1 || true ;;
+  esac
+  # Resume needs the session file and the folder it ran in; otherwise start fresh from the task's branch.
+  [ -d "$w" ] && { [ "$(meta "$d" AGENT)" = codex ] || [ -n "$(find "$HUB/sessions/$(meta "$d" PROJECT)" -name "$sid.jsonl" 2>/dev/null | head -1)" ]; } \
+    || die "cannot resume $id: its session or folder is gone. Start a new session from its branch: proj task $(meta "$d" PROJECT) --from $id <prompt>"
+  if [ -n "$b" ] && [ -d "$w" ] && [ "$(git -C "$w" rev-parse --abbrev-ref HEAD)" != "$b" ]; then
+    # Checkout task whose checkout moved on (proj close or a later task): resume on its own branch.
+    for t in $(running_tasks); do
+      [ "$(meta "$t" WORKDIR)" != "$w" ] || die "task $(basename "$t") is working in $(tilde "$w"); wait for it"
+    done
+    [ -z "$(git -C "$w" status --porcelain)" ] || die "$(tilde "$w") has uncommitted changes; commit or discard them first"
+    git -C "$w" switch -q "$b"
+  fi
+  printf '%s\n' "$prompt" > "$d/prompt.txt"
+  printf '## %s\n%s\n\n' "$(date '+%F %T')" "$prompt" >> "$d/prompts.log"
+  launch "$d" "$sid"
+}
+
+cmd_status() {
+  local d
+  if [ -n "${1:-}" ] && [ -f "$(env_file "$1")" ]; then status_list "$1"; return; fi
+  if [ -z "${1:-}" ]; then status_list "*"; return; fi
+  d="$(task_dir "$1")"
+  transcript_fresh "$d"
+  printf 'task     %s\nproject  %s\nstate    %s\nbranch   %s\nworkdir  %s\ncreated  %s\n' \
+    "$1" "$(meta "$d" PROJECT)" "$(task_state "$d")" "$(meta "$d" BRANCH)" \
+    "$(tilde "$(meta "$d" WORKDIR)")$([ -d "$(meta "$d" WORKDIR)" ] || echo ' (gone)')" "$(meta "$d" CREATED)"
+  [ ! -f "$d/transcript.md" ] || printf 'transcript %s\n' "$(tilde "$d/transcript.md")"
+  if [ "$(meta "$d" AGENT)" = codex ]; then
+    printf 'agent    codex (account %s), %s tokens in / %s out\n\n' "$(meta "$d" HELPER)" \
+      "$(jq -s '[.[] | select(.type == "turn.completed") | .usage.input_tokens // 0] | add // 0' "$d/log.jsonl" 2>/dev/null)" \
+      "$(jq -s '[.[] | select(.type == "turn.completed") | .usage.output_tokens // 0] | add // 0' "$d/log.jsonl" 2>/dev/null)"
+  else
+    printf 'model    %s\n' "$(task_model "$d")"
+    printf 'cost     %s USD, %s turns\n\n' "$(result_field "$d" total_cost_usd)" "$(result_field "$d" num_turns)"
+  fi
+  task_result "$d"
+  if [ -s "$d/stderr.log" ]; then echo; echo "--- stderr (tail)"; tail -5 "$d/stderr.log"; fi
+}
+
+status_list() { # status_list <project|"*">: checks running tasks once for the whole list, not per task
+  local p d project running state prompt
+  running="$(running_tasks)"
+  printf 'tasks running %s/%s (MAX_TASKS)\n' "$(printf '%s' "$running" | grep -c . || true)" "$MAX_TASKS"
+  printf '%-19s %-20s %-8s %s\n' TASK PROJECT STATE PROMPT
+  for p in "$HUB"/tasks/$1/; do
+    p="${p%/}"; project="${p##*/}"
+    [ -f "$(env_file "$project")" ] || continue   # project removed with `proj rm`
+    for d in "$p"/*/; do
+      d="${d%/}"
+      [ -f "$d/meta" ] || continue
+      transcript_fresh "$d"
+      if [ -f "$d/exit" ]; then state="$(task_state "$d")"
+      else case $'\n'"$running"$'\n' in *$'\n'"$d"$'\n'*) state=running ;; *) state=lost ;; esac; fi
+      prompt=""; IFS= read -r prompt 2>/dev/null < "$d/prompt.txt" || true
+      printf '%-19s %-20s %-8s %s\n' "${d##*/}" "$project" "$state" "${prompt:0:60}"
+    done
+  done
+}
+
+# One line per step of a task log: Claude stream-json, or Codex --json events (--codex tasks).
+LOG_JQ='if .type == "assistant" then .message.content[]?
+    | if .type == "text" then .text
+      elif .type == "tool_use" then "→ \(.name) \(.input | tostring | .[0:160])"
+      else empty end
+  elif .type == "item.completed" then .item
+    | if .type == "agent_message" then .text
+      elif .type == "command_execution" then "→ shell \(.command | tostring | .[0:160]) (exit \(.exit_code // "?"))"
+      elif .type == "file_change" then "→ edit \([.changes[]?.path] | join(", "))"
+      elif .type == "mcp_tool_call" then "→ \(.server // "mcp").\(.tool // "?")"
+      elif .type == "web_search" then "→ web search \(.query // "")"
+      elif .type == "error" then "error: \(.message)"
+      else empty end
+  elif .type == "turn.failed" then "turn failed: \(.error.message // "?")"
+  elif .type == "error" then "error: \(.message // "?")"
+  else empty end'
+
+cmd_logs() {
+  local d filter
+  [ -n "${1:-}" ] || die "usage: proj logs <task> [-f]"
+  d="$(task_dir "$1")"
+  filter="$LOG_JQ"
+  if [ "${2:-}" = -f ]; then
+    # Stops when the task ends, so callers (the hub agent) are never left with an endless process.
+    ( tail -n +1 -F "$d/log.jsonl" 2>/dev/null | jq --unbuffered -r "$filter" ) 2>/dev/null &
+    local p=$!
+    wait_task "$d" 86400 || true
+    sleep 1; pkill -P "$p" 2>/dev/null || true; kill "$p" 2>/dev/null || true
+  else
+    [ -s "$d/log.jsonl" ] && jq -r "$filter" "$d/log.jsonl"
+    [ ! -s "$d/stderr.log" ] || { echo "--- stderr"; cat "$d/stderr.log"; }
+  fi
+}
+
+# transcript.md: the task's Claude sessions (main agent + subagents) as Markdown with local times, read from
+# Claude Code's own session files. The container's ~/.claude/projects is bind-mounted at $HUB/sessions/<project>.
+# A run ends inside the container, so the file is (re)built on the host: proj transcript, or proj status/wait once stale.
+# Secrets go out before a text is cut, so no part of one is left: known values (secret_values), then known formats.
+TRANSCRIPT_JQ='
+  ($ENV.AGENT_HUB_REDACT // "" | split("\n") | map(select(length >= 12)) | sort_by(-length)) as $secrets
+  | def red: reduce $secrets[] as $v (.; split($v) | join("[REDACTED]"))
+      | gsub("(gh[a-z]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|(?<![A-Za-z0-9])sk-(?=[a-z_-]*[A-Z0-9])[A-Za-z0-9_-]{16,})"; "[REDACTED]");
+  def clip: red | gsub("\\s+"; " ") | .[0:160];
+  def body: if type == "string" then . elif type == "array" then map(.text? // empty) | join("\n") else "" end;
+  [.[] | select((.type == "user" or .type == "assistant") and (.sessionId as $s | $sids | index($s)) and (.isMeta | not))]
+  | unique_by(.uuid) | sort_by(.timestamp)
+  | (map(.message.content | arrays | .[] | select(.type == "tool_use")
+         | {key: .id, value: ((.input.subagent_type // .name) + (if .input.description then " (\(.input.description))" else "" end))})
+     | from_entries) as $uses
+  | (map(select((.toolUseResult | objects | .agentId) != null)
+         | {key: .toolUseResult.agentId, value: $uses[.message.content[0].tool_use_id?]}) | from_entries) as $agents
+  | .[]
+  | (if .isSidechain then "subagent \($agents[.agentId // ""] // .agentId // "?")" elif .type == "assistant" then "agent"
+      elif ([.message.content | arrays | .[] | select(.type == "tool_result")] | length) > 0 then "tool" else "user" end) as $who
+  | (.message.content
+     | if type == "string" then .
+       else map(
+         if .type == "text" then .text
+         elif .type == "tool_use" then "→ \(.name): \(.input | (.command // .file_path // .pattern // .description // .prompt // .url // tostring) | clip)"
+         elif .type == "tool_result" then (.content | body) as $r
+           | if $r != "" and ($r | length) <= 300 and ($r | split("\n") | length) <= 3 then "← \($r | clip)" else empty end
+         else empty end) | join("\n") end) as $text
+  | ($text | red) as $text
+  | select($text != "")
+  | "**\(.timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 | strflocaltime("%Y-%m-%d %H:%M:%S")) · \($who)**\n\($text)\n"
+  | gsub("(sk-ant-|ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_-]+"; "[REDACTED]")
+  | gsub("(?<k>[A-Z_]*(TOKEN|SECRET|PASSWORD|API_KEY))=[^\\s]+"; "\(.k)=[REDACTED]")'
+
+secret_values() { # secret_values <project>: the values its container knows as secrets, one per line, for redaction only (never print)
+  local a f; a="$HUB/accounts/$(project_var "$1" ACCOUNT 2>/dev/null || true)"
+  # echo: a token file may end without a newline, and two values on one line would match nothing.
+  for f in "$a/claude.token" "$a/gh.token" "$(knowledge_token_file "$1")" "$(relay_token_file "$1")"; do cat "$f" 2>/dev/null || true; echo; done
+  sed -nE 's/^(export )?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL)[A-Za-z0-9_]*=//p' "$a/git.env" 2>/dev/null \
+    | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/" || true
+  jq -r '.env // {} | to_entries[] | select(.key | test("TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL"; "i")) | .value | strings' "$(settings_file "$1")" 2>/dev/null || true
+}
+
+transcript_md() { # transcript_md <task dir>: prints the Markdown; fails when no session file is found
+  local d="$1" dir sids s
+  if [ "$(meta "$d" AGENT)" = codex ]; then   # Codex keeps its threads in its own account: the task log is the record
+    [ -s "$d/log.jsonl" ] || return 1
+    printf '# Task %s (%s, codex)\n\n## Prompts\n\n' "$(basename "$d")" "$(meta "$d" PROJECT)"
+    cat "$d/prompts.log" 2>/dev/null || true
+    printf '## Steps\n\n'
+    jq -r "$LOG_JQ" "$d/log.jsonl" 2>/dev/null | sed -E 's/(sk-ant-|ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_-]+/[REDACTED]/g'
+    return 0
+  fi
+  dir="$HUB/sessions/$(meta "$d" PROJECT)"
+  # Every run (first and each proj reply) logs its session id; a resume may keep or change it.
+  sids="$(jq -r 'select(.type == "system" and .subtype == "init") | .session_id' "$d/log.jsonl" 2>/dev/null | sort -u)"
+  [ -n "$sids" ] || return 1
+  set --
+  for s in $sids; do set -- "$@" -e "\"sessionId\":\"$s\""; done
+  # Every file holding a record of these sessions: main transcript and subagent transcripts alike.
+  [ -n "$(grep -rlF --include='*.jsonl' "$@" "$dir" 2>/dev/null | head -1)" ] || return 1
+  printf '# Task %s (%s)\n\n' "$(basename "$d")" "$(meta "$d" PROJECT)"
+  grep -rlF --null --include='*.jsonl' "$@" "$dir" \
+    | AGENT_HUB_REDACT="$(secret_values "$(meta "$d" PROJECT)")" xargs -0 jq -rs --argjson sids "$(printf '%s\n' "$sids" | jq -R . | jq -s .)" "$TRANSCRIPT_JQ"
+}
+
+cmd_transcript() {
+  local d
+  [ -n "${1:-}" ] || die "usage: proj transcript <task>"
+  d="$(task_dir "$1")"
+  transcript_md "$d" > "$d/transcript.md.tmp" \
+    || { rm -f "$d/transcript.md.tmp"; die "no session records for $1 in $(tilde "$HUB/sessions/$(meta "$d" PROJECT)") (task started before the sessions mount? proj up $(meta "$d" PROJECT))"; }
+  mv "$d/transcript.md.tmp" "$d/transcript.md"
+  echo "$(tilde "$d/transcript.md")"
+}
+
+transcript_fresh() { # rebuilds transcript.md when the task finished after it was last written
+  [ -f "$1/exit" ] || return 0
+  [ ! -f "$1/transcript.md" ] || [ "$1/exit" -nt "$1/transcript.md" ] || return 0
+  # A stub when there is nothing to read (task ran before the sessions mount), so status does not search again each time.
+  (cmd_transcript "$(basename "$1")") >/dev/null 2>&1 \
+    || printf '# Task %s\n\nNo session records found. Retry: proj transcript %s\n' "$(basename "$1")" "$(basename "$1")" > "$1/transcript.md"
+}
+
+wait_task() { # wait_task <task dir> <timeout s>: returns 0 when finished, 3 on timeout
+  local d="$1" timeout="$2" waited=0 state
+  while :; do
+    state="$(task_state "$d")"
+    # A just-launched task has no pid yet and reads as lost; give it 30s to start.
+    [ "$state" = running ] || { [ "$state" = lost ] && [ "$waited" -lt 30 ]; } || return 0
+    [ "$waited" -lt "$timeout" ] || return 3
+    sleep 5; waited=$((waited + 5))
+  done
+}
+
+cmd_wait() {
+  local d
+  [ -n "${1:-}" ] || die "usage: proj wait <task> [timeout-seconds, default 1800]"
+  d="$(task_dir "$1")"
+  if ! wait_task "$d" "${2:-1800}"; then
+    echo "$1 still running after ${2:-1800}s (proj wait $1 again, or proj logs $1)"
+    return 3
+  fi
+  cmd_status "$1"
+}

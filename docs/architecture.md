@@ -17,7 +17,7 @@ Mac mini
 
 | 구성요소 | 위치 | 역할 |
 |---|---|---|
-| `bin/proj` | 호스트 | 프로젝트·계정·작업 관리 CLI ([proj.md](proj.md)) |
+| `bin/proj`, `lib/` | 호스트 | 프로젝트·계정·작업 관리 CLI ([proj.md](proj.md)) |
 | `agent-hub:base` / `web` / `rust` / `rust-web` | 이미지 | Claude Code, gh, git, Node (+ Playwright·Chromium / + Rust·rust-analyzer / 둘 다). 코드로 자동 선택 |
 | `compose/project.yml` | 프로젝트당 compose 프로젝트 `proj-<name>` | 마운트·시크릿·메모리 상한. 서비스 `agent`(에이전트), `docker`(Docker 프록시) |
 | `agent-hub:dockerproxy` | 이미지 (`dockerproxy/`) | 호스트 Docker 소켓을 갖고 그 프로젝트 것만 통과시키는 API 프록시 (아래 보안 경계) |
