@@ -10,4 +10,6 @@ fi
 for d in $(/usr/local/lib/agent-hub/plugin-dirs); do set -- --plugin-dir "$d" "$@"; done
 # A build may wait for its turn (heavy) longer than the 2 minutes Bash gets by default.
 export BASH_DEFAULT_TIMEOUT_MS="${BASH_DEFAULT_TIMEOUT_MS:-600000}" BASH_MAX_TIMEOUT_MS="${BASH_MAX_TIMEOUT_MS:-3600000}"
-exec claude --mcp-config /etc/agent-hub/mcp.json "$@"
+# Web images only: Playwright.
+[ ! -f /etc/agent-hub/mcp.json ] || set -- --mcp-config /etc/agent-hub/mcp.json "$@"
+exec claude "$@"

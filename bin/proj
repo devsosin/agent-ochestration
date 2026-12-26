@@ -9,14 +9,15 @@ if [ -f "$HUB/config" ]; then . "$HUB/config"; fi
 WORKSPACE_ROOT="${WORKSPACE_ROOT:-$HOME/workspace}"
 HARNESS_DIR="${HARNESS_DIR:-$WORKSPACE_ROOT/harness}"
 REFS_DIR="$WORKSPACE_ROOT/refs"            # reference repo clones (proj ref), mounted read-only at /refs/<repo>
-KNOWLEDGE_REPO="${KNOWLEDGE_REPO:-}"       # owner/repo of the knowledge hub (proj knowledge)
 RELAY_URL="${RELAY_URL:-}"; RELAY_URL="${RELAY_URL%/}"   # Relay server: hub/hooks/hub-notes, proj relay
 DEFAULT_ACCOUNT="${DEFAULT_ACCOUNT:-}"
 MAX_TASKS="${MAX_TASKS:-2}"
 HEAVY_SLOTS="${HEAVY_SLOTS:-2}"           # builds and tests at once on this machine, per lane (image/heavy); 0 = no queue
 SLOTS_VOLUME=agent-hub-slots
+BROWSERS_VOLUME=agent-hub-browsers        # Playwright browsers the repos download, kept across containers
 IDLE_HOURS="${IDLE_HOURS:-3}"
 CLEAN_HOURS="${CLEAN_HOURS:-24}"         # proj idle removes merged worktrees unused for this long; 0 = never
+BROWSER_DAYS="${BROWSER_DAYS:-30}"       # proj idle removes Playwright browsers unused for this long; 0 = never
 USAGE_MAX="${USAGE_MAX:-0.95}"
 USAGE_STALE="${USAGE_STALE:-1800}"
 COMPOSE_FILE="$REPO_DIR/compose/project.yml"
@@ -35,7 +36,7 @@ usage_text() { # the "#?" lines of lib/, by section
   for s in "Tasks" "Projects" "Project settings" "Accounts and usage" "This machine"; do
     printf '\n%s\n' "$s"
     awk -v s="$s" '/^#\? [^ ]/ { on = substr($0, 4) == s; next } /^#\? / && on { print substr($0, 4) }' \
-      "$l/tasks.sh" "$l/worktrees.sh" "$l/codex.sh" "$l/projects.sh" "$l/usage.sh" "$l/plugins.sh" "$l/knowledge.sh" "$l/actions.sh" "$l/accounts.sh" "$l/hub.sh"
+      "$l/tasks.sh" "$l/worktrees.sh" "$l/codex.sh" "$l/projects.sh" "$l/usage.sh" "$l/plugins.sh" "$l/refs.sh" "$l/relay.sh" "$l/actions.sh" "$l/accounts.sh" "$l/hub.sh"
   done
 }
 

@@ -27,12 +27,12 @@ project_var() { # project_var <name> <KEY>
   sed -n "s/^$2=//p" "$(env_file "$1")" | head -1
 }
 
-slots_volume() { # slots_volume <image>: the shared volume for build turns, writable for every container's user
-  ! docker volume inspect "$SLOTS_VOLUME" >/dev/null 2>&1 || return 0
-  docker volume create "$SLOTS_VOLUME" >/dev/null
-  # An image from before the queue has no such folder to copy the ownership from.
-  docker run --rm --network none -u root --entrypoint chmod -v "$SLOTS_VOLUME:/slots" "$1" 1777 /slots >/dev/null \
-    || echo "warning: volume $SLOTS_VOLUME is not writable; builds and tests will not wait for each other" >&2
+shared_volume() { # shared_volume <volume> <image> <what a read-only one means>: a volume of all projects, writable for every container's user
+  ! docker volume inspect "$1" >/dev/null 2>&1 || return 0
+  docker volume create "$1" >/dev/null
+  # An older image may have no such folder to copy the ownership from.
+  docker run --rm --network none -u root --entrypoint chmod -v "$1:/shared" "$2" 1777 /shared >/dev/null \
+    || echo "warning: volume $1 is not writable; $3" >&2
 }
 
 dc() { # dc <name> <compose args...>
@@ -44,21 +44,17 @@ dc() { # dc <name> <compose args...>
   # made here so Docker does not.
   export CODEX_DIR; CODEX_DIR="$(helper_mount "$name" codex)"
   ( umask 077; mkdir -p "$CODEX_DIR" )
-  case " $* " in *" up "*) slots_volume "$(project_var "$name" IMAGE)" ;; esac
+  case " $* " in *" up "*)
+    shared_volume "$SLOTS_VOLUME" "$(project_var "$name" IMAGE)" "builds and tests will not wait for each other"
+    shared_volume "$BROWSERS_VOLUME" "$(project_var "$name" IMAGE)" "repos cannot keep their Playwright browsers" ;;
+  esac
   local refs rc=0; refs="$(refs_override "$name")"   # read-only reference repos (proj ref), if any
-  # The knowledge secret must exist even while knowledge is off (empty token).
-  export KNOWLEDGE_TOKEN_FILE; KNOWLEDGE_TOKEN_FILE="$(knowledge_token_file "$name")"
-  ( umask 077; [ -f "$KNOWLEDGE_TOKEN_FILE" ] || : > "$KNOWLEDGE_TOKEN_FILE" )
-  # Same for the Relay key; a project without one does not get the address either.
+  # The Relay secret must exist even while Relay is off (empty key); a project without a key does not get the address either.
   local rurl="" rkey; rkey="$(relay_token_file "$name")"
   ( umask 077; [ -f "$rkey" ] || : > "$rkey" ); [ ! -s "$rkey" ] || rurl="$RELAY_URL"
-  # The knowledge server holds an endpoint on the project network, which would keep compose from removing it.
-  case " $* " in *" down "*) ! knowledge_running || docker network disconnect "$(compose_name "$name")_default" "$KNOWLEDGE_CTR" >/dev/null 2>&1 || true ;; esac
   # Shell env beats --env-file, so projects made before these variables existed get them too.
   MANAGED_SETTINGS="$(settings_file "$name")" PLUGINS_DIR="$PLUGINS_DIR" RELAY_URL="$rurl" RELAY_TOKEN_FILE="$rkey" \
     docker compose -p "$(compose_name "$name")" --env-file "$(env_file "$name")" -f "$COMPOSE_FILE" ${refs:+-f "$refs"} "$@" || rc=$?
-  # A recreated project network loses the knowledge server; join it again.
-  case " $* " in *" up "*) [ "$rc" != 0 ] || knowledge_attach "$name" ;; esac
   return "$rc"
 }
 

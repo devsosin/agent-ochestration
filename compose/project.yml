@@ -18,7 +18,7 @@ services:
     env_file:
       - path: ${ACCOUNT_DIR:?}/git.env
         required: false
-    secrets: [claude_token, gh_token, knowledge_token, relay_token]
+    secrets: [claude_token, gh_token, relay_token]
     volumes:
       - ${PROJECT_DIR}:${PROJECT_DIR}
       - ${HARNESS_DIR:?}:/opt/harness:ro
@@ -35,6 +35,7 @@ services:
       - cargo-registry:/usr/local/cargo/registry
       - cargo-git:/usr/local/cargo/git
       - agent-hub-slots:/var/agent-hub/slots  # turn-taking of builds and tests across projects (image/heavy); lock files only
+      - agent-hub-browsers:/var/agent-hub/browsers  # Playwright browsers of the repos, one download per version for all projects
     mem_limit: ${MEM_LIMIT:-6g}
 
   # Docker API proxy (dockerproxy/server.py): holds the host socket, lets the agent use only this project's
@@ -58,15 +59,13 @@ volumes:
   cargo-registry: { external: true }
   cargo-git: { external: true }
   agent-hub-slots: { external: true }
+  agent-hub-browsers: { external: true }
 
 secrets:
   claude_token:
     file: ${ACCOUNT_DIR}/claude.token
   gh_token:
     file: ${ACCOUNT_DIR}/gh.token
-  # This project's knowledge MCP token (proj knowledge <name> on); an empty file while knowledge is off. bin/proj sets it.
-  knowledge_token:
-    file: ${KNOWLEDGE_TOKEN_FILE:?}
   # This project's read-only Relay key (proj relay <name> on); an empty file while off. bin/proj sets it.
   relay_token:
     file: ${RELAY_TOKEN_FILE:?}

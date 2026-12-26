@@ -17,7 +17,7 @@
 
 Codex의 모든 도구 호출은 Claude 에이전트와 같은 guard 훅을 거친다: `image/hooks/cli-guard codex`가 호출을 Claude 도구 이름으로 바꿔 `guard`에 넘김. 훅 위치는 `/etc/codex/requirements.toml`의 managed `PreToolUse`(`allow_managed_hooks_only`, `onFailure = "block"`): 사용자·프로젝트 훅 무시, 신뢰 확인 불필요.
 
-막는 것: guard 규칙 전부(`.env`, 프로젝트 밖 쓰기, 병합·기본 브랜치 push, commit 비밀값, 토큰 build arg) + `/run/secrets`·`*.pem`·`*.key`·Codex 로그인 파일 읽기, Codex 설정·훅 파일 수정. 래퍼가 `GH_TOKEN`·Claude·knowledge 토큰과 `AGENT_HUB_ALLOW_MERGE`를 빼므로 헬퍼는 push·병합을 못 한다(commit은 호출한 Claude가, `--task`는 Codex가 브랜치에).
+막는 것: guard 규칙 전부(`.env`, 프로젝트 밖 쓰기, 병합·기본 브랜치 push, commit 비밀값, 토큰 build arg) + `/run/secrets`·`*.pem`·`*.key`·Codex 로그인 파일 읽기, Codex 설정·훅 파일 수정. 래퍼가 `GH_TOKEN`·Claude 토큰과 `AGENT_HUB_ALLOW_MERGE`를 빼므로 헬퍼는 push·병합을 못 한다(commit은 호출한 Claude가, `--task`는 Codex가 브랜치에).
 
 출력 가리기: Codex에는 도구 출력을 바꾸는 훅을 쓰지 않으므로 Codex 모델은 명령 출력을 그대로 본다. 대신 토큰이 환경에 없고(래퍼가 뺌) `/run/secrets` 읽기와 `env`류 명령은 `guard`가 거부한다. `git.env`에 따로 넣은 비밀은 남으므로, 필요해지면 `ask-codex`에서 비밀 이름의 변수를 모두 `unset`하는 것이 가장 작은 해법이다(비밀이 필요한 테스트는 Codex로 못 돌림). `proj task --codex`의 `log.jsonl`은 `secrets stream`이 가리고, Claude가 부른 `ask-codex`의 답은 Claude의 PostToolUse 훅이 가린다. `result.md`와 `proj ask`의 `answer.md`는 가리지 않는다.
 

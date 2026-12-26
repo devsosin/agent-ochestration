@@ -46,9 +46,6 @@
 | `proj plugin <name> add <plugin@marketplace> [--env KEY=VALUE …]` / `rm <plugin@marketplace>` / `ls` | 그 프로젝트에서 플러그인 켜기(옵션은 `env`, `KEY=`는 그 키 삭제) / 끄기 / 목록. `proj plugin ls`는 모든 프로젝트. `ls <name>`은 컨테이너가 떠 있으면 실제로 로드되는 폴더(`loads:`)도 보여 줌 |
 | `proj ref add <name> <owner/repo\|URL>` / `rm <name> <repo>` | 참고 저장소를 `$WORKSPACE_ROOT/refs/<repo>`에 clone(있으면 재사용)하고 그 프로젝트 컨테이너 `/refs/<repo>`에 읽기 전용 마운트 / 마운트 해제(clone은 남김). 컨테이너를 다시 만들므로 실행 중 작업이 있으면 거부 (아래 "참고 저장소") |
 | `proj ref ls [name]` / `update [repo]` | clone 목록(마지막 커밋, 쓰는 프로젝트) 또는 그 프로젝트의 참고 저장소 / 호스트에서 `git pull --ff-only` |
-| `proj knowledge build` / `up` / `down` / `status` / `update` | 지식 저장소(`KNOWLEDGE_REPO`)를 `refs/`에 clone하고 서버 이미지 빌드 / 서버 기동·중지 / 상태와 켠 프로젝트 / 호스트 pull 후 인덱스 재빌드 (아래 "지식") |
-| `proj knowledge <name> on [--max internal\|confidential] [--propose]` / `off` / `rotate` | 그 프로젝트에 knowledge 켜기(토큰 발급, 기본 `internal`) / 끄기(토큰 폐기) / 토큰 교체. 실행 중 작업이 있으면 거부 |
-| `proj knowledge github-token` | 서버용 GitHub 토큰(지식 저장소 하나에 contents·PR 쓰기) 입력. 터미널에서 사용자만 |
 | `proj relay <name>… on` / `off`, `proj relay` | 프로젝트 에이전트가 Relay를 읽게 함(읽기 전용 키를 한 번 입력해 여러 프로젝트에. 터미널에서 사용자만) / 끔 / 켠 프로젝트 목록. 컨테이너를 다시 만들므로 실행 중 작업이 있으면 거부 |
 | `proj actions <name> [--repo <folder>]` | 워크플로(`.github/workflows/*.yml`)가 읽는 `vars.*`·`secrets.*` 이름과 GitHub에 등록된 이름(저장소, Environment, 조직 공유)을 호스트 `gh`로 비교. 이름만 읽고 값은 읽지 않음. `ok` / `MISSING`(미등록) / `WRONG`(variable↔secret 반대로 등록, variable을 secret으로 넣으면 빈 값) / `default`(`vars.X \|\| 'app'`, `!= ''`처럼 선택 항목). `MISSING`·`WRONG`이 있으면 exit 1. 주석 안 예시 이름은 무시 |
 
@@ -208,7 +205,7 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 
 - 판단: 프로젝트 폴더와 한 단계 아래(워크스페이스의 저장소). `proj add`는 넓히기만 하고 줄이지 않음. 직접 지정한 다른 이미지는 건드리지 않음.
 - rust-analyzer: rust 계열 이미지에서 Claude Code LSP 플러그인 `rust-analyzer-lsp@claude-plugins-official`을 켬(정의·참조 찾기). 호스트에 마켓플레이스가 있어야 함: `proj plugin source add anthropics/claude-plugins-official` 후 `proj image <name> <같은 이미지>`(또는 `proj new`·`add`가 자동).
-- MCP: 모든 이미지에 `knowledge`, web 계열에만 `playwright`(`image/mcp.json` / `image/mcp-web.json` → `/etc/agent-hub/mcp.json`).
+- MCP: web 계열에만 `playwright`(`image/mcp.json` → `/etc/agent-hub/mcp.json`).
 - 바꾼 뒤(#29 이전 프로젝트): `proj build`가 코드에 맞지 않는 프로젝트를 알려 줌 → `proj image <name> <image>`. 예전 base에는 Playwright가 있었으므로 프론트 프로젝트는 `web`으로 옮겨야 함.
 
 ## 브라우저 (Playwright)
@@ -217,8 +214,9 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 |---|---|
 | 이미지 | `agent-hub:web`, `agent-hub:rust-web`만 (위 "이미지") |
 | 에이전트 | `playwright` MCP(`@playwright/mcp`, `/etc/agent-hub/mcp.json`): headless Chromium, 세션마다 새 프로필(`--isolated`). 스냅샷·스크린샷은 `/tmp/playwright-mcp`(저장소에 남기려면 파일명에 프로젝트 안 절대 경로). 컨테이너 안 개발 서버(`localhost:<port>`)를 열고 클릭·입력·스냅샷·스크린샷 |
-| 저장소 테스트 | `npx playwright test`. 시스템 라이브러리는 이미지에 있음. 저장소의 Playwright 버전이 MCP와 다르면 처음 한 번 `npx playwright install chromium`(시스템 라이브러리 없이, node 권한) |
-| 브라우저 위치 | `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`. 저장소가 따로 받은 브라우저는 컨테이너를 다시 만들면 사라짐 |
+| 저장소 테스트 | `npx playwright test`. 시스템 라이브러리는 이미지에 있음. 그 Playwright 버전의 브라우저가 아직 없으면(`Executable doesn't exist`) `npx playwright install chromium`(node 권한). 버전마다 맥미니에서 한 번이면 됨 |
+| 브라우저 위치 | 저장소용: `PLAYWRIGHT_BROWSERS_PATH=/var/agent-hub/browsers`, 모든 프로젝트가 함께 쓰는 볼륨 `agent-hub-browsers`. 컨테이너를 다시 만들거나 이미지를 다시 빌드해도 남음. MCP용: 이미지 안 `/ms-playwright`(`mcp.json`의 `env`). 서로 영향 없음 |
+| 옛 브라우저 정리 | `proj idle`이 하루 한 번, 실행 중 작업이 없을 때 `BROWSER_DAYS`(기본 30)일 동안 읽지 않은 버전을 지움(기록은 `idle.log`). 필요하면 다시 받으면 됨. Playwright의 자체 정리는 끔(`PLAYWRIGHT_SKIP_BROWSER_GC=1`): 다른 프로젝트의 경로가 안 보여 그 브라우저까지 지움. `npx playwright uninstall --all`은 모두의 것을 지우므로 쓰지 않음 |
 | 브라우저 종류 | Chromium만. Google Chrome은 linux arm64 빌드가 없음 |
 | 글꼴 | `fonts-noto-cjk`(한글). 없으면 스크린샷의 한글이 네모로 나옴 |
 | 외부 사이트 | 페이지 읽기는 WebFetch·WebSearch가 먼저. headless Chromium은 봇으로 판별되기 쉬움(`navigator.webdriver`, `HeadlessChrome` UA, 반복 접속). 차단·CAPTCHA가 나오면 우회하지 않고 멈춰서 보고 |
@@ -264,28 +262,10 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | clone | `$WORKSPACE_ROOT/refs/<repo>` — 프로젝트 checkout과 따로 둔 전용 clone, 기본 브랜치에 둠. `owner/repo`는 호스트 `gh`, URL은 `git clone`. 같은 이름의 다른 저장소면 거부 |
 | 마운트 | 연결한 프로젝트 컨테이너에만 `/refs/<repo>` 읽기 전용(쓰기는 `Read-only file system`). 목록은 `~/.agent-hub/projects/<name>.env`의 `REFS`, compose 추가 파일 `<name>.refs.yml`은 `proj`가 매번 만듦. 다른 계정 프로젝트에는 안 보임 |
 | 갱신 | `proj task`·`proj reply`가 작업을 띄우기 직전에 호스트에서 `git pull --ff-only`. 실패(원격 막힘, 잠금)하면 경고만 하고 작업은 진행. 수동은 `proj ref update [repo]` |
-| 인증 | 호스트의 clone·pull(참고 저장소, 지식 저장소, 플러그인 소스, `--repo` URL)은 github.com https에 호스트 `gh` 로그인을 인증 도우미로 붙여 실행(`gh auth setup-git` 없이도 비공개 저장소 pull 가능) |
+| 인증 | 호스트의 clone·pull(참고 저장소, 플러그인 소스, `--repo` URL)은 github.com https에 호스트 `gh` 로그인을 인증 도우미로 붙여 실행(`gh auth setup-git` 없이도 비공개 저장소 pull 가능) |
 | 안내 | 작업 지시문에는 넣지 않음. 워크스페이스 CLAUDE.md의 "참고 저장소" 절에 적음(`harness:workspace-claude-md`). `proj ref add`가 넣을 한 줄을 출력 |
 | 이름 | 프로젝트 이름 `refs`는 쓸 수 없음(같은 폴더) |
 | clone 삭제 | 자동으로 지우지 않음. `proj ref ls`에서 쓰는 프로젝트가 없으면 폴더를 지움 |
-
-## 지식 (knowledge MCP)
-
-정책·환불 정보 같은 사실을 프로젝트 에이전트가 MCP로 확인한다. 서버는 지식 저장소(`KNOWLEDGE_REPO`)에서 나오고, agent-hub는 연결·토큰·수명주기만 맡는다.
-
-| 항목 | 내용 |
-|---|---|
-| 준비 | `~/.agent-hub/config`에 `KNOWLEDGE_REPO=<owner/repo>` → `proj knowledge build`(`refs/<repo>`에 clone, 그 저장소의 `Dockerfile`로 `agent-hub:knowledge-mcp`. `KNOWLEDGE_DOCKERFILE`로 바꿀 수 있음) → `proj knowledge <name> on` (서버가 없으면 같이 띄움). 서버 계약은 지식 저장소 `engine/mcp/README.md` "Container" |
-| 서버 | 컨테이너 `knowledge-mcp`(`compose/knowledge.yml`, uid 10001, 루트 파일시스템 읽기 전용, `restart: unless-stopped`, 512m). 호스트 포트 없음. 지식 checkout `/knowledge:ro`, `~/.agent-hub/knowledge/db` 폴더 → `/var/lib/knowledge/db:ro`(ETL 결과), 설정 `mcp.config.json:ro`, 인덱스는 named volume `knowledge-index`(`/var/lib/knowledge/index`, 서버가 쓰는 유일한 곳), `/tmp` tmpfs. 상태 `/healthz`(이미지 HEALTHCHECK) |
-| 네트워크 | 켠 프로젝트의 `proj-<name>_default`에만 연결(`dc up` 때마다 다시). 끈 프로젝트에서는 `knowledge-mcp` 이름을 찾지 못함. 프로젝트끼리는 분리 그대로 |
-| 토큰 | 프로젝트마다 `~/.agent-hub/projects/<name>.knowledge.token`(0600) → secret `/run/secrets/knowledge_token` → `KNOWLEDGE_TOKEN` → `mcp.json`의 `Authorization: Bearer ${KNOWLEDGE_TOKEN}`. 서버 설정은 `proj`가 서버 형식(camelCase, `proposal` 포함)으로 다시 쓰고 `tokenSha256`만 담음(원문 없음, 서버 uid가 읽도록 0644) |
-| 범위 | space `ops`, 최대 sensitivity 기본 `internal`. `--max confidential`은 사용자가 채팅에서 "응"한 뒤에만 |
-| 쓰기 | `--propose`인 프로젝트만 `propose_update` 도구(서버가 지식 저장소에 `kh/propose-*` PR을 열고 병합은 사용자, 시간당 5건). 서버용 GitHub 토큰은 `proj knowledge github-token`, 서버 컨테이너에만 |
-| 갱신 | knowledge를 켠 프로젝트의 `proj task`·`reply` 직전과 `proj knowledge update`에서 호스트가 pull. 서버가 다음 요청 때 `spaces/` 변경을 보고 스스로 재색인(재시작 없음). 새 파일이 검증에 실패하면 이전 인덱스를 계속 쓰고 `proj knowledge status`의 index 줄에 `rebuild_error` |
-| `db/` | 운영 DB ETL 결과(`analytics.sqlite`). 민감한 환경변수 때문에 사용자가 호스트에서 직접 실행하고 출력은 `KNOWLEDGE_ANALYTICS_DB=~/.agent-hub/knowledge/db/analytics.sqlite`. 파일을 rename으로 바꾸므로 폴더째 마운트 |
-| MCP가 꺼진 프로젝트 | `mcp.json`의 `knowledge` 항목은 연결 실패로만 보임 |
-| 위험 | 기밀 사실을 받는 컨테이너가 외부 페이지(Playwright)를 읽고 GitHub에 push할 수 있으면 프롬프트 인젝션으로 새는 경로가 된다. `confidential` 프로젝트는 외부 탐색을 지시하지 않는다 |
-| 반영 | `proj build`(이미지의 `mcp.json`·`profile.sh`) 후 프로젝트마다 `proj up <name>`(새 secret) |
 
 ## 플러그인
 
@@ -396,10 +376,9 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | `USAGE_MAX` | `0.95` (계정의 5시간·7일 한도 중 하나라도 넘으면 새 작업 거부) | 〃 |
 | `IDLE_HOURS` | `3` (`proj idle` 기본값) | 〃 |
 | `CLEAN_HOURS` | `24` (이 시간 동안 쓰지 않은 merge된 worktree를 `proj idle`이 정리. `0`이면 자동 정리 끔) | 〃 |
+| `BROWSER_DAYS` | `30` (이 기간 쓰지 않은 Playwright 브라우저를 `proj idle`이 정리. `0`이면 끔) | 〃 |
 | `USAGE_STALE` | `1800` (작업 시작 시 사용량 값이 이보다 오래됐으면 먼저 짧은 요청으로 갱신, 초) | 〃 |
-| `KNOWLEDGE_REPO` | 없음 (`owner/repo`, `proj knowledge`) | `~/.agent-hub/config` |
 | `RELAY_URL`, `RELAY_AUTH_FILE` | 없음 (Relay 주소, 인증 헤더 파일 경로. "Relay 문서") | `~/.agent-hub/config` |
-| `KNOWLEDGE_DOCKERFILE` | `$WORKSPACE_ROOT/refs/<repo>/Dockerfile` | 〃 |
 | `AGENT_HUB_HOME` | `~/.agent-hub` | 환경변수 (계정 토큰이 있으므로 동기화 폴더에 두지 않는다) |
 
 플러그인: `~/.agent-hub/plugins/<marketplace>/`, 프로젝트별 설정 `~/.agent-hub/projects/<name>.managed-settings.json` (`proj rm`이 함께 삭제).
@@ -437,7 +416,8 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | `lib/worktrees.sh` | `diff` `close` `clean` |
 | `lib/projects.sh` | `ls` `new` `add` `up` `down` `shell` `rm` `alias` `image` `build` |
 | `lib/plugins.sh` | `plugin` `profile` |
-| `lib/knowledge.sh` | `ref` `knowledge` `relay` |
+| `lib/refs.sh` | `ref` (작업 전 harness pull 포함) |
+| `lib/relay.sh` | `relay` |
 | `lib/accounts.sh` | `account` `helper` |
 | `lib/usage.sh` | `usage` `model` `idle` |
 | `lib/hub.sh` | `hub` |

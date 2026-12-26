@@ -122,4 +122,23 @@ running=false
 check "plugin ls: stopped container, settings only" 0 "$(plugin_ls p1 2>&1 | grep -c loads || true)"
 unset -f docker
 
+# Playwright browsers in the shared volume (proj idle): unused versions go, once a day, never during a task.
+b="$(mktemp -d)"; mkdir -p "$b/chromium-1" "$b/chromium_headless_shell-2" "$b/.links" "$b/__dirlock"
+touch -a -t 202001010000 "$b/.links/x"; echo x > "$b/chromium_headless_shell-2/chrome"
+echo x > "$b/chromium-1/chrome"; echo x > "$b/chromium-1/data"; touch -a -t 202001010000 "$b/chromium-1/chrome" "$b/chromium-1/data"
+check "browsers: the unused version is removed" "removed browser chromium-1 (unused for 30 days)" "$(sh -c "$BROWSERS_CLEAN_SH" sh "$b" 30)"
+check "browsers: used ones and Playwright's own folders stay" ".links __dirlock chromium_headless_shell-2" "$(echo $(ls -A "$b" | LC_ALL=C sort))"
+rm -rf "$b"
+docker() { echo "$*" >> "$AGENT_HUB_HOME/browsers.log"; }
+cleaned() { rm -f "$AGENT_HUB_HOME/browsers.log"; browsers_clean; grep -c "^run .*$BROWSERS_VOLUME" "$AGENT_HUB_HOME/browsers.log" 2>/dev/null || true; }
+check "browsers: not while a task runs" 0 "$(running_tasks() { echo t; }; cleaned)"
+check "browsers: BROWSER_DAYS=0 turns it off" "" "$(BROWSER_DAYS=0; cleaned)"
+check "browsers: cleaned, then not again the same day" "1 " "$(cleaned) $(cleaned)"
+unset -f docker cleaned
+
+# Every named volume of the project file exists for old projects too: dc up creates what proj new did not.
+check "compose: shared volumes are the ones proj creates" "agent-hub-browsers agent-hub-slots cargo-git cargo-registry" \
+  "$(echo $(sed -nE 's/^  ([a-z-]+): \{ external: true \}$/\1/p' "$COMPOSE_FILE" | sort))"
+check "mcp.json: the MCP browser is the image's, not the shared one" /ms-playwright "$(jq -r '.mcpServers.playwright.env.PLAYWRIGHT_BROWSERS_PATH' "$REPO_DIR/image/mcp.json")"
+
 finish

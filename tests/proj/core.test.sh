@@ -16,10 +16,10 @@ done
 check "tilde shortens home paths" "~/Storage/agents/x" "$(tilde "$HOME/Storage/agents/x")"
 check "tilde keeps other paths" "/Volumes/other/x" "$(tilde /Volumes/other/x)"
 
-# Build queue volume (image/heavy): made once, writable for every container's user.
+# Volumes of all projects (build queue, browsers): made once, writable for every container's user.
 ( docker() { echo "$*" >> "$AGENT_HUB_HOME/slots.log"; [ "$1 $2" != "volume inspect" ] || [ -f "$AGENT_HUB_HOME/slots.there" ]; }
-  slots_volume agent-hub:base; : > "$AGENT_HUB_HOME/slots.there"; slots_volume agent-hub:base )
-check "slots volume: created and opened once" "1 1" "$(grep -c '^volume create agent-hub-slots' "$AGENT_HUB_HOME/slots.log") $(grep -c 'agent-hub:base 1777 /slots' "$AGENT_HUB_HOME/slots.log")"
+  shared_volume "$SLOTS_VOLUME" agent-hub:base x; : > "$AGENT_HUB_HOME/slots.there"; shared_volume "$SLOTS_VOLUME" agent-hub:base x )
+check "shared volume: created and opened once" "1 1" "$(grep -c '^volume create agent-hub-slots' "$AGENT_HUB_HOME/slots.log") $(grep -c 'agent-hub:base 1777 /shared' "$AGENT_HUB_HOME/slots.log")"
 
 # Host pulls of GitHub repos use the host's gh login (no `gh auth setup-git` needed).
 if command -v gh >/dev/null 2>&1; then

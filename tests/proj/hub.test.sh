@@ -14,7 +14,6 @@ check "hub settings: hooks point at this repo and hub home" 4 "$(jq -r '.hooks[]
 check "hub may manage plugin sources" yes "$(jq -e '.permissions.allow | index("Bash(proj plugin source*)")' "$s" >/dev/null && echo yes || echo no)"
 check "hub may list and update reference repos" yes "$(jq -e '.permissions.allow | index("Bash(proj ref ls*)") and index("Bash(proj ref update*)")' "$s" >/dev/null && echo yes || echo no)"
 check "hub may not mount reference repos unasked" no "$(jq -e '.permissions.allow | index("Bash(proj ref add*)")' "$s" >/dev/null && echo yes || echo no)"
-check "hub may check and update knowledge" yes "$(jq -e '.permissions.allow | index("Bash(proj knowledge status*)") and index("Bash(proj knowledge update*)")' "$s" >/dev/null && echo yes || echo no)"
 check "hub has no allow rule for per-project plugin add/rm" 0 "$(jq '[.permissions.allow[] | select(test("proj plugin \\*|proj plugin [^sl]"))] | length' "$s")"
 
 # proj hub use: only to an account whose host Claude config is logged in; writes HUB_ACCOUNT.

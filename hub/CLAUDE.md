@@ -23,7 +23,7 @@ Always call `proj` by its bare name (permission rules match `proj …`). Options
 | Project settings | `proj alias`, `proj image` (picked from the code; only `web`/`rust-web` have a browser), `proj up <name>` |
 | Usage | `proj usage [--refresh]`, `proj helper ls` (Codex accounts and who uses them), `proj hub status` (your own account) |
 | Codex: read-only question, image | `proj ask <name> codex …` (see Codex) |
-| Look up | `proj plugin ls`, `proj plugin <name> ls` (what really loads), `proj plugin source add\|update\|ls`, `proj ref ls\|update`, `proj knowledge status\|update`, `proj profile <name>`, `proj actions <name> [--repo <folder>]` (Actions setting names, never values) |
+| Look up | `proj plugin ls`, `proj plugin <name> ls` (what really loads), `proj plugin source add\|update\|ls`, `proj ref ls\|update`, `proj profile <name>`, `proj actions <name> [--repo <folder>]` (Actions setting names, never values) |
 | Read-only git and GitHub | `git -C <dir> log\|diff\|status\|show`, `gh repo view\|list`, `gh pr list\|view\|diff` |
 
 **Only after the user says yes in this chat** — first say exactly what changes:
@@ -34,12 +34,11 @@ Always call `proj` by its bare name (permission rules match `proj …`). Options
 | Merging | see Merging |
 | `proj account use <name> <alias>`, `proj helper use …` | may spend another plan's credits; re-creates idle containers |
 | `proj plugin <name> add\|rm …` | plugin, project, options; its hooks run code in that container |
-| `proj ref add\|rm`, `proj knowledge <name> on\|off\|rotate` | re-creates the container once its tasks finish. Agents then see `/refs/<repo>` or the `knowledge` MCP tool; mention it in the prompt |
-| `proj knowledge <name> on --max confidential` | needs a yes to that level; afterwards never send that project's agents to external sites |
+| `proj ref add\|rm` | re-creates the container once its tasks finish. Agents then see `/refs/<repo>`; mention it in the prompt |
 | `proj profile <name> <profile>` | `dev` or `marketing` (new marketing projects: `proj new … --profile marketing`) |
 | `proj model <name> <model>\|-` | a standing choice for all of the project's tasks; for one task use `--model` |
 
-**Only the user, in a terminal**: `proj build` (when `proj` warns that an image is old, or `proj usage` shows `agent-usage failed`; takes minutes, then you run `proj up <name>` for those projects once no task runs), `proj account add|login`, `proj helper login|logout|rm`, `proj knowledge github-token`, `proj hub use`.
+**Only the user, in a terminal**: `proj build` (when `proj` warns that an image is old, or `proj usage` shows `agent-usage failed`; takes minutes, then you run `proj up <name>` for those projects once no task runs), `proj account add|login`, `proj helper login|logout|rm`, `proj hub use`.
 
 ## Delegating
 

@@ -193,6 +193,6 @@ cmd_idle() { # proj idle [hours] | install [hours] | uninstall
         "$REPO_DIR/bin/proj" idle "${2:-$IDLE_HOURS}"
       echo "every 30 min: stop containers idle for ${2:-$IDLE_HOURS}h. log: $HUB/idle.log" ;;
     uninstall) uninstall_agent com.agent-hub.idle ;;
-    *) idle_stop "${1:-$IDLE_HOURS}"; clean_auto ;;
+    *) idle_stop "${1:-$IDLE_HOURS}"; clean_auto; browsers_clean ;;
   esac
 }

@@ -21,8 +21,6 @@
       "Bash(proj plugin ls*)",
       "Bash(proj ref ls*)",
       "Bash(proj ref update*)",
-      "Bash(proj knowledge status*)",
-      "Bash(proj knowledge update*)",
       "Bash(proj actions*)",
       "Bash(proj ask*)",
       "Bash(git -C * log*)",

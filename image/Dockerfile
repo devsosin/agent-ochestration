@@ -35,22 +35,20 @@ COPY profile.sh /etc/profile.d/agent-hub.sh
 COPY agent-run /usr/local/bin/agent-run
 COPY plugin-dirs /usr/local/lib/agent-hub/plugin-dirs
 COPY install-web /usr/local/lib/agent-hub/install-web
-COPY mcp.json /etc/agent-hub/mcp.json
 COPY ask-codex agent-usage heavy relay /usr/local/bin/
 # Builds and tests of all projects take turns (heavy): shims/ comes first on PATH and queues pnpm and, in Rust images, cargo.
 COPY shim /usr/local/lib/agent-hub/shim
 # Codex system config: managed guard hook (hooks/cli-guard); user and project hooks are ignored. Root-owned, not
 # writable by the agent (COPY keeps the checkout's file mode).
 COPY codex-requirements.toml /etc/codex/requirements.toml
-RUN chown -R root:root /etc/codex /etc/agent-hub \
- && chmod 755 /etc/codex /etc/agent-hub && chmod 644 /etc/codex/requirements.toml /etc/agent-hub/*
+RUN chown -R root:root /etc/codex && chmod 755 /etc/codex && chmod 644 /etc/codex/requirements.toml
 # Hooks the settings profiles point at (image/settings/common.json).
 COPY hooks/ /usr/local/lib/agent-hub/hooks/
 RUN chmod 755 /usr/local/bin/agent-run /usr/local/bin/ask-codex /usr/local/bin/agent-usage /usr/local/bin/heavy /usr/local/bin/relay /usr/local/lib/agent-hub/shim /usr/local/lib/agent-hub/plugin-dirs /usr/local/lib/agent-hub/install-web /usr/local/lib/agent-hub/hooks/* \
  && install -d /usr/local/lib/agent-hub/shims && ln -s ../shim /usr/local/lib/agent-hub/shims/pnpm \
  && echo '. /etc/profile.d/agent-hub.sh' >> /etc/bash.bashrc \
  # Mount points owned by node so named volumes copy that ownership on first mount.
- && install -d -o node -g node /home/node/.claude /home/node/.codex /usr/local/cargo/registry /usr/local/cargo/git /var/agent-hub/tasks /var/agent-hub/slots
+ && install -d -o node -g node /home/node/.claude /home/node/.codex /usr/local/cargo/registry /usr/local/cargo/git /var/agent-hub/tasks /var/agent-hub/slots /var/agent-hub/browsers
 
 # Updates come from rebuilding the image, not from inside a running container.
 ENV PATH=/usr/local/lib/agent-hub/shims:$PATH \
@@ -67,9 +65,12 @@ CMD ["sleep", "infinity"]
 FROM base AS web
 ARG PLAYWRIGHT_MCP_VERSION=latest
 USER root
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN /usr/local/lib/agent-hub/install-web "$PLAYWRIGHT_MCP_VERSION"
-COPY mcp-web.json /etc/agent-hub/mcp.json
+COPY mcp.json /etc/agent-hub/mcp.json
+RUN chmod 644 /etc/agent-hub/mcp.json
+# For the repos: a volume of all projects (compose), so each Playwright version downloads its browser once. Playwright must not
+# clean it up: it would delete the browsers of projects whose paths this container does not have (proj idle does it).
+ENV PLAYWRIGHT_BROWSERS_PATH=/var/agent-hub/browsers PLAYWRIGHT_SKIP_BROWSER_GC=1
 USER node
 
 
@@ -97,7 +98,8 @@ USER node
 FROM rust AS rust-web
 ARG PLAYWRIGHT_MCP_VERSION=latest
 USER root
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN /usr/local/lib/agent-hub/install-web "$PLAYWRIGHT_MCP_VERSION"
-COPY mcp-web.json /etc/agent-hub/mcp.json
+COPY mcp.json /etc/agent-hub/mcp.json
+RUN chmod 644 /etc/agent-hub/mcp.json
+ENV PLAYWRIGHT_BROWSERS_PATH=/var/agent-hub/browsers PLAYWRIGHT_SKIP_BROWSER_GC=1
 USER node

@@ -127,7 +127,7 @@ launch() { # launch <task dir> [session id to resume]
   id="$(basename "$d")"; project="$(meta "$d" PROJECT)"; workdir="$(meta "$d" WORKDIR)"
   if [ "$(meta "$d" AGENT)" = codex ]; then launch_codex "$d" "$resume"; return; fi
   can_launch "$project"
-  refresh_harness "$project" "$d"; refresh_refs "$project"; knowledge_ready "$project"
+  refresh_harness "$project" "$d"; refresh_refs "$project"
   model="$(meta "$d" MODEL)"; [ -n "$model" ] || model="$(project_var "$project" MODEL || true)"
   sys="You run inside an agent-hub project container. Task $id, working directory $workdir"
   if [ -n "$(meta "$d" BRANCH)" ]; then
@@ -461,7 +461,7 @@ TRANSCRIPT_JQ='
 secret_values() { # secret_values <project>: the values its container knows as secrets, one per line, for redaction only (never print)
   local a f; a="$HUB/accounts/$(project_var "$1" ACCOUNT 2>/dev/null || true)"
   # echo: a token file may end without a newline, and two values on one line would match nothing.
-  for f in "$a/claude.token" "$a/gh.token" "$(knowledge_token_file "$1")" "$(relay_token_file "$1")"; do cat "$f" 2>/dev/null || true; echo; done
+  for f in "$a/claude.token" "$a/gh.token" "$(relay_token_file "$1")"; do cat "$f" 2>/dev/null || true; echo; done
   sed -nE 's/^(export )?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL)[A-Za-z0-9_]*=//p' "$a/git.env" 2>/dev/null \
     | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/" || true
   jq -r '.env // {} | to_entries[] | select(.key | test("TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL"; "i")) | .value | strings' "$(settings_file "$1")" 2>/dev/null || true
