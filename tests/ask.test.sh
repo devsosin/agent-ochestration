@@ -159,14 +159,14 @@ EOF
 chmod +x "$t/bin/relay" "$t/bin/curl"
 check "relay: off without a key" 3 "$(RELAY_URL=https://relay.test relay >/dev/null 2>&1; echo $?)"
 printf 'ro-key-0123456789' > "$t/relay_token"; export RELAY_URL=https://relay.test
-r="$(relay)"; check "relay: search first, then the guide" "yes body https://relay.test/api/v1/guide" "$(case "$r" in 'Search first'*) echo yes ;; esac) $(echo "$r" | tail -1) $(tail -1 "$ARGS")"
+r="$(relay)"; check "relay: search first, then the guide" "yes body https://relay.test/api/v1/guide" "$(case "$r" in ('Search first'*) echo yes ;; esac) $(echo "$r" | tail -1) $(tail -1 "$ARGS")"
 check "relay: key only on stdin" "Authorization: Bearer ro-key-0123456789" "$(cat "$STDIN")"; hasnt "relay: key not in arguments" ro-key "$ARGS"
 args() { tail -"$1" "$ARGS" | tr '\n' '|' | sed 's/|$//'; }
 export FAKE_BODY='{"results":[{"ref":"living/skills#joint","itemTitle":"스킬","title":"합동","excerpt":"메테오는\n셋이","score":3}]}'
 check "relay search: address, titles, excerpt" "living/skills#joint|  스킬 > 합동|  메테오는 셋이" "$(RELAY_SPACE=living relay search docs PR 결정 | tr '\n' '|' | sed 's/|$//')"
 check "relay search: the project's space, 5 results" "--data-urlencode|q=docs PR 결정|--data-urlencode|workspace=living|--data-urlencode|limit=5|https://relay.test/api/v1/search" "$(args 7)"
 check "relay search: no known space, all of them" "q=메테오|--data-urlencode|limit=5" "$(relay search 메테오 >/dev/null; args 4 | sed 's/|http.*//')"
-check "relay search: nothing found is not an error" "0 yes" "$(r="$(FAKE_BODY='{"results":[]}' relay search 없는말)"; echo "$? $(case "$r" in *'one short word'*) echo yes ;; esac)")"
+check "relay search: nothing found is not an error" "0 yes" "$(r="$(FAKE_BODY='{"results":[]}' relay search 없는말)"; echo "$? $(case "$r" in (*'one short word'*) echo yes ;; esac)")"
 check "relay search: an unknown answer is not printed" "1 " "$(r="$(FAKE_BODY='{"x":1}' relay search a 2>/dev/null)"; echo "$? $r")"
 export FAKE_BODY='{"item":{"title":"스킬","sections":[{"ref":"living/skills#joint","title":"합동","body":"셋이"},{"ref":"living/skills#solo","title":"혼자","body":"하나"}]}}'
 check "relay: document as text" "# 스킬||## 합동 [#joint]|셋이||## 혼자 [#solo]|하나 https://relay.test/api/v1/items/living%2Fskills" "$(relay living/skills | tr '\n' '|' | sed 's/|$//') $(tail -1 "$ARGS")"
@@ -176,7 +176,7 @@ check "relay: a section that is not there" 1 "$(relay 'living/skills#none' >/dev
 check "relay: query values are encoded by curl, only GET" "--data-urlencode|q=기준 a&b|--data-urlencode|n=5|https://relay.test/api/v1/search" "$(relay /api/v1/search 'q=기준 a&b' n=5 >/dev/null; args 5)"
 has "relay: sent as GET" -G "$ARGS"
 check "relay: other addresses, a lone word" "64 64" "$(relay https://evil.test/x >/dev/null 2>&1; echo $?) $(relay 메테오 >/dev/null 2>&1; echo $?)"
-check "relay: 404 points to search, no answer says to go on" "22 yes 28 yes" "$(r="$(FAKE_RC=22 relay a/b 2>&1 >/dev/null)"; echo "$? $(case "$r" in *'relay search'*) echo yes ;; esac)") $(r="$(FAKE_RC=28 relay search a 2>&1 >/dev/null)"; echo "$? $(case "$r" in *'go on without it'*) echo yes ;; esac)")"
+check "relay: 404 points to search, no answer says to go on" "22 yes 28 yes" "$(r="$(FAKE_RC=22 relay a/b 2>&1 >/dev/null)"; echo "$? $(case "$r" in (*'relay search'*) echo yes ;; esac)") $(r="$(FAKE_RC=28 relay search a 2>&1 >/dev/null)"; echo "$? $(case "$r" in (*'go on without it'*) echo yes ;; esac)")"
 unset FAKE_BODY
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
