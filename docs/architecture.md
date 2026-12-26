@@ -38,8 +38,8 @@ Mac mini
 | OpenAI(Codex) 로그인 | 헬퍼 계정(Claude 계정과 따로 나열, `proj helper`)만: Claude 계정이 연결한 `helpers/codex/<이름>`을 `~/.codex`에 쓰기 가능으로 마운트(여러 계정이 같은 폴더를 공유 가능) | `ask-codex`·`proj task --codex`용 ([cli-auth-setup.md](cli-auth-setup.md)). Codex의 도구 호출은 시스템 훅(`cli-guard` → guard)이 통제. 호스트의 `~/.codex`는 넣지 않음 |
 | 플러그인 코드·managed settings | 읽기 전용 마운트 | 플러그인 hook은 컨테이너에서 코드를 실행하므로 코드는 호스트에서만 바뀜(`proj plugin source add`·`update`). 켜는 플러그인과 옵션도 호스트 파일이라 에이전트가 바꿀 수 없음. 마켓플레이스 폴더는 모든 프로젝트에 보이지만 켜진 것만 로드됨 |
 | 빌드 순서 볼륨 `agent-hub-slots` | 모든 프로젝트가 쓰기 가능으로 공유. 잠금 파일과 실행 시간(초)만 있고 명령·프로젝트 이름은 없음 | 맥미니 전체에서 차례를 정하려면 공유가 필요. 한 프로젝트가 잘못 써도 다른 프로젝트는 최대 45분 기다린 뒤 실행 ([proj.md](proj.md) "빌드·테스트 순서") |
+| 브라우저 볼륨 `agent-hub-browsers` | 모든 프로젝트가 쓰기 가능으로 공유(`cargo-registry`처럼). Playwright가 받은 브라우저만 | 저장소마다 버전이 달라 이미지에 고정할 수 없음. 한 컨테이너가 브라우저 파일을 바꾸면 다른 프로젝트의 테스트도 그것을 실행함 ([proj.md](proj.md) "브라우저") |
 | 권한 모드 | `bypassPermissions` (non-root) | 컨테이너가 경계. 네트워크 송신 제한은 아직 없음 (TBD) |
-| knowledge MCP | 켠 프로젝트에만: 서버가 그 프로젝트 네트워크에 연결되고, 프로젝트별 토큰(secret)이 최대 sensitivity를 정함. 서버용 GitHub 토큰은 서버 컨테이너에만 | 끈 프로젝트는 서버 이름조차 못 찾음. 프로젝트끼리는 계속 분리. `confidential`은 사용자 확인 후에만 ([proj.md](proj.md) "지식 (knowledge MCP)") |
 | 권한·훅 프로필 | managed settings(읽기 전용)에 공통 + 팀(`dev`·`marketing`) deny와 훅 | `.env` 차단(`.env.example`만), 병합은 `--merge` 작업만, 토큰·환경 출력 거부와 도구 출력의 비밀값 `[REDACTED]`. `dev`는 issue를 받은 작업만 PR 링크와 종료 전 issue 갱신을 요구(`pr-check`). 훅은 문자열 검사라 GitHub 브랜치 보호가 최종 차단 ([proj.md](proj.md) "권한·훅 프로필") |
 
 ### Docker 프록시 규칙 (`dockerproxy/server.py`)

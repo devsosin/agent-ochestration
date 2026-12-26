@@ -216,7 +216,7 @@ launched_model() { # launched_model <task model> <project model> [session]: the 
   local t="$w/m1"; mkdir -p "$t"; printf 'PROJECT=demo\nWORKDIR=%s\n' "$w" > "$t/meta"; echo hi > "$t/prompt.txt"
   [ -z "$1" ] || echo "MODEL=$1" >> "$t/meta"
   set_var demo MODEL "$2"
-  ( can_launch() { :; }; refresh_harness() { :; }; refresh_refs() { :; }; knowledge_ready() { :; }
+  ( can_launch() { :; }; refresh_harness() { :; }; refresh_refs() { :; }
     ensure_up() { :; }; ensure_settings() { :; }; image_stale() { :; }
     docker() { while [ $# -gt 0 ]; do [ "$1" != --model ] || echo "$2" > "$w/model.out"; shift; done; }
     rm -f "$w/model.out"; launch "$t" ${3:+"$3"} >/dev/null )

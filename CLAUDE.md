@@ -14,19 +14,18 @@ mac-agent/
 │   ├── managed-settings.json  # default managed settings; bin/proj copies it per project (harness switch AGENT_HUB_HARNESS)
 │   ├── settings/            # permission + hook profiles: common.json + one team file (dev, marketing), merged per project
 │   ├── hooks/               # guard (.env, folder, settings, secrets, merge gate), secrets (denies printing tokens, redacts tool output and log.jsonl), pr-check (dev, tasks given an issue: link in the PR, issue updated before the end), cli-guard (Codex calls → guard), worklog → /usr/local/lib/agent-hub/hooks
-│   ├── agent-run            # loads token secrets, then execs claude with mcp.json
+│   ├── agent-run            # loads token secrets, then execs claude (web images: with mcp.json)
 │   ├── ask-codex            # headless Codex CLI (read-only analysis, --write, --image; --task runs proj task --codex)
 │   ├── heavy, shim          # machine-wide queue for builds and tests; shim = cargo and pnpm on PATH
 │   ├── relay                # reads Relay with the project's read-only key (proj relay)
 │   ├── agent-usage          # Codex plan limits without a model call (proj usage --refresh)
 │   ├── codex-requirements.toml  # Codex system config: managed guard hook
 │   ├── plugin-dirs          # harness + local-source plugins → agent-run --plugin-dir (no plugin cache)
-│   ├── mcp.json             # knowledge MCP; mcp-web.json adds playwright (web, rust-web)
+│   ├── mcp.json             # Playwright MCP (web, rust-web)
 │   ├── install-web          # Playwright MCP + Chromium + Korean fonts (web layer)
 │   ├── profile.sh           # exports tokens from /run/secrets for shells
 │   └── gitconfig            # gh credential helper, ssh→https rewrite, safe.directory
 ├── compose/project.yml      # one compose project per registered project (proj-<name>)
-├── compose/knowledge.yml    # knowledge MCP server (one container, joined to projects with knowledge on)
 ├── dockerproxy/           # Docker API proxy sidecar (compose service `docker`): server.py + Dockerfile, stdlib Python
 ├── hub/                     # main agent: CLAUDE.md (its operating guide, linked into ~/.agent-hub/hub) + settings.json (permissions, hooks) + hooks/hub-notes (shows and keeps HUB.md per project, with the Relay documents it names)
 ├── tests/proj.test.sh       # runs tests/proj/<name>.test.sh, one per lib/<name>.sh (cli: bin/proj itself)
@@ -42,7 +41,7 @@ Runtime state lives outside the repo (never commit it):
 
 | Path (host) | Contents |
 |---|---|
-| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `DEFAULT_ACCOUNT`, `MAX_TASKS`, `HEAVY_SLOTS`, `CLEAN_HOURS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
+| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `DEFAULT_ACCOUNT`, `MAX_TASKS`, `HEAVY_SLOTS`, `CLEAN_HOURS`, `BROWSER_DAYS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
 | `~/.agent-hub/accounts/<alias>/` | `claude.token`, `gh.token`, `git.env` — secrets, mode 700/600; `helpers` — the Codex helper account it uses (`codex=<name>`, `proj helper use`) |
 | `~/.agent-hub/helpers/codex/<name>/` | helper accounts: one ChatGPT OAuth login each (`proj helper login`), listed apart from Claude accounts, mounted writable at `~/.codex` in projects whose Claude account links it (shared by mounting, never copied); `helpers/none/<project>/` for projects without one |
 | `~/.agent-hub/projects/<name>.env` | compose variables for one project |
@@ -52,15 +51,13 @@ Runtime state lives outside the repo (never commit it):
 | `~/.agent-hub/tasks/<name>/<id>/` | `prompt.txt`, `log.jsonl`, `meta`, `pid`, `exit` (mounted at `/var/agent-hub/tasks` in that project's container), `transcript.md` (built on the host, `proj transcript`); `--codex` tasks: `AGENT=codex` in `meta`, Codex JSON events in `log.jsonl`, `codex-prompt.txt`, `result.md` |
 | `~/.agent-hub/sessions/<name>/` | Claude Code session files of that project's container (bind mount of `/home/node/.claude/projects`), source of `transcript.md` |
 | `~/.agent-hub/usage/<alias>.jsonl`, `usage/helpers/<tool>.<name>.jsonl` | latest Claude rate-limit probe per Claude account; Codex plan limits per helper account (`proj usage --refresh`, `image/agent-usage`) |
-| `~/.agent-hub/idle.log`, `clean.stamp` | `proj idle` runs from launchd (`com.agent-hub.idle`); last automatic worktree cleanup |
+| `~/.agent-hub/idle.log`, `clean.stamp`, `browsers.stamp` | `proj idle` runs from launchd (`com.agent-hub.idle`); last automatic cleanup of worktrees and of unused Playwright browsers |
 | `~/.agent-hub/hub-settings.json` | `hub/settings.json` with paths rewritten for `WORKSPACE_ROOT`/`AGENT_HUB_HOME` (`proj hub run`) |
 | `~/.agent-hub/hub/` | hub working dir (`CLAUDE.md` symlink, `hub.log`); launchd: `~/Library/LaunchAgents/com.agent-hub.hub.plist` |
 | `~/.agent-hub/hub/projects/<name>/HUB.md` | what the hub needs to direct that project today (current state, what the user stressed, needed facts; no history), written by the hub (not in the checkout: an uncommitted file there blocks `proj task`); `hub/.notes-state/` holds which chat has seen which version, `hub/.relay-cache/` the last copies of Relay documents named by `relay:` lines |
 | `~/.claude-<alias>/` | host Claude config per account (full login, used by the hub) |
 | `~/workspace/<name>/` (`WORKSPACE_ROOT`) | project checkout (tasks run here on `agent/<id>`); `--worktree` tasks in `.worktrees/<id>/` |
 | `~/workspace/refs/<repo>/` | reference repo clones (`proj ref`), pulled on the host before each task run; mounted read-only at `/refs/<repo>` only in projects listing them (`REFS` in `<name>.env`, compose override `<name>.refs.yml`) |
-| `~/.agent-hub/knowledge/` | knowledge MCP server config `mcp.config.json` (written by `proj`, token hashes only), `github.token` (server's propose token), `db/` (ETL output, index) |
-| `~/.agent-hub/projects/<name>.knowledge.token` | that project's knowledge token (compose secret; empty while off) |
 | `~/.agent-hub/projects/<name>.relay.token` | that project's read-only Relay key (compose secret; empty while off) |
 | `~/workspace/harness/` (`HARNESS_DIR`) | harness plugin source (`devsosin/harness`), mounted read-only, pulled before each task, loaded with `agent-run --plugin-dir` (no plugin cache) |
 
@@ -77,7 +74,7 @@ Runtime state lives outside the repo (never commit it):
 - Project containers never get the Docker socket, host `~/.ssh`, or the hub's Claude login — whoever holds the socket controls every bind-mountable path under `/Users`. They use host Docker only through their own `docker` proxy service (`dockerproxy/server.py`), which limits them to objects labelled `agent-hub.project=<name>` and bind mounts inside the project dir. Widen its rules only with the user's agreement; never label the `agent` or `docker` services, and never let a project write `agent-hub:*` images.
 - Mount the project dir at the same absolute path in the container — git worktrees store absolute paths, and the host (VS Code, hub) must open worktrees the container created.
 - `bin/proj` and `lib/` must run on macOS `/bin/bash` 3.2: no `${x,,}`, associative arrays, `mapfile`.
-- `proj rm` removes the project's containers, its Claude config volume, and the containers/networks/volumes labelled `agent-hub.project=<name>` (user decision: projects keep their compose/seed so these can be re-created). Never delete a project directory (except `--purge` checks), unlabelled volumes, or the shared `cargo-*` and `agent-hub-slots` volumes from code.
+- `proj rm` removes the project's containers, its Claude config volume, and the containers/networks/volumes labelled `agent-hub.project=<name>` (user decision: projects keep their compose/seed so these can be re-created). Never delete a project directory (except `--purge` checks), unlabelled volumes, or the shared `cargo-*`, `agent-hub-slots` and `agent-hub-browsers` volumes from code.
 - No unscoped `docker system prune` / `volume prune` — it deletes other projects' data. Clean up per compose project (`harness:cleanup`).
 - Secrets: never print token values or write them to logs, commits, or chat. Read them only from `/run/secrets` inside containers.
 

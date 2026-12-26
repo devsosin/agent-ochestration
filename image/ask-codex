@@ -47,9 +47,9 @@ case "$mode" in
     mkdir -p "$(dirname "$out")" || die 2 "cannot create $(dirname "$out")" ;;
 esac
 # The guard hook judges paths against the project folder; helpers never merge, push with the account token,
-# or see the Claude and knowledge tokens.
+# or see the Claude token.
 export AGENT_HUB_PROJECT_DIR="${AGENT_HUB_PROJECT_DIR:-$PWD}"
-unset AGENT_HUB_ALLOW_MERGE GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN KNOWLEDGE_TOKEN
+unset AGENT_HUB_ALLOW_MERGE GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
 tmp="$(mktemp -d /tmp/ask-codex.XXXXXX)"; trap 'rm -rf "$tmp"' EXIT
 run() {
   timeout -k 10 "$timeout_s" codex exec --color never \

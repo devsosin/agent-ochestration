@@ -62,6 +62,29 @@ cmd_build() {
   done
 }
 
+# Playwright browsers in the shared volume whose files nobody read for BROWSER_DAYS (access times). Playwright's own cleanup
+# is off (Dockerfile): it judges by the paths of one container and would delete the browsers of every other project.
+# Where the disk keeps no access times this counts from the download, so a browser is downloaded again now and then.
+browsers_clean() { # from proj idle, once a day, never while a task runs
+  local f img stamp="$HUB/browsers.stamp"
+  [ "$BROWSER_DAYS" != 0 ] && [ -z "$(find "$stamp" -mmin -1440 2>/dev/null)" ] || return 0
+  docker volume inspect "$BROWSERS_VOLUME" >/dev/null 2>&1 || return 0
+  for f in "$HUB"/projects/*.env; do
+    [ ! -f "$f" ] || [ -z "$(running_tasks "$(basename "$f" .env)")" ] || return 0
+  done
+  for img in agent-hub:web agent-hub:rust-web ""; do
+    [ -n "$img" ] || return 0
+    ! docker image inspect "$img" >/dev/null 2>&1 || break
+  done
+  touch "$stamp"
+  docker run --rm --network none -u root --entrypoint sh -v "$BROWSERS_VOLUME:/browsers" "$img" -c "$BROWSERS_CLEAN_SH" sh /browsers "$BROWSER_DAYS" 2>/dev/null \
+    | sed "s/^/$(date '+%F %T') /" || true
+}
+BROWSERS_CLEAN_SH='for d in "$1"/*-[0-9]*/; do
+  [ -d "$d" ] && [ -z "$(find "$d" -type f -atime "-$2" | head -n 1)" ] || continue
+  rm -rf "$d" && echo "removed browser $(basename "$d") (unused for $2 days)"
+done'
+
 cmd_new() {
   local name="${1:-}" repo="" create="" copy="" ws=0 account="$DEFAULT_ACCOUNT" image="" mem="6g" alias="" profile=dev dir found=""
   valid_name "$name" || die "usage: proj new <name> [--repo URL|owner/name | --create [--public] | --workspace] [--alias 별칭] [--account A] [--image I] [--mem 6g] [--profile dev|marketing]"
@@ -306,10 +329,7 @@ $unsaved"
   fi
   rm_started "$name"
   dc "$name" down -v
-  local had_knowledge; had_knowledge="$(project_var "$name" KNOWLEDGE)"
-  rm -f "$(env_file "$name")" "$(settings_file "$name")" "$(refs_file "$name")" "$(knowledge_token_file "$name")" "$(relay_token_file "$name")"
-  # Its token leaves the knowledge server's config too.
-  if [ -n "$had_knowledge" ]; then knowledge_config; ! knowledge_running || docker restart "$KNOWLEDGE_CTR" >/dev/null || true; fi
+  rm -f "$(env_file "$name")" "$(settings_file "$name")" "$(refs_file "$name")" "$(relay_token_file "$name")"
   if [ "$purge" = 1 ]; then
     rm -rf "$dir" "$HUB/tasks/$name" "$HUB/sessions/$name" "$(hub_dir)/projects/$name"
     echo "removed $what"
