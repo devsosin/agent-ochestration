@@ -9,7 +9,7 @@ relay_token_file() { printf '%s/projects/%s.relay.token' "$HUB" "$1"; }
 
 relay_note() { # relay_note <project>: what its agents are told, nothing while off
   [ -s "$(relay_token_file "$1")" ] || return 0
-  printf '%s' " Relay holds the rules and knowledge the user approved for this project. When you need one that the repository and the task do not give, find it with \`relay search <word>\` (short words work best) and open only the section that fits: \`relay <space>/<document>#<section>\`. 한글 문구를 쓰기 전에 Relay의 common/writing을 읽는다 (the whole document: \`relay common/writing\`). No result or no answer is no reason to stop. Do not collect suggestions for Relay: only when a document there is wrong or a missing rule cost you real work, say so in one line of the report."
+  printf '%s' " Relay holds the rules and knowledge the user approved for this project. When you need one that the repository and the task do not give, find it with \`relay search <word>\` (short words work best) and open only the section that fits: \`relay <space>/<document>#<section>\`. Before you write any Korean text, read common/writing in Relay (the whole document: \`relay common/writing\`). No result or no answer is no reason to stop. Do not collect suggestions for Relay: only when a document there is wrong or a missing rule cost you real work, say so in one line of the report."
 }
 
 relay_space() { # relay_space <project>: the space its HUB.md names; nothing when there is none or several (then all its key opens)

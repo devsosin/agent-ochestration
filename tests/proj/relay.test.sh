@@ -16,7 +16,7 @@ check "relay on: key is not printed or in arguments" 0 "$(cat "$dlog" "$AGENT_HU
 check "relay on: checked with the header" "Authorization: Bearer $ro" "$(cat "$AGENT_HUB_HOME/relay.header")"
 check "relay: lists projects" "kn kp" "$(echo $(rl))"
 check "relay: agents are told, others not" "1 0" "$(relay_note kp | grep -c '`relay search' || true) $(relay_note kq | grep -c relay || true)"
-check "relay: agents read the writing rules before Korean text" "1 0" "$(relay_note kp | grep -c '한글 문구를 쓰기 전에.*`relay common/writing`' || true) $(relay_note kq | grep -c writing || true)"
+check "relay: agents read the writing rules before Korean text" "1 0" "$(relay_note kp | grep -c 'Before you write any Korean text.*`relay common/writing`' || true) $(relay_note kq | grep -c writing || true)"
 mkdir -p "$(hub_dir)/projects/kp"; printf -- '- relay: `living/a`, living/b\n' > "$(hub_dir)/projects/kp/HUB.md"
 check "relay: the space HUB.md names; none when several or no file" "living []" "$(relay_space kp) $(echo 'relay: other/c' >> "$(hub_dir)/projects/kp/HUB.md"; echo "[$(relay_space kp)$(relay_space kq)]")"
 check "relay: key is redacted in transcripts" 1 "$(secret_values kp 2>/dev/null | grep -cxF "$ro")"
