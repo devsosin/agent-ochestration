@@ -7,9 +7,10 @@
 #?       --worktree               run in .worktrees/<id>, in parallel with the checkout's task
 #?       --from <task|branch>     new session on top of that branch
 #?       --model <model>          opus|sonnet|haiku or a full name, for this task and its replies
+#?       --account <alias>        Claude account of this task and its replies, instead of the project's
 #?       --merge                  the user asked to merge: lifts the merge guard
-#?       --codex                  Codex does the task, on the project's Codex account (not with --merge, --model)
-#?   proj reply <task> <prompt...|->             continue the task's session
+#?       --codex                  Codex does the task, on the project's Codex account (not with --merge, --model, --account)
+#?   proj reply <task> [--account <alias>] <prompt...|->   continue the task's session (from now on with that account)
 #?   proj wait <task> [secs]                     wait until it ends (default 1800 s), then show its status
 #?   proj status [task|name]                     running count and task list, or one task's state, model, cost, result
 #?   proj logs <task> [-f]                       messages and tool calls
@@ -94,13 +95,25 @@ task_result() { # the final answer: Claude's result event, or the last Codex mes
   result_field "$1" result
 }
 
-can_launch() { # can_launch <project> [claude|codex]: checks that must pass before a task leaves any trace (branch, worktree, record)
+task_account() { # the Claude account of a task's next run: its own (--account), else the project's
+  local a; a="$(meta "$1" TASK_ACCOUNT)"; echo "${a:-$(project_var "$(meta "$1" PROJECT)" ACCOUNT)}"
+}
+
+can_launch() { # can_launch <project> [claude|codex] [account]: checks that must pass before a task leaves any trace (branch, worktree, record)
   [ "$(running_tasks | wc -l | tr -d ' ')" -lt "$MAX_TASKS" ] || die "MAX_TASKS=$MAX_TASKS tasks already running (proj status)"
   if [ "${2:-claude}" = codex ]; then
     helper_need "$1" codex
     helper_usage_ok codex "$(helper_link "$(project_var "$1" ACCOUNT)" codex)"
   else
-    usage_ok "$(project_var "$1" ACCOUNT)"
+    local a="${3:-$(project_var "$1" ACCOUNT)}"
+    [ -s "$(account_dir "$a")/claude.token" ] || die "account '$a' has no Claude token (proj account ls)"
+    usage_ok "$a"
+    # Another account than the container's: its image must take a token per task. ensure_up may apply a waiting switch.
+    if [ "$a" != "$(container_account "$1")" ] || [ -n "$(project_var "$1" CONTAINER_ACCOUNT)" ]; then
+      ensure_up "$1"
+      [ "$a" = "$(container_account "$1")" ] || takes_task_account "$1" \
+        || die "$1's container is from before per-task accounts and would use $(container_account "$1"): run proj build, then proj up $1 once no task runs"
+    fi
   fi
 }
 
@@ -123,10 +136,11 @@ task_issues() { # task_issues <task dir>
 }
 
 launch() { # launch <task dir> [session id to resume]
-  local d="$1" resume="${2:-}" id project workdir sys model merge
+  local d="$1" resume="${2:-}" id project workdir sys model merge acct prev own=""
   id="$(basename "$d")"; project="$(meta "$d" PROJECT)"; workdir="$(meta "$d" WORKDIR)"
   if [ "$(meta "$d" AGENT)" = codex ]; then launch_codex "$d" "$resume"; return; fi
-  can_launch "$project"
+  acct="$(task_account "$d")"
+  can_launch "$project" claude "$acct"
   refresh_harness "$project" "$d"; refresh_refs "$project"
   model="$(meta "$d" MODEL)"; [ -n "$model" ] || model="$(project_var "$project" MODEL || true)"
   sys="You run inside an agent-hub project container. Task $id, working directory $workdir"
@@ -152,11 +166,18 @@ launch() { # launch <task dir> [session id to resume]
   sys="$sys$(relay_note "$project")"
   sys="$sys Do not push or open pull requests unless the task asks. End with a short report: what changed, how you verified it, open questions. In the report, give file paths relative to the working directory, never absolute."
   rm -f "$d/exit" "$d/pid"
-  echo "ACCOUNT=$(project_var "$project" ACCOUNT)" >> "$d/meta"   # usage is tracked per account
+  prev="$(meta "$d" ACCOUNT)"
+  [ -z "$prev" ] || [ "$prev" = "$acct" ] || usage_switch "$d" "$prev" "$acct"
+  echo "ACCOUNT=$acct" >> "$d/meta"   # usage is tracked per account
   ensure_up "$project"; ensure_settings "$project"   # profile rules from the repo, for this run
   image_stale "$project"
+  # Only the Claude token differs per task; GitHub token, commit name and Codex login are the container's. The value goes
+  # through the environment, never the command line.
+  if [ "$acct" != "$(container_account "$project")" ]; then
+    own=1; CLAUDE_CODE_OAUTH_TOKEN="$(cat "$(account_dir "$acct")/claude.token")"; export CLAUDE_CODE_OAUTH_TOKEN
+  fi
   # Detached inside the container so the run outlives this shell; the sh pid marks it running.
-  docker exec -d ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" -e RELAY_SPACE="$(relay_space "$project")" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
+  docker exec -d ${own:+-e CLAUDE_CODE_OAUTH_TOKEN -e "AGENT_HUB_TASK_ACCOUNT=$acct"} ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" -e RELAY_SPACE="$(relay_space "$project")" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
     t="$1"; w="$2"; s="$3"; shift 3
     echo $$ > "$t/pid"
     cd "$w" || { echo 127 > "$t/exit"; exit 0; }
@@ -164,7 +185,8 @@ launch() { # launch <task dir> [session id to resume]
     { agent-run -p --output-format stream-json --verbose --permission-mode bypassPermissions \
       --append-system-prompt "$s" "$@" < "$t/prompt.txt" 2>> "$t/stderr.log"; echo $? > "$t/rc"; } | log_filter >> "$t/log.jsonl"
     mv "$t/rc" "$t/exit" || echo 1 > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" "$sys" ${model:+--model "$model"} ${resume:+--resume "$resume"}
-  echo "$id started ($project). proj status $id · proj logs $id -f"
+  [ -z "$own" ] || unset CLAUDE_CODE_OAUTH_TOKEN
+  echo "$id started ($project, account $acct). proj status $id · proj logs $id -f"
 }
 
 launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs Codex (ask-codex --task) instead of Claude
@@ -270,7 +292,7 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
 }
 
 cmd_task() {
-  local name="${1:-}" wt=0 sub="" from="" merge="" model="" agent=claude id dir d prompt WORKDIR BRANCH BASE
+  local name="${1:-}" wt=0 sub="" from="" merge="" model="" account="" agent=claude id dir d prompt WORKDIR BRANCH BASE
   require_project "$name"; shift
   while :; do
     case "${1:-}" in
@@ -281,15 +303,19 @@ cmd_task() {
       --model)   # this task and its replies only; the project's model (proj model) stays as it is
         case "${2:-}" in ''|-*|*[[:space:]]*) die "--model takes a model alias or name (opus, sonnet, haiku, claude-…)" ;; esac
         model="$2"; shift 2 ;;
+      --account)   # this task and its replies only, so tasks of one project can run on different accounts
+        valid_name "${2:-}" || die "--account takes a Claude account (proj account ls)"
+        account="$2"; shift 2 ;;
       --merge) merge=1; shift ;;   # the user asked to merge: lifts the guard hook's merge gate for this task
       --*) die "unknown option: $1" ;;   # not silently part of the prompt
       *) break ;;
     esac
   done
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
-  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--merge | --codex] <prompt...|->"
+  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--account <alias>] [--merge | --codex] <prompt...|->"
   [ "$agent" = claude ] || [ -z "$merge" ] || die "--merge tasks run Claude only"
   [ "$agent" = claude ] || [ -z "$model" ] || die "--model picks a Claude model; it does not go with --codex"
+  [ "$agent" = claude ] || [ -z "$account" ] || die "--account picks a Claude account; it does not go with --codex (proj helper use)"
   if [ -n "$from" ] && [ -d "$(task_dir "$from" 2>/dev/null || true)" ]; then
     from="$(meta "$(task_dir "$from")" BRANCH)"
     [ -n "$from" ] || die "task has no branch to continue from"
@@ -301,7 +327,7 @@ cmd_task() {
     is_repo "$dir/$sub" || die "$sub is not a git repository in $name (proj add $name $sub …); repos: $(ws_repos "$dir")"
     dir="$dir/$sub"
   fi
-  can_launch "$name" "$agent"
+  can_launch "$name" "$agent" "$account"
   id="$(new_task_id "$name")"
   d="$HUB/tasks/$name/$id"
   trap "rmdir $(printf %q "$d") 2>/dev/null || true" EXIT   # a failed check drops the empty reservation
@@ -313,16 +339,22 @@ cmd_task() {
   [ -z "$from" ] || echo "FROM=$from" >> "$d/meta"
   [ -z "$merge" ] || echo "MERGE=1" >> "$d/meta"
   [ -z "$model" ] || echo "MODEL=$model" >> "$d/meta"
+  [ -z "$account" ] || echo "TASK_ACCOUNT=$account" >> "$d/meta"
   [ "$agent" = claude ] || echo "AGENT=$agent" >> "$d/meta"
   trap - EXIT
   launch "$d"
 }
 
 cmd_reply() {
-  local id="${1:-}" d sid prompt w b t
-  [ -n "$id" ] || die "usage: proj reply <task> <prompt...|->"
+  local id="${1:-}" d sid prompt w b t account=""
+  [ -n "$id" ] || die "usage: proj reply <task> [--account <alias>] <prompt...|->"
   d="$(task_dir "$id")"; shift
   [ "$(task_state "$d")" != running ] || die "$id is still running"
+  if [ "${1:-}" = --account ]; then
+    valid_name "${2:-}" || die "--account takes a Claude account (proj account ls)"
+    [ "$(meta "$d" AGENT)" != codex ] || die "$id is a Codex task; --account picks a Claude account"
+    account="$2"; shift 2
+  fi
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
   [ -n "$prompt" ] || die "empty prompt"
   sid="$(session_id "$d")"
@@ -342,6 +374,10 @@ cmd_reply() {
     done
     [ -z "$(git -C "$w" status --porcelain)" ] || die "$(tilde "$w") has uncommitted changes; commit or discard them first"
     git -C "$w" switch -q "$b"
+  fi
+  if [ -n "$account" ]; then
+    can_launch "$(meta "$d" PROJECT)" claude "$account"   # a refused switch leaves the task on its account
+    echo "TASK_ACCOUNT=$account" >> "$d/meta"
   fi
   printf '%s\n' "$prompt" > "$d/prompt.txt"
   printf '## %s\n%s\n\n' "$(date '+%F %T')" "$prompt" >> "$d/prompts.log"
@@ -363,7 +399,7 @@ cmd_status() {
       "$(jq -s '[.[] | select(.type == "turn.completed") | .usage.input_tokens // 0] | add // 0' "$d/log.jsonl" 2>/dev/null)" \
       "$(jq -s '[.[] | select(.type == "turn.completed") | .usage.output_tokens // 0] | add // 0' "$d/log.jsonl" 2>/dev/null)"
   else
-    printf 'model    %s\n' "$(task_model "$d")"
+    printf 'account  %s\nmodel    %s\n' "$(meta "$d" ACCOUNT)" "$(task_model "$d")"
     printf 'cost     %s USD, %s turns\n\n' "$(result_field "$d" total_cost_usd)" "$(result_field "$d" num_turns)"
   fi
   task_result "$d"
@@ -458,13 +494,15 @@ TRANSCRIPT_JQ='
   | gsub("(sk-ant-|ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_-]+"; "[REDACTED]")
   | gsub("(?<k>[A-Z_]*(TOKEN|SECRET|PASSWORD|API_KEY))=[^\\s]+"; "\(.k)=[REDACTED]")'
 
-secret_values() { # secret_values <project>: the values its container knows as secrets, one per line, for redaction only (never print)
-  local a f; a="$HUB/accounts/$(project_var "$1" ACCOUNT 2>/dev/null || true)"
+secret_values() { # secret_values <project> [account]...: the values its container knows as secrets, and the Claude tokens of these
+  # accounts, one per line, for redaction only (never print)
+  local p="$1" a f; a="$HUB/accounts/$(project_var "$1" ACCOUNT 2>/dev/null || true)"
   # echo: a token file may end without a newline, and two values on one line would match nothing.
   for f in "$a/claude.token" "$a/gh.token" "$(relay_token_file "$1")"; do cat "$f" 2>/dev/null || true; echo; done
   sed -nE 's/^(export )?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL)[A-Za-z0-9_]*=//p' "$a/git.env" 2>/dev/null \
     | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/" || true
-  jq -r '.env // {} | to_entries[] | select(.key | test("TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL"; "i")) | .value | strings' "$(settings_file "$1")" 2>/dev/null || true
+  jq -r '.env // {} | to_entries[] | select(.key | test("TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL"; "i")) | .value | strings' "$(settings_file "$p")" 2>/dev/null || true
+  shift; for f in "$@"; do cat "$(account_dir "$f")/claude.token" 2>/dev/null || true; echo; done
 }
 
 transcript_md() { # transcript_md <task dir>: prints the Markdown; fails when no session file is found
@@ -487,7 +525,7 @@ transcript_md() { # transcript_md <task dir>: prints the Markdown; fails when no
   [ -n "$(grep -rlF --include='*.jsonl' "$@" "$dir" 2>/dev/null | head -1)" ] || return 1
   printf '# Task %s (%s)\n\n' "$(basename "$d")" "$(meta "$d" PROJECT)"
   grep -rlF --null --include='*.jsonl' "$@" "$dir" \
-    | AGENT_HUB_REDACT="$(secret_values "$(meta "$d" PROJECT)")" xargs -0 jq -rs --argjson sids "$(printf '%s\n' "$sids" | jq -R . | jq -s .)" "$TRANSCRIPT_JQ"
+    | AGENT_HUB_REDACT="$(secret_values "$(meta "$d" PROJECT)" $(sed -n 's/^ACCOUNT=//p' "$d/meta" | sort -u))" xargs -0 jq -rs --argjson sids "$(printf '%s\n' "$sids" | jq -R . | jq -s .)" "$TRANSCRIPT_JQ"
 }
 
 cmd_transcript() {

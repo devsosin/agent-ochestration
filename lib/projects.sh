@@ -301,7 +301,14 @@ cmd_ls() {
   done
 }
 
-cmd_up() { require_project "${1:-}"; dc "$1" up -d; }
+cmd_up() {
+  require_project "${1:-}"
+  if [ -n "$(project_var "$1" CONTAINER_ACCOUNT)" ]; then   # a pending account switch: up re-creates the container
+    [ -z "$(running_tasks "$1")" ] || die "$1 has running tasks and an account switch waiting for them; the next task after they finish applies it"
+    recreate_for_account "$1"; return
+  fi
+  dc "$1" up -d
+}
 cmd_down() { require_project "${1:-}"; stop_started "$1"; dc "$1" down; }
 
 cmd_rm() { # proj rm <name> [--purge] [--yes]

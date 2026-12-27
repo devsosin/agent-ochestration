@@ -2,7 +2,7 @@
 #
 #? Accounts and usage
 #?   proj account ls | add <alias>               Claude and GitHub tokens (add: terminal, user only)
-#?   proj account use <name> <alias>             switch a project to another account
+#?   proj account use <name> <alias>             switch a project (running tasks keep theirs); one task: proj task --account
 #?   proj account login <alias> codex|status     shortcut: proj helper login + use for that account
 #?   proj helper ls                              Codex (ChatGPT) accounts and who uses them
 #?   proj helper use <alias> codex <name>|-      Codex account of a Claude account's projects (shareable)
@@ -129,6 +129,9 @@ helper_need() { # helper_need <project> <tool>: dies unless the project's accoun
   local a h; a="$(project_var "$1" ACCOUNT)"; h="$(helper_link "$a" "$2")"
   [ -n "$h" ] || die "account $a has no $2 account: proj helper use $a $2 <name> (proj helper ls)"
   [ "$(helper_state "$2" "$h")" = yes ] || die "$2 account $h is not logged in: proj helper login $2 $h (in a terminal)"
+  # The login is a mount: after proj account use during running tasks, the container still has the earlier account's.
+  [ "$(helper_link "$(container_account "$1")" "$2")" = "$h" ] || [ -z "$(running_tasks "$1")" ] \
+    || die "$1's container still has the $2 login of account $(container_account "$1"); try again when its running tasks are done"
 }
 
 helpers_migrate() { # logins kept in accounts/<alias>/codex (before helper accounts) become helper accounts <alias>
@@ -235,19 +238,41 @@ remount_account() { # remount_account <alias>: re-creates the running containers
   [ -z "$busy" ] || echo "  running tasks in:$busy — after they finish: proj up <name>"
 }
 
-account_use() { # proj account use <project> <alias>: the token is a container secret, so this recreates the container
-  local name="${1:-}" alias="${2:-}"
+account_use() { # proj account use <project> <alias>: running tasks keep the account they started with
+  local name="${1:-}" alias="${2:-}" cur
   require_project "$name"
-  [ -s "$(account_dir "$alias")/claude.token" ] || die "account '$alias' has no Claude token (proj account ls)"
-  [ -z "$(running_tasks "$name")" ] || die "$name has running tasks; switch after they finish"
+  valid_name "$alias" && [ -s "$(account_dir "$alias")/claude.token" ] || die "account '$alias' has no Claude token (proj account ls)"
+  cur="$(container_account "$name")"
+  if [ -n "$(running_tasks "$name")" ]; then
+    [ "$alias" = "$cur" ] || takes_task_account "$name" \
+      || die "$name has running tasks and its container is from before per-task accounts; after they finish: proj build, proj up $name"
+    set_var "$name" CONTAINER_ACCOUNT "$([ "$alias" = "$cur" ] || echo "$cur")"
+    set_var "$name" ACCOUNT "$alias"
+    set_var "$name" ACCOUNT_DIR "$(account_dir "$alias")"
+    echo "$name: new tasks use account $alias ($(usage_line "$alias")); running ones keep theirs"
+    [ "$alias" = "$cur" ] || echo "  GitHub token, commit name and Codex account stay $cur's until a task starts with none running"
+    return
+  fi
+  set_var "$name" CONTAINER_ACCOUNT "$cur"   # cleared once the container has the new secrets
   set_var "$name" ACCOUNT "$alias"
   set_var "$name" ACCOUNT_DIR "$(account_dir "$alias")"
-  # The token is a secret file; compose does not see a changed path as a change, so force it.
-  dc "$name" up -d --force-recreate >/dev/null 2>&1 || die "could not recreate $name's containers (proj up $name)"
-  [ "$(docker exec "$(container "$name")" sha256sum /run/secrets/claude_token | cut -d' ' -f1)" = \
-    "$(shasum -a 256 "$(account_dir "$alias")/claude.token" | cut -d' ' -f1)" ] \
-    || die "$name's container does not have $alias's token after recreating; check proj up $name"
+  recreate_for_account "$name"
   echo "$name now uses account $alias ($(usage_line "$alias"))"
+}
+
+recreate_for_account() { # recreate_for_account <project>: a container with the secrets of the project's account
+  local a; a="$(project_var "$1" ACCOUNT)"
+  # The token is a secret file; compose does not see a changed path as a change, so force it.
+  dc "$1" up -d --force-recreate >/dev/null 2>&1 || die "could not recreate $1's containers (proj up $1)"
+  [ "$(docker exec "$(container "$1")" sha256sum /run/secrets/claude_token | cut -d' ' -f1)" = \
+    "$(shasum -a 256 "$(account_dir "$a")/claude.token" | cut -d' ' -f1)" ] \
+    || die "$1's container does not have $a's token after recreating; check proj up $1"
+  set_var "$1" CONTAINER_ACCOUNT ""
+}
+
+takes_task_account() { # takes_task_account <project>: its running container's image keeps a token given per task (image/profile.sh);
+  # an older one would silently use the container's own account
+  docker exec "$(container "$1")" grep -q AGENT_HUB_TASK_ACCOUNT /etc/profile.d/agent-hub.sh 2>/dev/null
 }
 
 account_ls() {

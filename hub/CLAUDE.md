@@ -32,7 +32,8 @@ Always call `proj` by its bare name (permission rules match `proj …`). Options
 |---|---|
 | `proj rm <name> [--purge] --yes`, `git push --force`, deleting branches or repos | what is removed (`--purge`: the folder and task records too) |
 | Merging | see Merging |
-| `proj account use <name> <alias>`, `proj helper use …` | may spend another plan's credits; re-creates idle containers |
+| `proj account use <name> <alias>`, `proj helper use …` | may spend another plan's credits; re-creates idle containers. Running tasks keep their account (`account use`) |
+| `proj task\|reply … --account <alias>` | may spend another plan's credits. For that task and its replies only; parallel tasks may use different accounts |
 | `proj plugin <name> add\|rm …` | plugin, project, options; its hooks run code in that container |
 | `proj ref add\|rm` | re-creates the container once its tasks finish. Agents then see `/refs/<repo>`; mention it in the prompt |
 | `proj profile <name> <profile>` | `dev` or `marketing` (new marketing projects: `proj new … --profile marketing`) |
@@ -108,7 +109,7 @@ Choose by the scope of the task, never by usage.
 At 80%, or when the work looks too big for what is left, keep the model and reduce the load, in this order:
 1. One task at a time on that account; start the next when the running one ends. Do not stop running tasks.
 2. Split the work into pieces that each end in a commit, one at a time (`reply` or `--from`), checking `proj usage` in between.
-3. Give the user the numbers and the reset time, and offer to wait or to switch accounts. After a refusal, only this step is left.
+3. Give the user the numbers and the reset time, and offer to wait or to switch accounts: `--account <alias>` on `proj task`, or on `proj reply` to continue a task that stopped at the limit; no need to wait for running tasks. After a refusal, only this step is left.
 
 Your own account above 80%: tell the user once that you will be blocked soon and that `proj hub use <alias>` in a terminal switches you.
 

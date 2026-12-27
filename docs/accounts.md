@@ -38,16 +38,30 @@ proj account ls                    # 값은 보여주지 않음
 - git 이름·이메일을 비우면 호스트의 `git config --global` 값을 쓴다.
 - 같은 명령을 다시 실행하면 교체된다. 파일을 그 자리에서 덮어쓰므로 실행 중인 컨테이너도 다음 작업부터 새 토큰을 쓴다.
 - 기본 계정: `~/.agent-hub/config`에 `DEFAULT_ACCOUNT=sosin`.
-- 프로젝트의 계정 바꾸기: `proj account use <name> <alias>` (아래 "사용량 한도").
+- 프로젝트의 계정 바꾸기: `proj account use <name> <alias>` (아래 "작업별 계정").
 
 ## 사용량 한도
 
 - 작업 로그(`rate_limit_event`)에 계정의 5시간·7일 한도 사용률이 남는다. `proj usage`, `proj account ls`가 계정별 최근 값을 보여 주고, 초기화 시각이 지난 구간은 0%로 본다.
 - 작업 밖(메인 에이전트, 데스크톱 앱, claude.ai)에서 쓴 양은 로그에 없으므로, 작업을 시작할 때 값이 30분(`USAGE_STALE`)보다 오래됐으면 아주 짧은 요청(도구 없음, Haiku, 약 900토큰·0.0002달러)으로 먼저 갱신한다. `proj usage --refresh`는 바로 갱신. 결과는 `~/.agent-hub/usage/<alias>.jsonl`.
 - 새 작업은 한도 중 하나라도 `USAGE_MAX`(기본 95%) 이상이거나 Claude가 `rejected`로 보낼 때 거부된다. 약 75%부터 오는 경고(`allowed_warning`)로는 막지 않는다. 거부되면 아무 흔적(worktree, 기록)도 남기지 않는다.
-- 바꾸기: 프로젝트 계정 `proj account use <project> <alias>` (컨테이너를 강제로 다시 만들고 들어간 토큰이 그 계정 것인지 해시로 확인, 실행 중 작업이 있으면 거부).
+- 바꾸기: 작업 하나는 `--account`, 프로젝트는 `proj account use` (아래 "작업별 계정"). 실행 중 작업을 기다리지 않아도 된다.
 - 거부는 모델과 무관하므로 작은 모델로 바꿔도 풀리지 않는다. 모델은 작업 범위로 고르고(`proj task --model`), 80% 이상이면 허브가 병렬 작업을 줄이고 → 작업을 나누고 → 그래도 부족하면 대기·계정 전환을 제안한다 (`hub/CLAUDE.md` "Usage limits").
 - 메인 에이전트(`~/.claude-<alias>`)도 같은 계정이면 같은 한도를 쓴다. 바꾸기: `proj hub use <alias>` ([proj.md](proj.md) "메인 에이전트").
+
+## 작업별 계정
+
+| 명령 | 적용 |
+|---|---|
+| `proj task <name> --account <alias> …` | 그 작업과 그 `reply` |
+| `proj reply <task> --account <alias> …` | 이번 실행부터 그 작업. 세션·브랜치는 그대로 |
+| `proj account use <name> <alias>` | `--account`로 정하지 않은 모든 새 실행(`reply` 포함) |
+
+- 프로젝트당 컨테이너는 하나 그대로다. 작업 계정이 컨테이너 계정과 다르면 `proj`가 그 실행에만 Claude 토큰을 환경변수로 넘긴다. 실행 중 작업은 시작할 때 받은 토큰을 계속 쓴다.
+- 작업별로 바뀌는 것은 Claude 토큰뿐이다. GitHub 토큰, 커밋 이름, Codex 계정은 컨테이너(프로젝트) 것을 쓴다.
+- `account use`: 실행 중 작업이 없으면 컨테이너를 바로 다시 만들고 토큰을 해시로 확인한다. 있으면 새 작업의 Claude 토큰부터 바뀌고, GitHub 토큰·커밋 이름·Codex 계정은 실행 중 작업이 없을 때 시작하는 다음 작업에서 컨테이너를 다시 만들며 바뀐다(`<name>.env`의 `CONTAINER_ACCOUNT`가 그때까지 이전 계정).
+- 이 기능 전의 이미지는 넘긴 토큰을 무시하므로 거부한다 → `proj build`, 작업이 없을 때 `proj up <name>`.
+- 두 계정의 작업이 함께 돌면 같은 컨테이너에 두 토큰이 있다. 출력에서는 가리지만, 한 작업의 에이전트가 다른 작업의 토큰을 읽는 것까지 막지는 못한다.
 
 ## 호스트 CLI에서 계정 나누기
 
