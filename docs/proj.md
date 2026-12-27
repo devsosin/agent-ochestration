@@ -13,7 +13,7 @@
 | `proj task <name> [--repo <folder>] [--worktree] [--from <task\|branch>] [--model <model>] [--account <alias>] [--merge \| --codex] <지시…\|->` | 체크아웃에 기본 브랜치(`--from`이면 그 작업의 브랜치)에서 새 브랜치 `agent/<id>`를 만들고 `claude -p` 백그라운드 실행. `--worktree`는 `.worktrees/<id>`에서 실행(병렬용). 워크스페이스는 `--repo`로 저장소를 고르고, 없으면 루트에서 실행. 그 폴더(또는 프로젝트 폴더)가 없으면 컨테이너를 띄우기 전에 폴더 이름과 남은 저장소 목록으로 거부. `proj status <task>`는 없어진 작업 폴더에 `(gone)` 표시. `-`는 표준입력에서 지시를 읽음. `--merge`는 사용자가 병합을 요청한 작업(PR 병합, 원격 없는 저장소는 기본 브랜치로 로컬 `git merge` 허용). `--codex`는 Claude 대신 Codex가 작업(아래 "Codex 작업"). `--model`은 이 작업과 그 `reply`에만 쓰는 Claude 모델(`opus`·`sonnet`·`haiku` alias 또는 전체 이름, `meta`의 `MODEL`), 없으면 `proj model` 값. `--codex`와 같이 못 씀. 이름은 검증하지 않음. `--account`는 이 작업과 그 `reply`에만 쓰는 Claude 계정(`meta`의 `TASK_ACCOUNT`), 없으면 프로젝트 계정. `--codex`와 같이 못 씀 ([accounts.md](accounts.md) "작업별 계정") |
 | `proj reply <task> [--account <alias>] <지시…\|->` | 같은 세션을 이어서 실행 (`--resume`). `--account`는 이번부터 그 작업의 계정을 바꿈(한도에 걸린 작업을 다른 계정으로 이어 가기). 체크아웃이 다른 브랜치로 옮겨 갔으면 변경이 없을 때 작업 브랜치로 다시 전환. 세션 파일이나 작업 폴더가 없으면 실행하지 않고 `--from`을 안내 |
 | `proj wait <task> [초]` | 작업이 끝날 때까지 기다렸다가 `status` 출력 (기본 1800초, 넘으면 종료 코드 3). 메인 에이전트는 이것으로 기다림 |
-| `proj status [task\|name]` | 첫 줄에 전체 실행 중 작업 수와 한도(`tasks running 1/4 (MAX_TASKS)`), 이어서 작업 목록(삭제된 프로젝트 제외) 또는 한 작업의 상태·계정(`account`, 마지막 실행)·모델(`model`, 마지막 실행에서 Claude가 보고한 실제 모델)·비용·결과 보고. 끝난 작업의 `transcript.md`가 없거나 종료보다 오래됐으면 이때 다시 만듦 |
+| `proj status [task\|name]` | 첫 줄에 전체 실행 중 작업 수와 한도(`tasks running 1/4 (MAX_TASKS)`), 이어서 작업 목록(작업마다 마지막 실행의 계정, 삭제된 프로젝트 제외) 또는 한 작업의 상태·계정(`account`, 마지막 실행)·모델(`model`, 마지막 실행에서 Claude가 보고한 실제 모델)·비용·결과 보고. 끝난 작업의 `transcript.md`가 없거나 종료보다 오래됐으면 이때 다시 만듦 |
 | `proj logs <task> [-f]` | 에이전트(Claude 또는 Codex)의 메시지와 도구 호출 요약 (`-f` 실시간, 작업이 끝나면 멈춤) |
 | `proj diff <task>` | 커밋 안 된 변경, base 이후 작업 브랜치 커밋, diffstat, VS Code로 여는 경로 |
 | `proj transcript <task>` | 대화 기록 `transcript.md`를 지금 다시 만듦 (진행 중이면 그 시점까지). 아래 "대화 기록" |
@@ -25,7 +25,7 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `proj ls` | 프로젝트, 종류(`repo`/`ws`, 폴더가 없으면 `gone`), 계정, 컨테이너 상태, 실행 중 작업 수, 별칭 |
+| `proj ls` | 프로젝트, 종류(`repo`/`ws`, 폴더가 없으면 `gone`), 새 작업의 기본 계정(`DEFAULT`), 컨테이너 상태, 실행 중 작업 수, 별칭. 그 아래 실행 중 작업마다 `- <task>  <계정>` (Codex 작업은 `codex:<이름>`) |
 | `proj new <name> [--repo URL\|owner/name] [--alias 별칭] [--account A] [--image I] [--mem 6g] [--profile dev\|marketing]` | `$WORKSPACE_ROOT/<name>`을 clone(`owner/name`은 호스트 `gh`로, 비공개 포함)·새로 만들기(빈 초기 커밋)·기존 폴더 등록 후 컨테이너 시작. 이미지를 안 주면 코드로 고름(아래 "이미지"), 마케팅 프로필은 `base`. 프로필 기본 `dev` (아래 "권한·훅 프로필") |
 | `proj new <name> --create [--public]` | 위와 같이 새로 만들고, 호스트 `gh`로 GitHub 저장소(기본 비공개)를 만들어 `origin`으로 push |
 | `proj new <name> --workspace` | 여러 저장소를 담는 빈 워크스페이스 폴더 (루트는 git 저장소가 아님) |

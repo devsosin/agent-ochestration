@@ -1,7 +1,7 @@
 # Projects: register, start, stop, remove; the images they run.
 #
 #? Projects
-#?   proj ls                                     projects, kind, account, container state, running tasks, aliases
+#?   proj ls                                     projects, account of new tasks, container state; running tasks with their account
 #?   proj new <name> [options]                   register a folder, clone a repo or create one
 #?       --repo <URL|owner/name> | --create [--public] | --workspace
 #?       --alias <별칭>  --account <alias>  --image <image>  --mem 6g  --profile dev|marketing
@@ -283,21 +283,23 @@ cmd_image() { # proj image <name> <image>
 }
 
 cmd_ls() {
-  local f name state states dir kind tasks
+  local f name state states dir kind tasks t
   # One docker call for every container; a task can only run in a running one, so the others are not asked.
   states="$(docker ps -a --format '{{.Names}} {{.State}}' 2>/dev/null)" || states=""
+  # DEFAULT is the account of new tasks; a running task has its own line, as its account may differ (proj task --account).
   # ALIAS goes last: printf pads by bytes, so Korean aliases would misalign later columns.
-  printf '%-24s %-5s %-10s %-10s %-6s %s\n' PROJECT KIND ACCOUNT STATE TASKS ALIAS
+  printf '%-24s %-5s %-10s %-10s %-6s %s\n' PROJECT KIND DEFAULT STATE TASKS ALIAS
   for f in "$HUB"/projects/*.env; do
     [ -f "$f" ] || continue
     name="$(basename "$f" .env)"
     state="$(printf '%s\n' "$states" | awk -v c="$(container "$name")" '$1 == c {print $2}')"
-    tasks=0; [ "$state" != running ] || tasks="$(running_tasks "$name" | wc -l | tr -d ' ')"
+    tasks=""; [ "$state" != running ] || tasks="$(running_tasks "$name")"
     dir="$(project_var "$name" PROJECT_DIR)"
     if [ ! -d "$dir" ]; then kind=gone; elif is_repo "$dir"; then kind=repo; else kind=ws; fi
     printf '%-24s %-5s %-10s %-10s %-6s %s\n' "$name" "$kind" \
       "$(project_var "$name" ACCOUNT)" "${state:-absent}" \
-      "$tasks" "$(project_var "$name" ALIAS)"
+      "$(printf '%s' "$tasks" | grep -c . || true)" "$(project_var "$name" ALIAS)"
+    for t in $tasks; do printf '  - %s  %s\n' "${t##*/}" "$(run_account "$t")"; done
   done
 }
 
