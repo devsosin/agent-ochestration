@@ -26,7 +26,8 @@ check "finished tasks are not running" "" "$(running_tasks)"
   for p in many off; do
     printf 'PROJECT_DIR=/nonexistent\nACCOUNT=a\n' > "$(env_file "$p")"
     for i in 1 2 3 4; do
-      t="$AGENT_HUB_HOME/tasks/$p/$i"; mkdir -p "$t"; echo "PROJECT=$p" > "$t/meta"
+      t="$AGENT_HUB_HOME/tasks/$p/$i"; mkdir -p "$t"; printf 'PROJECT=%s\nACCOUNT=a\n' "$p" > "$t/meta"
+      [ "$i" != 2 ] || echo ACCOUNT=b >> "$t/meta"
       case "$i" in 1|2) echo $$ ;; 3) echo 99999999 ;; 4) : ;; esac > "$t/pid"   # 3: lost, 4: no pid yet
     done
   done
@@ -40,9 +41,13 @@ check "finished tasks are not running" "" "$(running_tasks)"
   docker() { return 1; }; cmd_ls > "$AGENT_HUB_HOME/ls-down.out" )
 check "running tasks: live pids only" "many/1 many/2 " "$(sed "s|^$AGENT_HUB_HOME/tasks/||" "$AGENT_HUB_HOME/running.out" | tr '\n' ' ')"
 check "status: state of every unfinished task" "running running lost lost " "$(awk '$2 == "many" {print $3}' "$AGENT_HUB_HOME/status.out" | tr '\n' ' ')"
-check "status: count and prompt's first line" "tasks running 2/$MAX_TASKS (MAX_TASKS)|first line" "$(sed -n 1p "$AGENT_HUB_HOME/status.out")|$(sed -n 's/^1 .* running  //p' "$AGENT_HUB_HOME/status.out")"
+check "status: count and prompt's first line" "tasks running 2/$MAX_TASKS (MAX_TASKS)|first line" "$(sed -n 1p "$AGENT_HUB_HOME/status.out")|$(sed -n 's/^1 .* running  *a  *//p' "$AGENT_HUB_HOME/status.out")"
 check "status calls docker once per project with unfinished tasks" "exec exec " "$(tr '\n' ' ' < "$AGENT_HUB_HOME/docker-status.log")"
 check "ls counts running tasks" "running 2" "$(awk '$1 == "many" {print $4, $5}' "$AGENT_HUB_HOME/ls.out")"
+check "ls: each running task with its account" "  - 1  a|  - 2  b|" "$(grep '^  - ' "$AGENT_HUB_HOME/ls.out" | tr '\n' '|')"
+check "status: account of every task" "a b a a " "$(awk '$2 == "many" {print $4}' "$AGENT_HUB_HOME/status.out" | tr '\n' ' ')"
+printf 'ACCOUNT=a\nHELPER=main\nAGENT=codex\n' > "$AGENT_HUB_HOME/tasks/many/4/meta"
+check "a codex task shows its Codex account" codex:main "$(run_account "$AGENT_HUB_HOME/tasks/many/4")"
 check "ls: a stopped container runs nothing" "exited 0" "$(awk '$1 == "off" {print $4, $5}' "$AGENT_HUB_HOME/ls.out")"
 check "ls calls docker once, plus once per running project" "ps exec " "$(tr '\n' ' ' < "$AGENT_HUB_HOME/docker.log")"
 check "ls without docker shows absent" "absent 0" "$(awk '$1 == "many" {print $4, $5}' "$AGENT_HUB_HOME/ls-down.out")"

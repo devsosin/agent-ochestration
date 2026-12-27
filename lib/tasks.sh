@@ -12,7 +12,7 @@
 #?       --codex                  Codex does the task, on the project's Codex account (not with --merge, --model, --account)
 #?   proj reply <task> [--account <alias>] <prompt...|->   continue the task's session (from now on with that account)
 #?   proj wait <task> [secs]                     wait until it ends (default 1800 s), then show its status
-#?   proj status [task|name]                     running count and task list, or one task's state, model, cost, result
+#?   proj status [task|name]                     running count and task list with accounts, or one task's state, model, cost, result
 #?   proj logs <task> [-f]                       messages and tool calls
 #?   proj transcript <task>                      rebuild transcript.md (status and wait do it when a task has ended)
 
@@ -97,6 +97,15 @@ task_result() { # the final answer: Claude's result event, or the last Codex mes
 
 task_account() { # the Claude account of a task's next run: its own (--account), else the project's
   local a; a="$(meta "$1" TASK_ACCOUNT)"; echo "${a:-$(project_var "$(meta "$1" PROJECT)" ACCOUNT)}"
+}
+
+run_account() { # run_account <task dir>: the account of its last run, "codex:<name>" for a Codex task, "-" when unknown.
+  # Reads the file in the shell: proj status calls it for every task.
+  local k v acc="" helper="" agent=""
+  while IFS='=' read -r k v; do
+    case "$k" in ACCOUNT) acc="$v" ;; HELPER) helper="$v" ;; AGENT) agent="$v" ;; esac
+  done < "$1/meta"
+  if [ "$agent" = codex ]; then echo "codex:${helper:--}"; else echo "${acc:--}"; fi
 }
 
 can_launch() { # can_launch <project> [claude|codex] [account]: checks that must pass before a task leaves any trace (branch, worktree, record)
@@ -410,7 +419,7 @@ status_list() { # status_list <project|"*">: checks running tasks once for the w
   local p d project running state prompt
   running="$(running_tasks)"
   printf 'tasks running %s/%s (MAX_TASKS)\n' "$(printf '%s' "$running" | grep -c . || true)" "$MAX_TASKS"
-  printf '%-19s %-20s %-8s %s\n' TASK PROJECT STATE PROMPT
+  printf '%-19s %-20s %-8s %-10s %s\n' TASK PROJECT STATE ACCOUNT PROMPT
   for p in "$HUB"/tasks/$1/; do
     p="${p%/}"; project="${p##*/}"
     [ -f "$(env_file "$project")" ] || continue   # project removed with `proj rm`
@@ -421,7 +430,7 @@ status_list() { # status_list <project|"*">: checks running tasks once for the w
       if [ -f "$d/exit" ]; then state="$(task_state "$d")"
       else case $'\n'"$running"$'\n' in *$'\n'"$d"$'\n'*) state=running ;; *) state=lost ;; esac; fi
       prompt=""; IFS= read -r prompt 2>/dev/null < "$d/prompt.txt" || true
-      printf '%-19s %-20s %-8s %s\n' "${d##*/}" "$project" "$state" "${prompt:0:60}"
+      printf '%-19s %-20s %-8s %-10s %s\n' "${d##*/}" "$project" "$state" "$(run_account "$d")" "${prompt:0:60}"
     done
   done
 }
