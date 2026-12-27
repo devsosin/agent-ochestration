@@ -239,4 +239,52 @@ check "task in a deleted project folder is refused" "is gone" "$( (cmd_task demo
 check "ls shows a deleted project folder as gone" gone "$(cmd_ls | awk '$1 == "demo" {print $2}')"
 cp "$w/env.bak" "$(env_file demo)"; rm -rf "$w"
 
+# --account: a task on another account than the container's gets that Claude token; the rest is the container's.
+w="$(mktemp -d)"; cp "$(env_file demo)" "$w/env.bak"
+mkdir -p "$HUB/accounts/one" "$HUB/accounts/two"; printf 'tok-one' > "$HUB/accounts/one/claude.token"; printf 'tok-two' > "$HUB/accounts/two/claude.token"
+set_var demo ACCOUNT one; set_var demo PROJECT_DIR "$w"
+stubs() { usage_ok() { echo "$1" >> "$w/usage.out"; }; refresh_harness() { :; }; refresh_refs() { :; }; ensure_settings() { :; }; image_stale() { :; }
+  ensure_up() { :; }; dc() { echo "dc $*" >> "$w/dc.out"; }
+  docker() { case "$*" in *grep*AGENT_HUB_TASK_ACCOUNT*) [ -z "${OLD_IMAGE:-}" ] ;; "exec -d "*) echo "${CLAUDE_CODE_OAUTH_TOKEN:-container}|$*" > "$w/exec.out" ;; *sha256sum*) shasum -a 256 "$HUB/accounts/$(project_var demo ACCOUNT)/claude.token" ;; esac; }; }
+ran() { sed -n '1s/|.*//p' "$w/exec.out"; }
+( stubs; cmd_task demo --account two hi ) > "$w/out"; id="$(sed 's/ .*//' "$w/out")"; td="$HUB/tasks/demo/$id"
+check "task --account: that account's token" tok-two "$(ran)"
+check "task --account: token value not on the command line" "0 1" "$(sed '1s/^[^|]*|//' "$w/exec.out" | grep -c tok-two || true) $(grep -c 'AGENT_HUB_TASK_ACCOUNT=two' "$w/exec.out")"
+check "task --account: its limits are the ones checked" two "$(sort -u "$w/usage.out")"
+check "task --account: recorded" two "$(meta "$td" ACCOUNT)"
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-acc"}' > "$td/log.jsonl"; echo 0 > "$td/exit"
+mkdir -p "$HUB/sessions/demo/-a"; : > "$HUB/sessions/demo/-a/s-acc.jsonl"
+( stubs; cmd_reply "$id" more ) >/dev/null
+check "reply keeps the task's account" "tok-two two" "$(ran) $(meta "$td" ACCOUNT)"
+echo 0 > "$td/exit"
+check "reply to an account without a token is refused" "has no Claude token" "$( (stubs; cmd_reply "$id" --account nope more) 2>&1 | grep -o 'has no Claude token' || true)"
+check "and the task stays on its account" two "$(task_account "$td")"
+( stubs; cmd_reply "$id" --account one more ) >/dev/null
+check "reply --account back to the container's: its own token" "container one more" "$(ran) $(meta "$td" ACCOUNT) $(cat "$td/prompt.txt")"
+echo 0 > "$td/exit"
+check "an old image is refused, not run on the wrong account" "before per-task accounts" "$( (stubs; OLD_IMAGE=1; cmd_task demo --account two hi) 2>&1 | grep -o 'before per-task accounts' || true)"
+check "--account does not go with --codex" "does not go with --codex" "$( (stubs; cmd_task demo --codex --account two hi) 2>&1 | grep -o 'does not go with --codex' || true)"
+check "--account needs a value" "--account takes" "$( (stubs; cmd_task demo --account --worktree hi) 2>&1 | grep -o -- '--account takes' || true)"
+
+# proj account use while a task runs: no new container; new tasks get the new token; the container follows later.
+rm -f "$w/dc.out" "$w/exec.out"; echo "WORKDIR=/elsewhere" >> "$td/meta"
+( stubs; running_tasks() { echo "$td"; }; account_use demo two ) >/dev/null
+check "account use while running: nothing re-created" "two one no" "$(project_var demo ACCOUNT) $(container_account demo) $([ -e "$w/dc.out" ] && echo yes || echo no)"
+( stubs; running_tasks() { echo "$td"; }; MAX_TASKS=9; cmd_task demo hi ) >/dev/null
+check "new task then uses the new account's token" tok-two "$(ran)"
+mkdir -p "$HUB/helpers/codex/c1"; echo '{}' > "$HUB/helpers/codex/c1/auth.json"; helper_set_link two codex c1
+check "Codex waits: the container still mounts the earlier login" "still has the codex login" "$( (stubs; running_tasks() { echo "$td"; }; helper_need demo codex) 2>&1 | grep -o 'still has the codex login' || true)"
+check "proj up does not kill the running task" "running tasks" "$( (stubs; running_tasks() { echo "$td"; }; cmd_up demo) 2>&1 | grep -o 'running tasks' || true)"
+eval "real_$(declare -f ensure_up)"
+( stubs; running_tasks() { :; }; real_ensure_up demo )
+check "first start with none running re-creates the container" "dc demo up -d --force-recreate two" "$(cat "$w/dc.out") $(container_account demo)"
+( stubs; running_tasks() { echo "$td"; }; account_use demo one; account_use demo two ) >/dev/null
+check "switching back while running leaves nothing waiting" "" "$(project_var demo CONTAINER_ACCOUNT)"
+
+# image/profile.sh keeps a token given per task, else reads the container's.
+printf 'tok-secret' > "$w/claude_token"; sed "s#/run/secrets#$w#g" "$REPO_DIR/image/profile.sh" > "$w/profile.sh"
+check "profile: container's token by default" tok-secret "$(CLAUDE_CODE_OAUTH_TOKEN=x sh -c '. "$1"; echo "$CLAUDE_CODE_OAUTH_TOKEN"' sh "$w/profile.sh")"
+check "profile: the task's token stays" x "$(CLAUDE_CODE_OAUTH_TOKEN=x AGENT_HUB_TASK_ACCOUNT=two sh -c '. "$1"; echo "$CLAUDE_CODE_OAUTH_TOKEN"' sh "$w/profile.sh")"
+cp "$w/env.bak" "$(env_file demo)"; rm -rf "$w"
+
 finish

@@ -22,7 +22,23 @@ usage_source() { # newest file holding the account's rate-limit data (task log o
       END { out() }' "$HUB"/tasks/*/*/meta 2>/dev/null || true
     echo "$HUB/usage/$1.jsonl"; } \
     | while IFS= read -r f; do [ ! -s "$f" ] || printf '%s\0' "$f"; done \
-    | xargs -0 stat -f '%m %N' 2>/dev/null | sort -n | tail -1 || true   # no file: no output, not an error
+    | xargs -0 stat -f '%m %N' 2>/dev/null | sort -rn \
+    | while read -r m f; do [ -z "$(usage_event "$f")" ] || { echo "$m $f"; break; }; done || true   # no file: no output, not an error
+}
+
+usage_event() { # usage_event <log>: its last rate-limit event of the account the task runs on now (see usage_switch)
+  LC_ALL=C awk '/^\{"type":"agent-hub","account":/ { e = "" } /"rate_limit_event"/ { e = $0 } END { if (e != "") print e }' "$1"
+}
+
+usage_switch() { # usage_switch <task dir> <old alias> <new alias>: a task goes on with another account. Its log so far holds
+  # the old one's limits: keep them as that account's data and mark where the new account starts.
+  local log="$1/log.jsonl" f="$HUB/usage/$2.jsonl" e
+  [ -s "$log" ] || return 0
+  e="$(usage_event "$log")"
+  if [ -n "$e" ] && { [ ! -s "$f" ] || [ "$log" -nt "$f" ]; }; then
+    mkdir -p "$HUB/usage"; printf '%s\n' "$e" > "$f"; touch -r "$log" "$f"
+  fi
+  printf '{"type":"agent-hub","account":"%s"}\n' "$3" >> "$log"
 }
 
 usage_probe() { # one minimal request (no tools, tiny prompt, Haiku: ~900 tokens) just to read the account's limits
@@ -90,7 +106,7 @@ usage_windows() { # usage_windows <alias> -> lines "five_hour 0.81 <resetsAt> al
   local newest
   newest="$(usage_source "$1")"; newest="${newest#* }"
   [ -n "$newest" ] || return 0
-  grep '"rate_limit_event"' "$newest" | tail -1 | jq -r --argjson now "$(date +%s)" '
+  usage_event "$newest" | jq -r --argjson now "$(date +%s)" '
     .rate_limit_info.unifiedWindows // {} | to_entries[]
     | "\(.key) \(if .value.resetsAt < $now then 0 else .value.utilization end) \(.value.resetsAt) \(if .value.resetsAt < $now then "allowed" else .value.status end)"'
 }
@@ -117,7 +133,7 @@ usage_ok() { # dies when the account is at or over USAGE_MAX in any window; refr
     [ -n "$w" ] || continue
     # allowed_warning (sent from ~75%) still works; only rejected or USAGE_MAX stops new tasks.
     if [ "$st" = rejected ] || awk -v u="$u" -v m="$USAGE_MAX" 'BEGIN{exit !(u >= m)}'; then
-      die "account $1 is at $(awk -v u="$u" 'BEGIN{printf "%d", u*100}')% of its $w limit until $(date -r "$r" '+%m/%d %H:%M'). Switch: proj account use <project> <alias>, or wait"
+      die "account $1 is at $(awk -v u="$u" 'BEGIN{printf "%d", u*100}')% of its $w limit until $(date -r "$r" '+%m/%d %H:%M'). Other account: --account <alias> (proj task, proj reply) or proj account use <project> <alias>; or wait"
     fi
   done <<EOF
 $(usage_windows "$1")

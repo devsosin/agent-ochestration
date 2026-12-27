@@ -29,6 +29,16 @@ e="$AGENT_HUB_HOME/tasks/demo/e1"; mkdir -p "$e"; printf 'PROJECT=demo\nACCOUNT=
 check "empty newer log is skipped" yes "$(usage_line moved | grep -q '5h 55%' && echo yes || echo no)"
 rm -rf "$m" "$e"
 
+# A task that went on with another account: its log so far stays the old account's data, not the new one's.
+sleep 1; s="$AGENT_HUB_HOME/tasks/demo/s1"; mkdir -p "$s"; printf 'PROJECT=demo\nACCOUNT=full\nACCOUNT=other\n' > "$s/meta"
+printf '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.99,"resetsAt":%s,"status":"rejected"}}}}\n' "$future" > "$s/log.jsonl"
+usage_switch "$s" full other
+check "account switch: limit stays with the old account" yes "$(usage_line full | grep -q '5h 99%' && echo yes || echo no)"
+check "account switch: new account is not blocked by it" "usage: no data yet" "$(usage_line other)"
+printf '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.11,"resetsAt":%s,"status":"allowed"}}}}\n' "$future" >> "$s/log.jsonl"
+check "account switch: new account's own events count" yes "$(usage_line other | grep -q '5h 11%' && echo yes || echo no)"
+rm -rf "$s"
+
 # A Codex task's log has no Claude limits and must not hide the account's last Claude data.
 sleep 1; c="$AGENT_HUB_HOME/tasks/demo/c1"; mkdir -p "$c"; printf 'PROJECT=demo\nACCOUNT=acct\nAGENT=codex\n' > "$c/meta"
 echo '{"type":"thread.started","thread_id":"th"}' > "$c/log.jsonl"

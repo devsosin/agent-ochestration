@@ -73,7 +73,13 @@ rm_started() { # rm_started <name>: deletes everything carrying the project labe
   ids="$(docker volume ls -q --filter "$f")"; [ -z "$ids" ] || docker volume rm $ids >/dev/null
 }
 
+# The Claude account whose secrets the container was created with. It differs from ACCOUNT after proj account use
+# while tasks were running (CONTAINER_ACCOUNT), until the container is re-created.
+container_account() { local a; a="$(project_var "$1" CONTAINER_ACCOUNT)"; echo "${a:-$(project_var "$1" ACCOUNT)}"; }
+
 ensure_up() {
+  # An account switch made while tasks were running reaches the container once none is left.
+  if [ -n "$(project_var "$1" CONTAINER_ACCOUNT)" ] && [ -z "$(running_tasks "$1")" ]; then recreate_for_account "$1"; return; fi
   [ "$(docker inspect -f '{{.State.Running}}' "$(container "$1")" 2>/dev/null)" = true ] || dc "$1" up -d --quiet-pull >/dev/null
 }
 
