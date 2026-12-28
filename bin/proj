@@ -52,7 +52,6 @@ usage() { # usage [command]: everything, or one command's entries (a "  proj <co
 main() {
   local cmd="${1:-help}"; shift || true
   case "${1:-}" in -h|--help) [ "$cmd" = help ] || { usage "$cmd"; return; } ;; esac
-  helpers_migrate
   case "$cmd" in help|-h|--help) usage "${1:-}"; return ;; esac
   declare -F "cmd_$cmd" >/dev/null || { usage >&2; exit 1; }
   "cmd_$cmd" "$@"

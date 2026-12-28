@@ -134,26 +134,6 @@ helper_need() { # helper_need <project> <tool>: dies unless the project's accoun
     || die "$1's container still has the $2 login of account $(container_account "$1"); try again when its running tasks are done"
 }
 
-helpers_migrate() { # logins kept in accounts/<alias>/codex (before helper accounts) become helper accounts <alias>
-  local d a t moved="" accts=""
-  for d in "$HUB"/accounts/*/; do
-    [ -d "$d" ] || continue
-    a="$(basename "$d")"
-    for t in $HELPER_TOOLS; do
-      [ -d "$d$t" ] && [ ! -L "$d$t" ] || continue
-      if [ -z "$(ls -A "$d$t" 2>/dev/null)" ]; then rmdir "$d$t" 2>/dev/null || true; continue; fi
-      [ ! -e "$(helper_dir "$t" "$a")" ] || continue   # a helper account of that name exists: leave both for the user
-      ( umask 077; mkdir -p "$HUB/helpers/$t" ) && mv "$d$t" "$(helper_dir "$t" "$a")" || continue
-      [ -n "$(helper_link "$a" "$t")" ] || helper_set_link "$a" "$t" "$a"
-      moved="$moved $t/$a"
-      case " $accts " in *" $a "*) ;; *) accts="$accts $a" ;; esac
-    done
-  done
-  [ -n "$moved" ] || return 0
-  echo "proj: moved Codex logins to helper accounts:$moved (proj helper ls)" >&2
-  for a in $accts; do remount_account "$a" >&2; done
-}
-
 cmd_helper() {
   local sub="${1:-ls}"; shift || true
   case "$sub" in
