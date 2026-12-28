@@ -20,13 +20,4 @@ check "helper_need refuses an account without one" "has no codex account" "$( (h
 check "helper rm refuses while in use" "is used by: acct" "$( (helper_rm codex main) 2>&1 | grep -o 'is used by: acct')"
 rm -f "$(env_file hp)" "$(env_file hq)"
 
-# Logins kept in accounts/<alias>/codex before helper accounts move to helpers/codex/<alias>.
-mkdir -p "$AGENT_HUB_HOME/accounts/old/codex" "$AGENT_HUB_HOME/accounts/empty/codex"
-echo '{}' > "$AGENT_HUB_HOME/accounts/old/codex/auth.json"
-helpers_migrate 2>/dev/null
-check "migrate: login moved" yes "$(helper_state codex old)"
-check "migrate: account linked" old "$(helper_link old codex)"
-check "migrate: empty folder dropped, not linked" "no -" "$([ -e "$AGENT_HUB_HOME/accounts/empty/codex" ] && echo yes || echo no) $(helper_label empty codex)"
-check "migrate: runs once" "" "$(helpers_migrate 2>&1)"
-
 finish

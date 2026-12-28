@@ -25,24 +25,9 @@ ensure_settings() { # the image's managed settings + env, with the project's pro
   d="$(project_var "$1" PROJECT_DIR 2>/dev/null || true)"
   [ -f "$f" ] || jq '.env = (.env // {})' "$REPO_DIR/image/managed-settings.json" > "$f"
   # Harness loads from /opt/harness on every run (agent-run --plugin-dir), not from Claude's plugin cache, which keeps
-  # the first copy it installed. Its switch is AGENT_HUB_HARNESS; older files had it as a managed plugin (removed with
-  # proj plugin rm = off, while its marketplace stayed).
-  tmp="$(jq --arg h "$HARNESS_PLUGIN" --arg m "$HARNESS_MARKET" '
-    .env = (.env // {})
-    | .env.AGENT_HUB_HARNESS = (.env.AGENT_HUB_HARNESS // (if .enabledPlugins[$h] == true then "1"
-        elif (.extraKnownMarketplaces // {} | has($m)) then "0" else "1" end))
-    | del(.enabledPlugins[$h], .extraKnownMarketplaces[$m])' "$f")"
+  # the first copy it installed. Its switch is AGENT_HUB_HARNESS, on by default.
+  tmp="$(jq '.env.AGENT_HUB_HARNESS //= "1"' "$f")"
   [ "$tmp" = "$(jq . "$f")" ] || printf '%s\n' "$tmp" > "$f"   # in place, see write_settings
-  # Plugins with a local source folder load the same way; older files had them as managed plugins.
-  local mv=""
-  for p in $(jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "$f"); do
-    ! inline_plugin "$p" || mv="$mv $p"
-  done
-  if [ -n "$mv" ]; then
-    tmp="$(jq --arg l "$mv" "$PLUGIN_JQ"'($l | split(" ") | map(select(. != ""))) as $l | setplugs(plugs + $l)
-      | .enabledPlugins |= with_entries(select(.key as $k | any($l[]; . == $k) | not)) | tidy' "$f")"
-    printf '%s\n' "$tmp" > "$f"   # in place, see write_settings
-  fi
   p="$(profile_json "$n")" || die "bad settings profile for $1 (proj profile $1 <profile>)"
   # For the hooks (image/hooks), also in proj shell sessions: work log columns and the project folder.
   p="$(printf '%s' "$p" | jq -c --arg n "$n" --arg d "$d" '. + {env: {AGENT_HUB_PROFILE: $n, AGENT_HUB_PROJECT_DIR: $d}}')"

@@ -290,8 +290,8 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | 원격 소스 | `source`가 객체(`git-subdir`·`url`·`github`)이거나, `strict: false`인데 폴더에 `.claude-plugin/plugin.json`이 없는 항목은 예전처럼 managed 플러그인(`enabledPlugins` + `/opt/plugins/<market>` 디렉터리 마켓플레이스). 처음 쓸 때 `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1`로 Claude 설정 볼륨에 설치, 신뢰 확인 없음 |
 | 반영 | 다음 `claude -p` 작업부터, 컨테이너 재시작 없음 (파일을 같은 inode에 덮어써 실행 중 컨테이너에도 바로 보임. OrbStack에서 확인) |
 | 갱신 | `proj plugin source update [marketplace]` → 다음 작업부터 새 코드. 컨테이너는 플러그인 코드를 바꿀 수 없음 |
-| 이전 | 예전 설정 파일의 `enabledPlugins` 중 폴더 소스는 `proj up`·다음 작업 때 자동으로 `AGENT_HUB_PLUGINS`로 옮기고, 남은 managed 플러그인이 없는 마켓플레이스 등록은 지움. 이미지 반영은 `proj build` 후 `proj up <name>` |
-| harness | 캐시 대신 매 실행 `agent-run --plugin-dir /opt/harness/plugins`로 checkout에서 직접 로드. `proj task`·`reply`가 시작 직전에 호스트 `HARNESS_DIR`을 `git pull --ff-only`(5분 안에 받은 적 있으면 건너뜀, 실패하면 경고만), 작업 `meta`에 `HARNESS=<커밋>`, 바뀌었으면 `harness <이전> → <이후>` 출력. 끄기는 `proj plugin <name> rm harness@devsosin-harness`(managed settings `env.AGENT_HUB_HARNESS=0`). 예전 설정 파일은 자동으로 옮김. `proj shell`에서 직접 `claude`를 실행하면 harness가 없음 → `agent-run` 사용. 실행 중인 다른 작업도 pull 뒤의 skill 파일을 읽을 수 있음(작업 시작 때만 pull) |
+| 이미지 반영 | `proj build` 후 `proj up <name>` |
+| harness | 캐시 대신 매 실행 `agent-run --plugin-dir /opt/harness/plugins`로 checkout에서 직접 로드. `proj task`·`reply`가 시작 직전에 호스트 `HARNESS_DIR`을 `git pull --ff-only`(5분 안에 받은 적 있으면 건너뜀, 실패하면 경고만), 작업 `meta`에 `HARNESS=<커밋>`, 바뀌었으면 `harness <이전> → <이후>` 출력. 끄기는 `proj plugin <name> rm harness@devsosin-harness`(managed settings `env.AGENT_HUB_HARNESS=0`). `proj shell`에서 직접 `claude`를 실행하면 harness가 없음 → `agent-run` 사용. 실행 중인 다른 작업도 pull 뒤의 skill 파일을 읽을 수 있음(작업 시작 때만 pull) |
 | 준비 | 이 기능 이전에 만든 프로젝트는 `proj up <name>` 한 번 (새 마운트 추가) |
 
 - skill 호출(headless 작업): 지시문에 플러그인 접두를 붙인 이름으로 "Skill 도구로 `ponytail:ponytail-review`를 실행하라"처럼 쓴다(`harness:implement` 등). 접두 없는 `/ponytail-review`는 지침만 읽고 따라 하는 데 그칠 수 있다. 접두 이름으로 부르면 SKILL.md가 주입되고 transcript에 `Launching skill`이 남음(2026-11-28 확인).
