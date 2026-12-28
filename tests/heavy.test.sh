@@ -34,7 +34,7 @@ check "pnpm that is not installed comes from corepack" "corepack pnpm lint" "$(P
 
 command -v flock >/dev/null 2>&1 || { echo "skip queue checks: no flock"; [ "$fails" = 0 ] && echo "all passed" || echo "$fails failed"; exit "$fails"; }
 
-mkdir "$T/slots"; export HEAVY_DIR="$T/slots" HEAVY_LOG="$T/heavy.log"; unset HEAVY_SLOTS AGENT_HUB_HEAVY_HELD
+mkdir "$T/slots"; export HEAVY_DIR="$T/slots" HEAVY_LOG="$T/heavy.log"; unset HEAVY_SLOTS AGENT_HUB_HEAVY_HELD AGENT_HUB_TASK_ID
 heavy="$I/heavy"
 # A job that notes how many of its kind run at the same time.
 cat > "$T/job" <<'EOS'
@@ -55,18 +55,50 @@ rc=0; "$heavy" sh -c 'exit 7' || rc=$?; check "exit code" 7 "$rc"
 check "stdin reaches the command" hi "$(echo hi | "$heavy" cat)"
 check "a command inside does not wait for itself" ok "$(timeout 5 "$heavy" "$heavy" echo ok)"
 
-"$heavy" sleep 2 & long=$!; sleep 0.3
+"$heavy" sleep 5 & long=$!; sleep 0.3
 check "a narrow check does not wait for a full one" ok "$(timeout 1 "$heavy" --narrow echo ok)"
 printf '600\n1200\n' > "$HEAVY_DIR/full.times"
 r="$(HEAVY_WAIT=1 "$heavy" echo ok 2>&1)"
 check "waiting tells the place and the time" yes "$(printf '%s\n' "$r" | grep -q '(1 ahead, about 15 min)' && echo yes || echo no)"
 check "waiting says so, and gives up after HEAVY_WAIT" "yes yes yes" "$(for p in 'do not stop or repeat' 'running now' '^ok$'; do printf '%s\n' "$r" | grep -q "$p" && echo yes || echo no; done | tr '\n' ' ' | sed 's/ $//')"
+check "a light run does not wait for a full one" ok "$(timeout 1 "$heavy" --light echo ok)"
+check "a build inside a light run waits for its own turn" "yes ok" "$(r="$(HEAVY_WAIT=1 "$heavy" --light "$heavy" echo ok 2>&1)"; printf '%s\n' "$r" | grep -q 'waiting for other builds' && echo "yes $(printf '%s\n' "$r" | tail -1)")"
 wait "$long"
+check "a light run inside a light run takes no second turn" ok "$(timeout 5 "$heavy" --light "$heavy" --light "$heavy" --light echo ok)"
+check "a script behind heavy waits once" "1 full" "$(n="$(wc -l < "$HEAVY_LOG")"; "$heavy" sh -c '"$0" true; "$0" --narrow true; "$0" --light true' "$heavy"; echo "$(($(wc -l < "$HEAVY_LOG") - n)) $(tail -1 "$HEAVY_LOG" | cut -d' ' -f3)")"
 "$heavy" sleep 15 & k=$!; sleep 0.3; c="$(pgrep -P "$k")"; kill "$k" "$c"; wait "$k" 2>/dev/null || true
 check "a killed command gives its slot back" ok "$(timeout 3 "$heavy" echo ok)"
 "$heavy" sh -c 'sleep 20 >/dev/null 2>&1 & echo $! > '"$T/bg"
 check "a process left in the background does not keep the slot" ok "$(timeout 3 "$heavy" echo ok)"; kill "$(cat "$T/bg")"
-check "log: lane, times, exit code, no arguments" 1 "$("$heavy" echo test SECRET=x >/dev/null; tail -1 "$HEAVY_LOG" | grep -cE '^[0-9-]+ [0-9:]+ full wait=[0-9]+ run=[0-9]+ exit=0 echo test$')"
+check "log: lane, times, exit code, task, command" 1 "$(AGENT_HUB_TASK_ID=261228-1 "$heavy" echo test -p a_b --test=x >/dev/null; tail -1 "$HEAVY_LOG" | grep -cE '^[0-9-]+ [0-9:]+ full wait=[0-9]+ run=[0-9]+ exit=0 task=261228-1 echo test -p a_b --test=x$')"
+logged() { "$heavy" echo "$@" >/dev/null; tail -1 "$HEAVY_LOG" | sed 's/.* task=- echo//'; }
+hex="$(printf 'ab12%.0s' 1 2 3 4 5 6 7 8 9)"
+check "log: values that may be secret are left out" " A=*** --token *** --api-key=*** -H *** *** *** *** -u *** -uroot" \
+  "$(logged A=x --token abc --api-key=abc -H 'X: y' 'a b' https://u:p@h/x "$hex" -u root:pw | sed 's/$/ -uroot/')"
+check "log: joined options, tokens, scripts" " -e*** -H*** *** *** -c ***" "$(logged -eA=x -HX:y "ghp_$hex" "aB3$(printf 'xY7%.0s' 1 2 3 4 5 6)" -c 'psql pw')"
+check "log: ordinary arguments stay" " run --release -p sim-engine --test db_test_2 -- balance::skill_damage_is_capped_at_90 --seed 42 data/run.json" \
+  "$(logged run --release -p sim-engine --test db_test_2 -- balance::skill_damage_is_capped_at_90 --seed 42 data/run.json)"
+printf '#!/bin/sh\nsed "s/hunter2/[REDACTED]/"\n' > "$T/filter"; chmod +x "$T/filter"
+check "log: the agents' filter sees it too" " login [REDACTED]" "$(HEAVY_FILTER="$T/filter" logged login hunter2)"
 check "no volume: just runs" ok "$(HEAVY_DIR="$T/none" "$heavy" echo ok 2>&1)"
+
+# cargo run: light only when nothing has to be compiled.
+if command -v cargo >/dev/null 2>&1; then
+  k="$T/crate"; mkdir -p "$k/src"; printf '[package]\nname = "tool"\nversion = "0.1.0"\nedition = "2021"\n' > "$k/Cargo.toml"
+  printf 'fn main() {\n    println!("{}", std::env::args().skip(1).collect::<Vec<_>>().join(" "));\n}\n' > "$k/src/main.rs"
+  run() { r="$(cd "$k" && "$heavy" cargo run -q -p tool "$@" 2>/dev/null)"; echo "$(tail -1 "$HEAVY_LOG" | cut -d' ' -f3) $r"; }
+  check "cargo run: first build is full" "full a" "$(run -- a)"
+  check "cargo run: already built is light, arguments kept" "light a b" "$(run -- a b)"
+  check "cargo run: --locked given" "light a" "$(run --locked -- a)"
+  check "cargo run: another profile has to be built" "full a" "$(run --release -- a)"
+  echo '// changed' >> "$k/src/main.rs"
+  check "cargo run: changed code is full, then light" "full a light a" "$(run -- a) $(run -- a)"
+  echo '// again' >> "$k/src/main.rs"; n="$(wc -l < "$HEAVY_LOG")"
+  (cd "$k" && PATH="$T/shims:$I:$PATH" HEAVY_BIN="$heavy" "$heavy" --light sh -c 'cargo run -q; cargo run -q')
+  check "cargo run in a light script: waits only to compile" "full light" "$(tail -n "+$((n + 1))" "$HEAVY_LOG" | cut -d' ' -f3 | tr '\n' ' ' | sed 's/ $//')"
+  check "cargo test stays full" full "$(cd "$k" && "$heavy" cargo test -q >/dev/null 2>&1; tail -1 "$HEAVY_LOG" | cut -d' ' -f3)"
+else
+  echo "skip cargo run checks: no cargo"
+fi
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

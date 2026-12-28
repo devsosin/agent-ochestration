@@ -170,7 +170,7 @@ launch() { # launch <task dir> [session id to resume]
     sys="$sys Do not merge pull requests, git merge into the default branch, or push to it: merging happens only in merge tasks the user asks for."
   fi
   sys="$sys Run subagents in the foreground and wait for them: never end your turn while a background subagent runs (ending the task stops it and leaves its worktree uncommitted). Before you finish, remove what this task created outside the commit: scratch containers, temp files, caches it made in odd places. Keep what later tasks reuse: target/, node_modules and .pnpm-store at the project root (never commit them). Name temp files with the task id or use mktemp, never a fixed /tmp name (parallel tasks share /tmp)."
-  sys="$sys Builds and tests of all projects on this machine take turns: cargo and pnpm wait by themselves, put \`heavy\` in front of other heavy commands (docker build, cargo or tests inside another container). Give such commands a long timeout (up to 3600000 ms); a wait is normal, never stop or repeat a waiting command."
+  sys="$sys Builds and tests of all projects on this machine take turns: cargo and pnpm wait by themselves, put \`heavy\` in front of other heavy commands (docker build, cargo or tests inside another container). A script that runs several of them (scripts/verify.sh): \`heavy\` once in front of the script, so that it waits once. A short run of a tool that is already built: \`heavy --light\`, or nothing. Give such commands a long timeout (up to 3600000 ms); a wait is normal, never stop or repeat a waiting command."
   sys="$sys Helper on your PATH, for work you can hand off (see --help): ask-codex (read-only analysis; --write for one scoped change; --image <file> for a GPT image). --write runs do not commit: review its diff and commit yourself. Give them a narrow scope and ask for a short structured answer; never use them to review whole diffs."
   sys="$sys$(relay_note "$project")"
   sys="$sys Do not push or open pull requests unless the task asks. End with a short report: what changed, how you verified it, open questions. In the report, give file paths relative to the working directory, never absolute."
@@ -186,7 +186,7 @@ launch() { # launch <task dir> [session id to resume]
     own=1; CLAUDE_CODE_OAUTH_TOKEN="$(cat "$(account_dir "$acct")/claude.token")"; export CLAUDE_CODE_OAUTH_TOKEN
   fi
   # Detached inside the container so the run outlives this shell; the sh pid marks it running.
-  docker exec -d ${own:+-e CLAUDE_CODE_OAUTH_TOKEN -e "AGENT_HUB_TASK_ACCOUNT=$acct"} ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" -e RELAY_SPACE="$(relay_space "$project")" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
+  docker exec -d ${own:+-e CLAUDE_CODE_OAUTH_TOKEN -e "AGENT_HUB_TASK_ACCOUNT=$acct"} ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" -e AGENT_HUB_TASK_ID="$id" -e RELAY_SPACE="$(relay_space "$project")" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
     t="$1"; w="$2"; s="$3"; shift 3
     echo $$ > "$t/pid"
     cd "$w" || { echo 127 > "$t/exit"; exit 0; }
@@ -213,7 +213,7 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
       sys="$sys on the checked-out branch. Do not commit unless the task asks."
     fi
     is_repo "$workdir" || sys="$sys This is a multi-repo workspace: each subfolder with its own .git is a separate repository. Commit in the repository you changed, on a new branch, never on its default branch."
-    sys="$sys Do not merge, push, open pull requests, or read .env files. Run the project's checks for what you changed. Builds and tests of all projects take turns: cargo and pnpm may wait a long time, so give them a long timeout and never stop or repeat a waiting command. Remove what this task created outside the commit (temp files; keep target/, node_modules and .pnpm-store). End with a short report: what changed, how you verified it, open questions; file paths relative to the working directory."
+    sys="$sys Do not merge, push, open pull requests, or read .env files. Run the project's checks for what you changed. Builds and tests of all projects take turns: cargo and pnpm may wait a long time (put \`heavy\` once in front of a script that runs several of them, such as scripts/verify.sh, and \`heavy --light\` in front of a short run of a tool that is already built), so give them a long timeout and never stop or repeat a waiting command. Remove what this task created outside the commit (temp files; keep target/, node_modules and .pnpm-store). End with a short report: what changed, how you verified it, open questions; file paths relative to the working directory."
     sys="$sys$(relay_note "$project")"
     printf '%s\n\nTask:\n%s\n' "$sys" "$(cat "$d/prompt.txt")" > "$d/codex-prompt.txt"
   else
@@ -224,7 +224,7 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
   ensure_up "$project"
   image_stale "$project"
   # The guard judges writes against the whole project folder, as for Claude tasks.
-  docker exec -d -e RELAY_SPACE="$(relay_space "$project")" -e AGENT_HUB_PROJECT_DIR="$(project_var "$project" PROJECT_DIR)" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
+  docker exec -d -e AGENT_HUB_TASK_ID="$id" -e RELAY_SPACE="$(relay_space "$project")" -e AGENT_HUB_PROJECT_DIR="$(project_var "$project" PROJECT_DIR)" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
     t="$1"; w="$2"; shift 2
     echo $$ > "$t/pid"
     cd "$w" || { echo 127 > "$t/exit"; exit 0; }

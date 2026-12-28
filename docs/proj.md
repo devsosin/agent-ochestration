@@ -234,11 +234,19 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 |---|---|
 | 전체 차례 | `cargo build`·`test`·`clippy`·`sqlx prepare`, `pnpm test`·`build`·`e2e`, vitest·playwright 전체 실행 |
 | 좁은 차례 (따로 셈) | `cargo check`, `-p <crate>`를 준 cargo 명령, 파일을 지정한 테스트, `vitest related`. 긴 전체 검사를 기다리지 않음 |
-| 기다리지 않음 | `cargo run`·`fmt`, `pnpm install`·`dev`·`lint`·`typecheck`, rust-analyzer |
+| 가벼운 차례 (따로 셈, 동시 실행은 `HEAVY_SLOTS`의 2배) | `heavy --light <명령>`: 이미 빌드된 도구의 짧은 실행. 그 안에서 `cargo`·`pnpm`으로 시작한 빌드는 자기 차례를 따로 기다림. `heavy cargo run …`은 새로 컴파일할 것이 없으면 자동으로 여기로 보내고, 있으면 전체 차례 |
+| 한 번만 기다림 | `heavy scripts/verify.sh`: 스크립트가 받은 차례를 끝까지 쓰고 안의 단계는 다시 기다리지 않음 |
+| 기다리지 않음 | `heavy` 없이 쓴 `cargo run`·`fmt`, `pnpm install`·`dev`·`lint`·`typecheck`, rust-analyzer |
 | 동작 | `cargo`·`pnpm`은 PATH 앞의 shim이 자동으로 줄 세움. 그 밖(이미지 빌드, 다른 컨테이너 안의 테스트)은 에이전트가 `heavy <명령>`. 기다릴 때 앞의 수와 예상 시간(최근 20번 평균)을 출력하고, 차례가 오면 바로 실행 |
 | 안전장치 | 45분을 기다리면 그냥 실행. 명령이 죽으면 차례를 돌려줌. 큐를 쓸 수 없으면 그냥 실행 |
 | 동시 실행 수 | `HEAVY_SLOTS`(기본 2, 차례마다. `0`이면 끔). 다음 작업 실행부터 적용. `heavy.log`에 종료 코드 137이 보이면 메모리가 모자란 것이니 `1`로 낮춤 |
-| 기록 | `~/.agent-hub/tasks/<name>/heavy.log`: 시각, 차례, 대기 초(`wait`), 실행 초(`run`), 종료 코드(137이면 메모리 부족일 수 있음), 명령 이름 |
+| 기록 | `~/.agent-hub/tasks/<name>/heavy.log`: 시각, 차례, 대기 초(`wait`), 실행 초(`run`), 종료 코드(137이면 메모리 부족일 수 있음), 작업 id(`task`, 작업 밖이면 `-`), 명령 전체. 비밀값일 수 있는 인자(변수·헤더·토큰 같은 이름의 옵션 값, URL, 긴 무작위 문자열, 공백이 든 인자)는 `***` |
+
+- 기간별 비교(대기·실행 시간, 메모리 부족으로 꺼진 수). 날짜 둘은 시작과 끝, 끝 날짜 포함:
+
+```bash
+awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,r,"="); n[$3]++; W[$3]+=w[2]; R[$3]+=r[2]; if ($6=="exit=137") k[$3]++; if (r[2]<15) { s[$3]++; S[$3]+=w[2] } } END { for (l in n) printf "%-7s %5d개 대기 %.1fh 실행 %.1fh 137 %d개 | 15초 미만 %d개 대기 %.1fh\n", l, n[l], W[l]/3600, R[l]/3600, k[l], s[l], S[l]/3600 }' ~/.agent-hub/tasks/<name>/heavy.log
+```
 
 - 에이전트의 Bash 제한 시간은 기본 10분, 최대 60분(`image/agent-run`). 기다리다 끊겨 다시 시도하지 않게.
 - 프로젝트가 자체 빌드 대기열을 갖고 있으면 빼야 한다. 두 대기열이 서로를 기다릴 수 있다.
