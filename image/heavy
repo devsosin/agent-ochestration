@@ -7,6 +7,7 @@
 #                   `heavy cargo run …` goes here by itself when nothing has to be compiled.
 # Each lane runs HEAVY_SLOTS commands at once (default 2, 0 = no queue; proj passes it from ~/.agent-hub/config), light
 # twice as many. A script put behind heavy (heavy scripts/verify.sh) waits once: what it runs has its turn already.
+# A script that calls heavy itself (the verify.sh of harness 0.21.1 and later) is run without it: it waits only if it has something to check.
 # cargo and pnpm go through it by themselves (shim). Never fails because of the queue: without the volume, or after
 # HEAVY_WAIT seconds, the command just runs. Only the command's process holds the slot, not what it leaves behind.
 # Log: /var/agent-hub/tasks/heavy.log (time, lane, seconds waited, seconds run, exit code, task id, command without
