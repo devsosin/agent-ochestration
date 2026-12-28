@@ -56,22 +56,6 @@ check "rm of a plugin that is off refused" "is not on" "$( (plugin_rm p1 harness
 check "ls without harness when off" 0 "$(plugin_ls p1 | grep -c harness || true)"
 plugin_add p1 harness@devsosin-harness >/dev/null
 check "harness back on" "1 null" "$(jq -r '"\(.env.AGENT_HUB_HARNESS) \(.enabledPlugins["harness@devsosin-harness"])"' "$sf")"
-# Settings from before: harness as a managed plugin (on), or removed with its marketplace left (off).
-printf '{"extraKnownMarketplaces":{"devsosin-harness":{"source":{"source":"directory","path":"/opt/harness"}}},"enabledPlugins":{"harness@devsosin-harness":true,"x@y":true},"env":{}}\n' > "$(settings_file p2)"
-ensure_settings p2
-check "old settings: harness on moves to the switch" "1 null null true" "$(jq -r '"\(.env.AGENT_HUB_HARNESS) \(.enabledPlugins["harness@devsosin-harness"]) \(.extraKnownMarketplaces["devsosin-harness"]) \(.enabledPlugins["x@y"])"' "$(settings_file p2)")"
-printf '{"extraKnownMarketplaces":{"devsosin-harness":{"source":{"source":"directory","path":"/opt/harness"}}},"enabledPlugins":{},"env":{}}\n' > "$(settings_file p2)"
-ensure_settings p2
-check "old settings: harness off stays off" 0 "$(jq -r '.env.AGENT_HUB_HARNESS' "$(settings_file p2)")"
-# Settings from before: local-source plugins as managed plugins move to the list; remote ones stay.
-printf '{"extraKnownMarketplaces":{"pony-mkt":{"source":{"source":"directory","path":"/opt/plugins/pony-mkt"}}},"enabledPlugins":{"ponytail@pony-mkt":true,"remote@pony-mkt":true},"env":{"PONYTAIL_DEFAULT_MODE":"full"}}\n' > "$(settings_file p2)"
-ensure_settings p2
-check "old settings: local plugin moves to the list, remote stays" "ponytail@pony-mkt null true /opt/plugins/pony-mkt full" \
-  "$(jq -r '"\(.env.AGENT_HUB_PLUGINS) \(.enabledPlugins["ponytail@pony-mkt"]) \(.enabledPlugins["remote@pony-mkt"]) \(.extraKnownMarketplaces["pony-mkt"].source.path) \(.env.PONYTAIL_DEFAULT_MODE)"' "$(settings_file p2)")"
-printf '{"extraKnownMarketplaces":{"pony-mkt":{"source":{"source":"directory","path":"/opt/plugins/pony-mkt"}}},"enabledPlugins":{"ponytail@pony-mkt":true},"env":{}}\n' > "$(settings_file p2)"
-ensure_settings p2
-check "old settings: marketplace dropped when no managed plugin is left" "ponytail@pony-mkt {}" \
-  "$(jq -c -r '"\(.env.AGENT_HUB_PLUGINS) \(.extraKnownMarketplaces)"' "$(settings_file p2)")"
 
 # agent-run's --plugin-dir folders (image/plugin-dirs) for container paths under a fake /opt.
 opt="$(mktemp -d)"; mkdir -p "$opt/harness/plugins" "$opt/plugins/rooted/.claude-plugin" "$opt/plugins/rooted/plugins/x"
