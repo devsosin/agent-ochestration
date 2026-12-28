@@ -145,6 +145,16 @@ sed -i.bak 's/cat "\$f" > /jq "{item: {pending: .}}" "$f" > /' "$T/bin/curl"; ex
 check "unknown answer: old copy, names the fields" "yes yes" "$(has "$r" 'OLD COPY') $(has "$r" 'its fields: item item.pending')"
 cp "$T/curl.ok" "$T/bin/curl"; expire; go >/dev/null
 
+# Documents of a second space (development next to the project's own) are treated like the first one's.
+echo "PROJECT_DIR=$T/w/two" > "$T/projects/two.env"; mkdir -p "$T/hub/projects/two"; printf 'relay: space/facts\nrelay: development/rust\n' > "$T/hub/projects/two/HUB.md"
+doc development/rust 러스트 err 오류 1 '크립톤은 thiserror로 한다' log 로그 1 'tracing을 쓴다'
+two() { pre "proj task two \"$1\""; }
+r="$(two '크립톤을 고쳐줘')"
+check "second space: named, and its section that fits is found" "yes yes [deny]" "$(has "$r" 'Documents: space/facts, development/rust') $(has "$r" '* development/rust#err (러스트 > 오류)') $(ends "$r")"
+doc development/rust 러스트 err 오류 2 '크립톤은 anyhow로 한다' log 로그 1 'tracing을 쓴다'; expire; r="$(two zzz)"
+check "second space: an approved change is shown once" "yes no [deny] [allow]" "$(has "$r" 'anyhow로') $(has "$r" 'tracing을') $(ends "$r") $(two zzz)"
+rm "$T/hub/projects/two/HUB.md" "$FAKE/development%2Frust"
+
 n="$(calls)"; SID=s9 pre 'proj task smoke "y"' >/dev/null
 check "a project without a relay line never asks the server" "$n" "$(calls)"
 check "prompt: rules to Relay, state to HUB.md" "yes yes yes no" "$(r="$(prompt)"; echo "$(has "$r" 'POST /changes') $(has "$r" 'not saved') $(has "$r" 'HUB.md first') $(has "$r" SECRETKEY)")"

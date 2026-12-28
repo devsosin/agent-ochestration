@@ -17,8 +17,14 @@ check "relay on: checked with the header" "Authorization: Bearer $ro" "$(cat "$A
 check "relay: lists projects" "kn kp" "$(echo $(rl))"
 check "relay: agents are told, others not" "1 0" "$(relay_note kp | grep -c '`relay search' || true) $(relay_note kq | grep -c relay || true)"
 check "relay: agents read the writing rules before Korean text" "1 0" "$(relay_note kp | grep -c 'Before you write any Korean text.*`relay common/writing`' || true) $(relay_note kq | grep -c writing || true)"
-mkdir -p "$(hub_dir)/projects/kp"; printf -- '- relay: `living/a`, living/b\n' > "$(hub_dir)/projects/kp/HUB.md"
-check "relay: the space HUB.md names; none when several or no file" "living []" "$(relay_space kp) $(echo 'relay: other/c' >> "$(hub_dir)/projects/kp/HUB.md"; echo "[$(relay_space kp)$(relay_space kq)]")"
+check "relay: agents know what is in the development space" "1 0" "$(relay_note kp | grep -c 'space development;' || true) $(relay_note kq | grep -c development || true)"
+mkdir -p "$(hub_dir)/projects/kp"
+space() { printf "$1" > "$(hub_dir)/projects/kp/HUB.md"; echo "[$(relay_space kp)]"; }
+check "relay space: one" "[living]" "$(space '## 현재\n- relay: `living/a`, living/b\nrelay: living/c\n')"
+check "relay space: two, the first line's" "[living]" "$(space 'relay: living/a\nrelay: development/b\nrelay: living/c\n')"
+check "relay space: two the other way round" "[development]" "$(space 'relay: development/b\nrelay: living/a\n')"
+check "relay space: two in one line" "[living]" "$(space 'relay: living/a, development/b\n')"
+check "relay space: no relay line, no file" "[] []" "$(space '## 현재\n- 베타\n') [$(relay_space kq)]"
 check "relay: key is redacted in transcripts" 1 "$(secret_values kp 2>/dev/null | grep -cxF "$ro")"
 check "relay on: refused key is not stored" "1 $ro" "$(echo other-key-9876543210 | rcode=401 rl kp on | grep -c 'nothing stored') $(cat "$(relay_token_file kp)")"
 echo "Authorization: Bearer hub-key-0123456789" > "$AGENT_HUB_HOME/hubkey"
@@ -26,6 +32,6 @@ check "relay on: the hub's key is refused" 1 "$(echo hub-key-0123456789 | RELAY_
 check "relay: not while a task runs" 1 "$(echo "$ro" | (running_tasks() { echo x; }; rl kp on) | grep -c 'running tasks')"
 : > "$dlog"; rl kp off >/dev/null
 check "relay off: key gone, no address" "0 1" "$(wc -c < "$(relay_token_file kp)" | tr -d ' ') $(grep -c '^url= .*proj-kp .* up -d' "$dlog")"
-unset -f docker curl; unset RELAY_TEST_STDIN; RELAY_URL=; rm -f "$(relay_token_file kn)"
+unset -f docker curl space; unset RELAY_TEST_STDIN; RELAY_URL=; rm -f "$(relay_token_file kn)"
 
 finish

@@ -62,6 +62,8 @@ Before the first task in a project in this conversation, read its `HUB.md` (belo
 | Current state, a few red lines, the `relay:` lines | `HUB.md`, under `## 현재` and `## 금지선` |
 | Needed right now | the prompt you are sending, whether or not it is also proposed |
 
+- The first `relay:` line names a document of the project's own space: its agents search that space, and what Relay shares with it. Documents of other spaces (`development/…`) go below it.
+- Development knowledge that several projects can use goes to `development`; anything with a project's name, addresses or figures goes to that project's space.
 - Propose with `POST /changes`; read how in `GET /api/v1/guide` first. The reminders show the address and the key file. Use the key only as `curl -H @<file>`; never open, print or copy that file.
 - A proposal is not saved: tell the user it waits for approval in the inbox. Do not put it in `HUB.md` as a rule meanwhile, and when moving a line from `HUB.md`, delete it there only after the approval.
 - Agents of the projects `proj relay` lists can read Relay themselves: put two or three words to look for in the prompt and have the agent find them with `relay search`, instead of naming or copying documents. They cannot propose; when a report says a document is wrong or missing, you decide whether to propose it.

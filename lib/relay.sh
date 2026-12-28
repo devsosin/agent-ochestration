@@ -9,12 +9,12 @@ relay_token_file() { printf '%s/projects/%s.relay.token' "$HUB" "$1"; }
 
 relay_note() { # relay_note <project>: what its agents are told, nothing while off
   [ -s "$(relay_token_file "$1")" ] || return 0
-  printf '%s' " Relay holds the rules and knowledge the user approved for this project. When you need one that the repository and the task do not give, find it with \`relay search <word>\` (short words work best) and open only the section that fits: \`relay <space>/<document>#<section>\`. Before you write any Korean text, read common/writing in Relay (the whole document: \`relay common/writing\`). No result or no answer is no reason to stop. Do not collect suggestions for Relay: only when a document there is wrong or a missing rule cost you real work, say so in one line of the report."
+  printf '%s' " Relay holds the rules and knowledge the user approved for this project. When you need one that the repository and the task do not give, find it with \`relay search <word>\` (short words work best) and open only the section that fits: \`relay <space>/<document>#<section>\`. Development knowledge that holds for several projects is in the space development; names, addresses and figures of this project are in its own space. Before you write any Korean text, read common/writing in Relay (the whole document: \`relay common/writing\`). No result or no answer is no reason to stop. Do not collect suggestions for Relay: only when a document there is wrong or a missing rule cost you real work, say so in one line of the report."
 }
 
-relay_space() { # relay_space <project>: the space its HUB.md names; nothing when there is none or several (then all its key opens)
+relay_space() { # relay_space <project>: its own space, the one of the first document its HUB.md names (others are references); nothing without one (then all its key opens)
   sed -nE 's/^[[:space:]]*([-*][[:space:]]+)?[Rr]elay:[[:space:]]*//p' "$(hub_dir)/projects/$1/HUB.md" 2>/dev/null | tr -d '`\r' | tr ',\t ' '\n\n\n' \
-    | sed -nE 's#^([^/]+)/[^/]+$#\1#p' | sort -u | awk '{ s = $0 } END { if (NR == 1) print s }' || true
+    | sed -nE 's#^([^/]+)/[^/]+$#\1#p' | sed -n 1p || true
 }
 
 relay_check() { # relay_check <key>: the server's status code for it (000 = no answer)
