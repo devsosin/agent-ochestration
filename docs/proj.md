@@ -235,7 +235,7 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | 전체 차례 | `cargo build`·`test`·`clippy`·`sqlx prepare`, `pnpm test`·`build`·`e2e`, vitest·playwright 전체 실행 |
 | 좁은 차례 (따로 셈) | `cargo check`, `-p <crate>`를 준 cargo 명령, 파일을 지정한 테스트, `vitest related`. 긴 전체 검사를 기다리지 않음 |
 | 가벼운 차례 (따로 셈, 동시 실행은 `HEAVY_SLOTS`의 2배) | `heavy --light <명령>`: 이미 빌드된 도구의 짧은 실행. 그 안에서 `cargo`·`pnpm`으로 시작한 빌드는 자기 차례를 따로 기다림. `heavy cargo run …`은 새로 컴파일할 것이 없으면 자동으로 여기로 보내고, 있으면 전체 차례 |
-| 한 번만 기다림 | `heavy scripts/verify.sh`: 스크립트가 받은 차례를 끝까지 쓰고 안의 단계는 다시 기다리지 않음 |
+| 한 번만 기다림 | `scripts/verify.sh`: 스크립트 안에 `heavy`가 있으면(harness 0.21.1 이후 템플릿) 그대로 실행. 이미 통과한 코드는 기다리지 않고, 검사할 때만 차례를 한 번 받아 끝까지 씀. 없으면 `heavy scripts/verify.sh`: 받은 차례를 끝까지 쓰고 안의 단계는 다시 기다리지 않음 |
 | 기다리지 않음 | `heavy` 없이 쓴 `cargo run`·`fmt`, `pnpm install`·`dev`·`lint`·`typecheck`, rust-analyzer |
 | 동작 | `cargo`·`pnpm`은 PATH 앞의 shim이 자동으로 줄 세움. 그 밖(이미지 빌드, 다른 컨테이너 안의 테스트)은 에이전트가 `heavy <명령>`. 기다릴 때 앞의 수와 예상 시간(최근 20번 평균)을 출력하고, 차례가 오면 바로 실행 |
 | 안전장치 | 45분을 기다리면 그냥 실행. 명령이 죽으면 차례를 돌려줌. 큐를 쓸 수 없으면 그냥 실행 |
