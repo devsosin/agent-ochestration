@@ -48,10 +48,6 @@
       "mcp__claude-artifacts__edit_version",
       "mcp__claude-artifacts__upload_asset"
     ],
-    "ask": [
-      "Bash(proj task*--account*)",
-      "Bash(proj reply*--account*)"
-    ],
     "deny": [
       "Read(~/.agent-hub/accounts/**)",
       "Read(~/.agent-hub/helpers/**)",
