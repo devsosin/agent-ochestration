@@ -41,6 +41,8 @@ classify() { # classify <args...>: sets lane to full, narrow or nothing
       sqlx) [ "$first" != prepare ] || lane=full ;;
     esac
     [ -z "$lane" ] || [ -z "$one" ] || lane=narrow
+    # In a light run (heavy --light) a cargo run that has to compile waits too; heavy sees whether it has to.
+    case "$sub" in run|r) [ "${AGENT_HUB_HEAVY_HELD:-}" != light ] || lane=full ;; esac
   else
     case "$sub" in
       test|t|tst|build|e2e|test:*|build:*|e2e:*) lane=full; [ "$words" = 0 ] || one=1 ;;

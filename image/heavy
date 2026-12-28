@@ -1,19 +1,51 @@
 #!/bin/sh
-# heavy [--narrow] <command...>: runs one build or test when it is its turn. All project containers of the machine share
+# heavy [--narrow|--light] <command...>: runs one build or test when it is its turn. All project containers of the machine share
 # the queue (volume agent-hub-slots at /var/agent-hub/slots), so checks of parallel tasks do not run out of memory together.
 #   full (default)  whole-workspace checks, builds, e2e
 #   --narrow        one crate or one test file: an own lane, so that short checks do not wait for a long one
-# Each lane runs HEAVY_SLOTS commands at once (default 2, 0 = no queue; proj passes it from ~/.agent-hub/config).
+#   --light         a short run of something already built. Builds started inside it still wait for their own turn.
+#                   `heavy cargo run …` goes here by itself when nothing has to be compiled.
+# Each lane runs HEAVY_SLOTS commands at once (default 2, 0 = no queue; proj passes it from ~/.agent-hub/config), light
+# twice as many. A script put behind heavy (heavy scripts/verify.sh) waits once: what it runs has its turn already.
 # cargo and pnpm go through it by themselves (shim). Never fails because of the queue: without the volume, or after
 # HEAVY_WAIT seconds, the command just runs. Only the command's process holds the slot, not what it leaves behind.
-# Log: /var/agent-hub/tasks/heavy.log (time, lane, seconds waited, seconds run, exit code, first two words).
-lane=full; [ "${1:-}" != --narrow ] || { lane=narrow; shift; }
-[ $# -gt 0 ] || { echo "usage: heavy [--narrow] <command...>" >&2; exit 2; }
+# Log: /var/agent-hub/tasks/heavy.log (time, lane, seconds waited, seconds run, exit code, task id, command without
+# arguments that may hold a secret).
+
+# As cargo's RUSTC_WRAPPER in compiled(): refuses to compile, everything else (version, target info) runs.
+if [ -n "${HEAVY_PROBE:-}" ]; then
+  case " $* " in *" --crate-name ___ "*) ;; *" --crate-name "*) exit 1 ;; esac
+  exec "$@"
+fi
+lane=full; case "${1:-}" in --narrow|--light) lane="${1#--}"; shift ;; esac
+[ $# -gt 0 ] || { echo "usage: heavy [--narrow|--light] <command...>" >&2; exit 2; }
 slots="${HEAVY_SLOTS:-2}"; dir="${HEAVY_DIR:-/var/agent-hub/slots}"; log="${HEAVY_LOG:-/var/agent-hub/tasks/heavy.log}"
 case "$slots" in ''|*[!0-9]*) slots=2 ;; esac
-[ -z "${AGENT_HUB_HEAVY_HELD:-}" ] && [ "$slots" != 0 ] || exec "$@"   # inside a command that has its turn
+[ "$slots" != 0 ] || exec "$@"
+case "${AGENT_HUB_HEAVY_HELD:-}" in ''|light) ;; *) exec "$@" ;; esac   # inside a command that has its turn
 command -v flock >/dev/null 2>&1 && [ -d "$dir" ] || exec "$@"
 if [ ! -w "$dir" ]; then echo "heavy: $dir is not writable, running without the queue" >&2; exec "$@"; fi
+
+compiled() { # compiled cargo [+toolchain] run …: nothing to compile. The same build with a compiler that refuses: no step of it is heavy
+  [ "$(basename "$1")" = cargo ] || return 1
+  cargo="$1"; shift; tc=""; case "${1:-}" in +*) tc="$1"; shift ;; esac
+  case "${1:-}" in run|r) shift ;; *) return 1 ;; esac
+  n=$#; tool=""; lock=--locked   # never rewrite Cargo.lock here
+  while [ "$n" -gt 0 ]; do
+    a="$1"; shift; n=$((n - 1))
+    case "$a" in --) tool=1 ;; --locked|--frozen) [ -n "$tool" ] || lock="" ;; esac
+    [ -n "$tool" ] || set -- "$@" "$a"
+  done
+  # The timeout: another cargo may hold the build folder.
+  HEAVY_PROBE=1 RUSTC_WRAPPER="$self" CARGO_CACHE_RUSTC_INFO=0 CARGO_NET_OFFLINE=true \
+    timeout 20 "$cargo" ${tc:+"$tc"} build $lock "$@" </dev/null >/dev/null 2>&1
+}
+start="$(date +%s)"; self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+[ "$lane" != full ] || ! compiled "$@" || lane=light
+if [ "$lane" = light ]; then
+  [ -z "${AGENT_HUB_HEAVY_HELD:-}" ] || exec "$@"   # one light turn is enough
+  slots=$((slots * 2))
+fi
 mask="$(umask)"; umask 000   # lock files are shared by all containers
 
 take() { # a free slot on fd 9
@@ -36,7 +68,7 @@ ahead() {
   avg="$(tail -n 20 "$dir/$lane.times" 2>/dev/null | awk '{ s += $1 } END { if (NR) printf "%d", s / NR }')"
   printf '%s ahead' "$n"; [ -z "$avg" ] || printf ', about %s min' "$(((avg * n / slots + 59) / 60))"
 }
-start="$(date +%s)"; held=1
+held=1
 # First come, first served: whoever holds the gate is next, the others wait for the gate.
 exec 8>>"$dir/$lane.gate"
 if ! flock -n 8 || ! take; then
@@ -56,9 +88,33 @@ exec 8>&- 7>&-; [ -z "${me:-}" ] || rm -f "$me"
 : >> "$dir/$lane.times"; umask "$mask"
 ran="$(date +%s)"
 [ -z "$held" ] || [ "$ran" -lt $((start + 5)) ] || echo "heavy: waited $((ran - start))s, running" >&2
-AGENT_HUB_HEAVY_HELD=1 "$@" 9>&-
-rc=$?; secs=$(($(date +%s) - ran))
+held=1; [ "$lane" != light ] || held=light
+AGENT_HUB_HEAVY_HELD="$held" "$@" 9>&-
+rc=$?; secs=$(($(date +%s) - ran)); exec 9>&-   # the turn ends here, not after the log line
 [ "$secs" -lt 5 ] || echo "$secs" >> "$dir/$lane.times"   # a command that found nothing to do says nothing about the next
-what="$(basename "$1")"; case "${2:-}" in ''|*[!a-z0-9:_-]*) ;; *) what="$what $2" ;; esac
-{ printf '%s %s wait=%s run=%s exit=%s %s\n' "$(date '+%F %T')" "$lane" "$((ran - start))" "$secs" "$rc" "$what" >> "$log"; } 2>/dev/null
+
+# The command for the log. *** instead of what may hold a secret: values of variables, headers and options with such a
+# name, URLs, long random words, anything with blanks or unusual characters (scripts, bodies). Then the agents' own filter.
+words() {
+  printf '%s' "$(basename "$1")"; shift; hide=""
+  for a; do
+    if [ -n "$hide" ]; then hide=""; printf ' ***'; continue; fi
+    name="$(printf '%s' "${a%%=*}" | tr 'A-Z' 'a-z')"
+    case "$a" in
+      -H|-u|-e|-c) hide=1 ;;
+      -[Hue]?*) a="$(printf '%.2s' "$a")***" ;;
+      [A-Za-z_]*=*) a="${a%%=*}=***" ;;
+      -*) case "$name" in *token*|*secret*|*pass*|*key*|*auth*|*cred*|*header*|*user*|*url*|*dsn*|*env*|*build-arg*|*cookie*)
+            case "$a" in *=*) a="${a%%=*}=***" ;; *) hide=1 ;; esac ;; esac ;;
+    esac
+    case "${a%'***'}" in *[!A-Za-z0-9._/:,+@%=-]*|*://*|*@*:*|*:*@*) a='***' ;; esac
+    ! printf '%s\n' "$a" | tr '/=:,.-' '\n\n\n\n\n\n' | grep -E '^[A-Za-z0-9_+]{20,}$' | grep '[0-9]' | grep -q '[A-Z]' || a='***'
+    ! printf '%s\n' "$a" | grep -qE '(^|[^A-Za-z0-9])([0-9a-f]{32,}|(sk|gh[a-z]|github_pat|xox[a-z])[-_][A-Za-z0-9_-]{8,})' || a='***'
+    printf ' %s' "$a"
+  done
+}
+filter="${HEAVY_FILTER:-/usr/local/lib/agent-hub/hooks/secrets}"
+what="$(words "$@" 2>/dev/null | cut -c1-400)"
+if [ -x "$filter" ]; then what="$(printf '%s\n' "$what" | "$filter" stream 2>/dev/null)" || what="$(basename "$1") ***"; fi
+{ printf '%s %s wait=%s run=%s exit=%s task=%s %s\n' "$(date '+%F %T')" "$lane" "$((ran - start))" "$secs" "$rc" "${AGENT_HUB_TASK_ID:--}" "$what" >> "$log"; } 2>/dev/null
 exit "$rc"
