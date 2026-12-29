@@ -13,12 +13,12 @@
 | `proj task <name> [--repo <folder>] [--worktree] [--from <task\|branch>] [--model <model>] [--account <alias>] [--merge \| --codex] <지시…\|->` | 체크아웃에 기본 브랜치(`--from`이면 그 작업의 브랜치)에서 새 브랜치 `agent/<id>`를 만들고 `claude -p` 백그라운드 실행. `--worktree`는 `.worktrees/<id>`에서 실행(병렬용). 워크스페이스는 `--repo`로 저장소를 고르고, 없으면 루트에서 실행. 그 폴더(또는 프로젝트 폴더)가 없으면 컨테이너를 띄우기 전에 폴더 이름과 남은 저장소 목록으로 거부. `proj status <task>`는 없어진 작업 폴더에 `(gone)` 표시. `-`는 표준입력에서 지시를 읽음. `--merge`는 사용자가 병합을 요청한 작업(PR 병합, 원격 없는 저장소는 기본 브랜치로 로컬 `git merge` 허용). `--codex`는 Claude 대신 Codex가 작업(아래 "Codex 작업"). `--model`은 이 작업과 그 `reply`에만 쓰는 Claude 모델(`opus`·`sonnet`·`haiku` alias 또는 전체 이름, `meta`의 `MODEL`), 없으면 `proj model` 값. `--codex`와 같이 못 씀. 이름은 검증하지 않음. `--account`는 이 작업과 그 `reply`에만 쓰는 Claude 계정(`meta`의 `TASK_ACCOUNT`), 없으면 프로젝트 계정. `--codex`와 같이 못 씀 ([accounts.md](accounts.md) "작업별 계정") |
 | `proj reply <task> [--account <alias>] <지시…\|->` | 같은 세션을 이어서 실행 (`--resume`). `--account`는 이번부터 그 작업의 계정을 바꿈(한도에 걸린 작업을 다른 계정으로 이어 가기). 체크아웃이 다른 브랜치로 옮겨 갔으면 변경이 없을 때 작업 브랜치로 다시 전환. 세션 파일이나 작업 폴더가 없으면 실행하지 않고 `--from`을 안내 |
 | `proj wait <task> [초]` | 작업이 끝날 때까지 기다렸다가 `status` 출력 (기본 1800초, 넘으면 종료 코드 3). 메인 에이전트는 이것으로 기다림 |
-| `proj status [task\|name]` | 첫 줄에 전체 실행 중 작업 수와 한도(`tasks running 1/4 (MAX_TASKS)`), 이어서 작업 목록(작업마다 마지막 실행의 계정, 삭제된 프로젝트 제외) 또는 한 작업의 상태·계정(`account`, 마지막 실행)·모델(`model`, 마지막 실행에서 Claude가 보고한 실제 모델)·비용·결과 보고. 끝난 작업의 `transcript.md`가 없거나 종료보다 오래됐으면 이때 다시 만듦 |
+| `proj status [task\|name]` | 첫 줄에 전체 실행 중 작업 수와 한도(`tasks running 1/4 (MAX_TASKS)`), 이어서 작업 목록(작업마다 마지막 실행의 계정과 context 크기, 삭제된 프로젝트 제외) 또는 한 작업의 상태·계정(`account`, 마지막 실행)·모델(`model`, 마지막 실행에서 Claude가 보고한 실제 모델)·context·비용·결과 보고. context는 메인 에이전트의 마지막 답변 때 입력 토큰(`input` + `cache_read` + `cache_creation`, `184k`처럼 표시). `reply`로 이어 갈지 `--from`으로 새로 시작할지 정하는 데 씀. Codex 작업은 `-` |
 | `proj logs <task> [-f]` | 에이전트(Claude 또는 Codex)의 메시지와 도구 호출 요약 (`-f` 실시간, 작업이 끝나면 멈춤) |
 | `proj diff <task>` | 커밋 안 된 변경, base 이후 작업 브랜치 커밋, diffstat, VS Code로 여는 경로 |
-| `proj transcript <task>` | 대화 기록 `transcript.md`를 지금 다시 만듦 (진행 중이면 그 시점까지). 아래 "대화 기록" |
+| `proj transcript <task>` | 대화 기록 `transcript.md`를 만들고 경로를 출력 (진행 중이면 그 시점까지). 다른 명령은 만들지 않음. 아래 "대화 기록" |
 | `proj close <task>` | 체크아웃 작업: 아무것도 지우지 않음. 작업 브랜치에 있고 변경이 없으면 기본 브랜치로 돌아감. worktree 작업: worktree 삭제(브랜치 유지), 커밋 안 된 변경이 있으면 거부 |
-| `proj clean [name] [--dry-run]` | merge된 worktree를 지금 모두 정리하고 남긴 것은 이유를 출력. `--dry-run`은 목록만. 평소에는 자동 (아래 "worktree 정리") |
+| `proj clean [name] [--dry-run]` | merge된 worktree를 지금 모두 정리하고 남긴 것은 이유를 출력. 끝난 지 `LOG_DAYS`일 넘은 작업의 로그 압축·세션 삭제, 큰 `heavy.log` 교체도 함. `--dry-run`은 목록만. 평소에는 자동 (아래 "worktree 정리", "로그 정리") |
 | `proj ask <name> codex [--repo <folder>] [--image <file.png> [--ref <path>]…] [--timeout 초] <지시…\|->` | 질문마다 일회용 컨테이너에서 `ask-codex`를 한 번 실행하고 답을 출력. 프로젝트 폴더와 `/refs`만 읽기 전용으로 보이고 토큰·Docker 접근은 없음(작업 아님, `MAX_TASKS`·Claude 한도와 무관). `--image`는 프로젝트 컨테이너에서 GPT 이미지를 만들어 ask 폴더에 저장(컨테이너에서 `/var/agent-hub/tasks/asks/<id>/`). Codex의 도구 호출은 guard 훅을 거침. 기록 `tasks/<name>/asks/<id>/`, `~/.agent-hub/ask.log` |
 | `proj ask codex --dir <folder> [--timeout 초] <지시…\|->` | 프로젝트로 등록하지 않은 폴더를 같은 방식으로 탐색. `DEFAULT_ACCOUNT`에 연결된 Codex 계정을 씀. `WORKSPACE_ROOT`나 `ASK_DIRS` 안의 폴더만 되고, 홈 전체·홈의 숨김 폴더·`~/.agent-hub`는 거부. 기록 `tasks/_/asks/<id>/` |
 
@@ -70,7 +70,7 @@
 |---|---|
 | `proj build` | 이미지 `agent-hub:base`, `web`, `rust`, `rust-web`, `dockerproxy` 빌드 (Claude Code 업데이트도 이것으로: npm의 최신 버전 번호를 build arg로 넘겨 캐시된 옛 버전을 쓰지 않음. 반영은 `proj up <name>`). 코드에 맞지 않는 이미지를 쓰는 프로젝트는 `proj image` 명령을 안내 (아래 "이미지"). 이미지에 `agent-hub.image-rev`(빌드한 `image/` 폴더의 git tree) 라벨을 붙임 → 작업 시작과 `proj plugin <name> ls`가 컨테이너 이미지가 이 checkout보다 오래됐으면 경고(`git pull` 뒤 `image/`가 바뀌었으면 `proj build` 후 `proj up <name>`) |
 | `proj hub init` / `login` / `run` / `install` / `uninstall` / `status` | 메인 에이전트 관리 (아래 "메인 에이전트") |
-| `proj idle [시간]` / `idle install [시간]` / `idle uninstall` | 작업·셸·활동이 없는 지 N시간(기본 3) 지난 컨테이너 중지. 에이전트가 띄운 컨테이너(DB 등)는 활동으로 보지 않고 함께 멈춤. `install`은 30분마다 실행하도록 launchd 등록. 멈춘 컨테이너는 다음 작업이나 `proj up`에서 다시 켜짐. merge된 worktree 정리도 함께 함 |
+| `proj idle [시간]` / `idle install [시간]` / `idle uninstall` | 작업·셸·활동이 없는 지 N시간(기본 3) 지난 컨테이너 중지. 에이전트가 띄운 컨테이너(DB 등)는 활동으로 보지 않고 함께 멈춤. `install`은 30분마다 실행하도록 launchd 등록. 멈춘 컨테이너는 다음 작업이나 `proj up`에서 다시 켜짐. merge된 worktree와 오래된 로그 정리도 함께 함 |
 
 ## Codex 작업
 
@@ -122,6 +122,18 @@
 | 사라지는 것 | 폴더와 그 안의 git이 무시하는 파일(`target/`, `node_modules`, 폴더에 따로 둔 `.env`). 브랜치와 작업 기록은 남음 |
 | 되돌리기 | 지운 작업에 `proj reply`를 하면 브랜치에서 폴더를 다시 만들어 이어 감 |
 
+### 로그 정리
+
+`proj idle`이 worktree 정리와 같이 6시간마다 한다. `proj rm`으로 뺀 프로젝트의 남은 작업 기록도 대상.
+
+| 항목 | 내용 |
+|---|---|
+| 작업 로그 | 끝난 지 `LOG_DAYS`일(기본 30, `0`이면 끔) 넘은 작업의 `log.jsonl`을 `log.jsonl.gz`로 압축. `status`·`logs`·`transcript`는 그대로 읽음 |
+| 세션 파일 | 같은 작업의 `sessions/<name>/<cwd>/<session_id>.jsonl`과 `<session_id>/`를 삭제. 여러 작업이 함께 쓰는 `<cwd>` 폴더와 프로젝트 메모리는 남김. **되돌릴 수 없음** |
+| 그 뒤 | `proj reply`는 안 됨(`--from`으로 새로 시작. Codex 작업은 됨). `proj transcript`는 전에 만든 것이 있으면 그것을, 없으면 로그의 단계 목록을 씀 |
+| `heavy.log` | 5 MB를 넘으면 `heavy.log.1`로 바꿈(이전 것 하나만 남김) |
+| 대기 시간 예상 파일(`<차례>.times`) | `heavy`가 200줄을 넘으면 마지막 20줄만 남김 |
+| 대상 아님 | 종료 기록이 없는 작업(`running`, `lost`) |
 
 ## 메인 에이전트 (hub)
 
@@ -241,7 +253,7 @@ Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Code
 | 동작 | `cargo`·`pnpm`은 PATH 앞의 shim이 자동으로 줄 세움. 그 밖(이미지 빌드, 다른 컨테이너 안의 테스트)은 에이전트가 `heavy <명령>`. 기다릴 때 앞의 수와 예상 시간(최근 20번 평균)을 출력하고, 차례가 오면 바로 실행 |
 | 안전장치 | 45분을 기다리면 그냥 실행. 명령이 죽으면 차례를 돌려줌. 큐를 쓸 수 없으면 그냥 실행 |
 | 동시 실행 수 | `HEAVY_SLOTS`(기본 2, 차례마다. `0`이면 끔). 다음 작업 실행부터 적용. `heavy.log`에 종료 코드 137이 보이면 메모리가 모자란 것이니 `1`로 낮춤 |
-| 기록 | `~/.agent-hub/tasks/<name>/heavy.log`: 시각, 차례, 대기 초(`wait`), 실행 초(`run`), 종료 코드(137이면 메모리 부족일 수 있음), 작업 id(`task`, 작업 밖이면 `-`), 명령 전체. 비밀값일 수 있는 인자(변수·헤더·토큰 같은 이름의 옵션 값, URL, 긴 무작위 문자열, 공백이 든 인자)는 `***` |
+| 기록 | `~/.agent-hub/tasks/<name>/heavy.log`: 시각, 차례, 대기 초(`wait`), 실행 초(`run`), 종료 코드(137이면 메모리 부족일 수 있음), 작업 id(`task`, 작업 밖이면 `-`), 명령 전체. 비밀값일 수 있는 인자(변수·헤더·토큰 같은 이름의 옵션 값, URL, 긴 무작위 문자열, 공백이 든 인자)는 `***`. 5 MB를 넘으면 `heavy.log.1`로 바뀜 |
 
 - 기간별 비교(대기·실행 시간, 메모리 부족으로 꺼진 수). 날짜 둘은 시작과 끝, 끝 날짜 포함:
 
@@ -315,12 +327,12 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | `secrets redact` (PostToolUse, 모든 도구) | 도구 출력의 비밀값을 모델이 보기 전에 `[REDACTED]`로 바꿈. 바꿀 것이 없으면 아무것도 반환하지 않음 |
 | `pr-check` (dev) 동작 조건 | 지시문에 issue(`#N`, `owner/repo#N`, issue URL)가 있는 작업만. `proj`가 `prompts.log`에서 찾아 `AGENT_HUB_TASK_ISSUES`로 넘기고, 훅이 `gh`로 확인해 PR 번호는 뺀다. `PR #N`이라고 쓴 번호는 처음부터 세지 않고, merge 작업의 `#N`은 앞에 `issue`·`이슈`가 있을 때만 issue로 본다. issue 없는 작업과 `proj shell`에서는 PR을 막지 않고 종료도 붙잡지 않음 |
 | `pr-check pre` (PreToolUse) | `gh pr create` 본문에 `Closes\|Fixes\|Resolves\|Refs [owner/repo]#N` 또는 `No issue: <이유>` 줄이 없으면 거부. 본문은 `--body`, `--body-file`/`-F`, heredoc, 같은 명령에서 만든 파일·변수에서 읽음. 읽을 수 없으면(`--fill`, `--web` 등) 거부하고 `--body-file`을 요구. release PR(`develop` → `deploy`)은 통과. `gh pr merge`는 PR이 conflict marker를 추가하면 거부(issue 없는 작업도) |
-| `pr-check stop` (Stop) | 받은 issue가 작업 시작 뒤로 한 번도 갱신되지 않았으면 종료를 한 번 막고 체크박스·남은 일을 적게 함 |
+| `pr-check stop` (Stop) | 작업이 추적 파일을 바꿨는데(시작 커밋 `AGENT_HUB_TASK_SHA`와 비교, 커밋 전후 모두) 받은 issue가 이번 실행 뒤로 한 번도 갱신되지 않았으면 종료를 한 번 막고 체크박스·남은 일을 적게 함. 브랜치 없는 작업(워크스페이스 루트)은 비교할 수 없어 바꾼 것으로 봄. merge 작업은 막지 않음 |
 | `pr-check post` (PostToolUse) | PR이 issue를 링크한 경우. PR 생성 뒤: 연결된 issue에 안 끝난 체크박스가 있으면 알림. `gh pr merge` 뒤: 아직 열린 `Closes` issue(다른 저장소 포함), 체크박스가 남은 채 닫힌 issue, 상위 epic 목록 갱신을 알림. 막지 않고, issue 번호와 개수만 보여 줌. `gh`·네트워크·`jq` 실패는 조용히 통과. 토큰이 못 보는 저장소의 issue는 알리지 못함 |
-| `worklog` (Stop) | 최근 1시간 안에 바뀐 파일이 있는데 `log/YYYY-MM.md`가 그 뒤에 안 바뀌었으면 한 번 막고 표에 한 행을 요청 (아래 "작업 기록") |
-| `worklog recent` (SessionStart) | 가장 최근 `log/YYYY-MM.md`의 마지막 5행을 맥락으로 넣음 |
+| `worklog` (Stop) | 추적 파일이 시작 커밋과 다른데(`log/YYYY-MM.md` 제외) 작업 브랜치가 적힌 행이 없으면 한 번 막고 표에 한 행을 요청 (아래 "작업 기록"). 막지 않는 것: merge 작업, 브랜치 없는 작업(워크스페이스 루트), `proj shell`, `marketing`(행에 브랜치 열이 없음) |
+| `worklog recent` (SessionStart) | 표 머리글, 행 형식, 작업과 함께 커밋하라는 안내와 가장 최근 `log/YYYY-MM.md`의 마지막 5행을 맥락으로 넣음. 기록이 없어도 안내는 넣음 |
 | `rust-check edit` (PostToolUse, dev) | Edit·Write·MultiEdit로 `.rs`에 쓴 새 텍스트에서 SQL 상태 문자열(`status = 'PENDING'`, `IN ('PAID', …)` 등)을 찾으면 바로 알림(enum + 바인딩 파라미터로). 기존 코드는 보지 않음 |
-| `rust-check stop` (Stop, dev) | 브랜치가 기본 브랜치보다 `.rs`를 바꿨으면(커밋 전후 모두, 파일 시각이 아니라 git 비교) `cargo fmt --check`와 바뀐 crate만 `cargo clippy -p <crate> --all-targets -- -D warnings`. 통과한 코드는 다시 검사하지 않음(`.git/agent-hub-rust-check`). 바뀐 crate를 쓰는 다른 crate와 테스트는 PR 전 전체 verify(harness `github-pr`)가 봄. 실패하면 한 번 막고 고치게 함(변경 전부터 있던 실패는 보고만). `Cargo.toml` 없는 저장소·git이 아닌 폴더·cargo 없는 이미지는 통과, 워크스페이스 루트면 한 단계 아래 저장소. `.sqlx`가 있고 `DATABASE_URL`이 없으면 `SQLX_OFFLINE=true`. 제한 시간 1800초(차례 대기 포함) |
+| `rust-check stop` (Stop, dev) | 브랜치가 기본 브랜치보다 `.rs`를 바꿨으면(커밋 전후 모두, 파일 시각이 아니라 git 비교) `cargo fmt --check`와 바뀐 crate만 `cargo clippy -p <crate> --all-targets -- -D warnings`. 통과한 코드는 다시 검사하지 않음(`.git/agent-hub-rust-check`). 바뀐 crate를 쓰는 다른 crate와 테스트는 PR 전 전체 verify(harness `github-pr`)가 봄. 실패하면 한 번 막고 고치게 함(변경 전부터 있던 실패는 보고만). `Cargo.toml` 없는 저장소·git이 아닌 폴더·cargo 없는 이미지는 통과, 워크스페이스 루트면 한 단계 아래 저장소. `.sqlx`가 있고 `DATABASE_URL`이 없으면 `SQLX_OFFLINE=true`. 제한 시간 1800초(차례 대기 포함). merge 작업은 통째로 건너뜀 |
 
 - 작업은 `bypassPermissions`로 돌므로 allow·ask 규칙은 효과가 없다. 막는 것은 deny와 훅뿐.
 - 훅은 문자열 검사라 셸로 우회할 수 있다. 병합을 확실히 막으려면 GitHub 저장소에서 main 브랜치 보호를 켠다. 폴더 경계(②)도 파일 도구만 막는다.
@@ -355,7 +367,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 
 ### 작업 기록 (`log/YYYY-MM.md`)
 
-도구 사용 내역이 아니라 사람이 읽는 작업 내역. 에이전트가 Markdown 표에 한 행씩 쓰고, 파일이 없으면 머리글부터 만든다. 작업내용은 한국어 한 줄.
+도구 사용 내역이 아니라 사람이 읽는 작업 내역. 에이전트가 작업마다 Markdown 표에 한 행을 쓰고(형식은 세션 시작 때 받음), 파일이 없으면 머리글부터 만든다. 작업내용은 한국어 한 줄.
 
 | 프로필 | 열 |
 |---|---|
@@ -390,6 +402,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | `IDLE_HOURS` | `3` (`proj idle` 기본값) | 〃 |
 | `ASK_DIRS` | 없음 (`proj ask codex --dir`가 `WORKSPACE_ROOT` 말고도 읽을 수 있는 폴더. 여러 개는 `:`로 구분) | 〃 |
 | `CLEAN_HOURS` | `24` (이 시간 동안 쓰지 않은 merge된 worktree를 `proj idle`이 정리. `0`이면 자동 정리 끔) | 〃 |
+| `LOG_DAYS` | `30` (끝난 지 이만큼 지난 작업의 로그를 압축하고 세션 파일을 삭제. `0`이면 끔. "로그 정리") | 〃 |
 | `BROWSER_DAYS` | `30` (이 기간 쓰지 않은 Playwright 브라우저를 `proj idle`이 정리. `0`이면 끔) | 〃 |
 | `USAGE_STALE` | `1800` (작업 시작 시 사용량 값이 이보다 오래됐으면 먼저 짧은 요청으로 갱신, 초) | 〃 |
 | `RELAY_URL`, `RELAY_AUTH_FILE` | 없음 (Relay 주소, 인증 헤더 파일 경로. "Relay 문서") | `~/.agent-hub/config` |
@@ -401,14 +414,14 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 
 헬퍼 호출(`proj ask`): `~/.agent-hub/tasks/<name>/asks/<id>/` — `prompt.txt`, `answer.md`, 이미지. 한 줄 로그 `~/.agent-hub/ask.log`.
 
-작업 기록: `~/.agent-hub/tasks/<name>/<id>/` — `prompt.txt`, `prompts.log`(지시 이력), `log.jsonl`, `stderr.log`, `meta`, `pid`, `exit`, `transcript.md`.
+작업 기록: `~/.agent-hub/tasks/<name>/<id>/` — `prompt.txt`, `prompts.log`(지시 이력), `log.jsonl`(오래되면 `log.jsonl.gz`), `stderr.log`, `meta`, `pid`, `exit`, `transcript.md`(만들었을 때만).
 
 ## 대화 기록 (transcript.md)
 
 | 항목 | 내용 |
 |---|---|
 | 원본 | Claude Code 세션 파일. 컨테이너의 `/home/node/.claude/projects`를 호스트 `~/.agent-hub/sessions/<name>/`에 바인드 마운트 (`<cwd 인코딩>/<session_id>.jsonl`, 서브에이전트는 같은 세션 ID로 기록된 파일). 나머지 Claude 설정은 볼륨 그대로 |
-| 만드는 때 | 작업이 끝난 뒤 `proj status`·`proj wait`가 볼 때(없거나 종료보다 오래됐으면), 또는 `proj transcript <task>` |
+| 만드는 때 | `proj transcript <task>`를 실행할 때만. 세션 파일이 정리된 작업은 "로그 정리" |
 | 내용 | 메시지마다 로컬 일시 · 화자(`user` 지시, `agent` 메인, `subagent <종류> (<설명>)`, `tool` 짧은 결과), 텍스트, 도구 호출 한 줄 요약(`→ Bash: …`). 시간순 |
 | 빼는 것 | thinking, API 요청 기록, 3줄·300자를 넘는 도구 결과(환경변수 출력 등). `sk-ant-`·`ghp_`·`github_pat_` 등 토큰과 `*TOKEN=`·`*SECRET=`·`*PASSWORD=`·`*API_KEY=` 값, 그 프로젝트의 비밀값("비밀값 가리기")은 `[REDACTED]` |
 | `proj reply` | 그 작업의 모든 실행(세션 ID)을 모아 다시 만들므로 이어진 대화가 같은 파일에 뒤에 붙음 |

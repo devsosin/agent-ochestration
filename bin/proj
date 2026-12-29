@@ -18,6 +18,7 @@ BROWSERS_VOLUME=agent-hub-browsers        # Playwright browsers the repos downlo
 IDLE_HOURS="${IDLE_HOURS:-3}"
 ASK_DIRS="${ASK_DIRS:-}"                 # folders outside WORKSPACE_ROOT that proj ask codex --dir may read, a:b
 CLEAN_HOURS="${CLEAN_HOURS:-24}"         # proj idle removes merged worktrees unused for this long; 0 = never
+LOG_DAYS="${LOG_DAYS:-30}"               # proj idle compresses logs and deletes sessions of tasks ended this long ago; 0 = never
 BROWSER_DAYS="${BROWSER_DAYS:-30}"       # proj idle removes Playwright browsers unused for this long; 0 = never
 USAGE_MAX="${USAGE_MAX:-0.95}"
 USAGE_STALE="${USAGE_STALE:-1800}"

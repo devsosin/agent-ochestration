@@ -41,17 +41,17 @@ Runtime state lives outside the repo (never commit it):
 
 | Path (host) | Contents |
 |---|---|
-| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `DEFAULT_ACCOUNT`, `MAX_TASKS`, `HEAVY_SLOTS`, `ASK_DIRS`, `CLEAN_HOURS`, `BROWSER_DAYS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
+| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `DEFAULT_ACCOUNT`, `MAX_TASKS`, `HEAVY_SLOTS`, `ASK_DIRS`, `CLEAN_HOURS`, `LOG_DAYS`, `BROWSER_DAYS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
 | `~/.agent-hub/accounts/<alias>/` | `claude.token`, `gh.token`, `git.env` — secrets, mode 700/600; `helpers` — the Codex helper account it uses (`codex=<name>`, `proj helper use`) |
 | `~/.agent-hub/helpers/codex/<name>/` | helper accounts: one ChatGPT OAuth login each (`proj helper login`), listed apart from Claude accounts, mounted writable at `~/.codex` in projects whose Claude account links it (shared by mounting, never copied); `helpers/none/<project>/` for projects without one |
 | `~/.agent-hub/projects/<name>.env` | compose variables for one project |
 | `~/.agent-hub/projects/<name>.managed-settings.json` | that project's plugins (`env.AGENT_HUB_PLUGINS`, remote sources in `enabledPlugins`) + `env` (`proj plugin`) + profile rules (`proj profile`), mounted read-only at `/etc/claude-code/managed-settings.json` |
 | `~/.agent-hub/plugins/<marketplace>/` | plugin marketplace clones (`proj plugin source add`), mounted read-only at `/opt/plugins` |
 | `~/.agent-hub/tasks/<name>/asks/<id>/`, `ask.log` | `proj ask` calls (`tasks/_/asks/` for `--dir`): `prompt.txt`, `answer.md`, generated images (container: `/var/agent-hub/tasks/asks/<id>/`) |
-| `~/.agent-hub/tasks/<name>/<id>/` | `prompt.txt`, `log.jsonl`, `meta`, `pid`, `exit` (mounted at `/var/agent-hub/tasks` in that project's container), `transcript.md` (built on the host, `proj transcript`); `--codex` tasks: `AGENT=codex` in `meta`, Codex JSON events in `log.jsonl`, `codex-prompt.txt`, `result.md` |
-| `~/.agent-hub/sessions/<name>/` | Claude Code session files of that project's container (bind mount of `/home/node/.claude/projects`), source of `transcript.md` |
+| `~/.agent-hub/tasks/<name>/<id>/` | `prompt.txt`, `log.jsonl`, `meta`, `pid`, `exit` (mounted at `/var/agent-hub/tasks` in that project's container), `transcript.md` (built on the host, only by `proj transcript`); `LOG_DAYS` after the end `log.jsonl.gz` (read logs with `task_log`); `--codex` tasks: `AGENT=codex` in `meta`, Codex JSON events in `log.jsonl`, `codex-prompt.txt`, `result.md` |
+| `~/.agent-hub/sessions/<name>/` | Claude Code session files of that project's container (bind mount of `/home/node/.claude/projects`), source of `transcript.md`; a task's files go when its log is archived (`LOG_DAYS`) |
 | `~/.agent-hub/usage/<alias>.jsonl`, `usage/helpers/<tool>.<name>.jsonl` | latest Claude rate-limit probe per Claude account; Codex plan limits per helper account (`proj usage --refresh`, `image/agent-usage`) |
-| `~/.agent-hub/idle.log`, `clean.stamp`, `browsers.stamp` | `proj idle` runs from launchd (`com.agent-hub.idle`); last automatic cleanup of worktrees and of unused Playwright browsers |
+| `~/.agent-hub/idle.log`, `clean.stamp`, `browsers.stamp` | `proj idle` runs from launchd (`com.agent-hub.idle`); last automatic cleanup of worktrees and logs, and of unused Playwright browsers |
 | `~/.agent-hub/hub-settings.json` | `hub/settings.json` with paths rewritten for `WORKSPACE_ROOT`/`AGENT_HUB_HOME` (`proj hub run`) |
 | `~/.agent-hub/hub/` | hub working dir (`CLAUDE.md` symlink, `hub.log`); launchd: `~/Library/LaunchAgents/com.agent-hub.hub.plist` |
 | `~/.agent-hub/hub/projects/<name>/HUB.md` | what the hub needs to direct that project today (current state, what the user stressed, needed facts; no history), written by the hub (not in the checkout: an uncommitted file there blocks `proj task`); `hub/.notes-state/` holds which chat has seen which version, `hub/.relay-cache/` the last copies of Relay documents named by `relay:` lines |

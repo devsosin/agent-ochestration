@@ -12,12 +12,14 @@
 #?       --codex                  Codex does the task, on the project's Codex account (not with --merge, --model, --account)
 #?   proj reply <task> [--account <alias>] <prompt...|->   continue the task's session (from now on with that account)
 #?   proj wait <task> [secs]                     wait until it ends (default 1800 s), then show its status
-#?   proj status [task|name]                     running count and task list with accounts, or one task's state, model, cost, result
+#?   proj status [task|name]                     running count and task list with accounts and context size, or one task's
+#?                                               state, model, context, cost, result
 #?   proj logs <task> [-f]                       messages and tool calls
-#?   proj transcript <task>                      rebuild transcript.md (status and wait do it when a task has ended)
+#?   proj transcript <task>                      write the conversation to transcript.md and print its path
 
 # Task dir: $HUB/tasks/<project>/<id>/ — meta (KEY=value), prompt.txt, prompts.log, log.jsonl,
-# stderr.log, pid (pid inside the container), exit (written when claude ends), transcript.md (built on the host).
+# stderr.log, pid (pid inside the container), exit (written when claude ends), transcript.md (built on the host by
+# proj transcript). LOG_DAYS after the end log.jsonl becomes log.jsonl.gz (archive_task): read it with task_log.
 
 task_dir() { # task_dir <id> -> path, searching all projects
   local d
@@ -27,9 +29,16 @@ task_dir() { # task_dir <id> -> path, searching all projects
 
 meta() { sed -n "s/^$2=//p" "$1/meta" | tail -1; }
 
+archived() { [ -f "$1/log.jsonl.gz" ] && [ ! -f "$1/log.jsonl" ]; }
+
+task_log() { # task_log <task dir>: its log.jsonl, also when archived; fails when there is none
+  if archived "$1"; then gzip -dc "$1/log.jsonl.gz" 2>/dev/null; else [ -s "$1/log.jsonl" ] && cat "$1/log.jsonl"; fi
+}
+
 task_state() { # done | failed | running | lost
-  local d="$1" project
+  local d="$1" project noted
   if [ -f "$d/exit" ]; then
+    if archived "$d"; then noted="$(meta "$d" STATE)"; [ -z "$noted" ] || { echo "$noted"; return; }; fi   # by archive_task
     [ "$(cat "$d/exit")" = 0 ] && [ "$(result_field "$d" is_error)" != true ] && echo done || echo failed
     return
   fi
@@ -63,28 +72,43 @@ running_tasks() { # running_tasks [project] -> task dirs; one docker exec per pr
 }
 
 result_field() { # last result event's field from log.jsonl
-  [ -s "$1/log.jsonl" ] || return 0
   # grep first: it drops nearly the whole log, which jq is slow to parse; jq then picks the real result events.
-  LC_ALL=C grep -F '"result"' "$1/log.jsonl" 2>/dev/null \
+  task_log "$1" | LC_ALL=C grep -F '"result"' 2>/dev/null \
     | jq -rs --arg k "$2" '[.[] | select(.type == "result")] | last | .[$k] // empty' 2>/dev/null || true
 }
 
 session_id() { # Claude's session id, or the Codex thread id of a --codex task
-  [ -s "$1/log.jsonl" ] || return 0
-  jq -r 'if .type == "system" and .subtype == "init" then .session_id elif .type == "thread.started" then .thread_id else empty end' \
-    "$1/log.jsonl" 2>/dev/null | tail -1
+  { task_log "$1" || true; } \
+    | jq -r 'if .type == "system" and .subtype == "init" then .session_id elif .type == "thread.started" then .thread_id else empty end' 2>/dev/null | tail -1
 }
 
 task_model() { # the model Claude reported for the last run (an alias resolved by the container's CLI)
-  [ -s "$1/log.jsonl" ] || return 0
-  jq -r 'select(.type == "system" and .subtype == "init") | .model // empty' "$1/log.jsonl" 2>/dev/null | tail -1
+  { task_log "$1" || true; } | jq -r 'select(.type == "system" and .subtype == "init") | .model // empty' 2>/dev/null | tail -1
+}
+
+CONTEXT_JQ='[inputs | select(contains("\"usage\"")) | fromjson? | objects
+    | select(.type == "assistant" and .parent_tool_use_id == null) | .message.usage | objects
+    | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0) | select(. > 0)]
+  | last // empty | "\(. / 1000 | round)k"'
+task_context() { # tokens in the main agent's context at its last answer, as "184k"; "-" when unknown (Codex, nothing logged yet)
+  local log="$1/log.jsonl" n size c=""
+  if archived "$1"; then c="$(meta "$1" CONTEXT)"; echo "${c:--}"; return; fi
+  # From the end of the log: the last answer is nearly always there, and proj status asks for every task.
+  if [ -s "$log" ]; then
+    size=$(($(wc -c < "$log")))   # BSD wc pads with blanks
+    for n in 262144 8388608 "$size"; do
+      c="$(tail -c "$n" "$log" | jq -Rnr "$CONTEXT_JQ" 2>/dev/null || true)"
+      [ -z "$c" ] && [ "$n" -lt "$size" ] || break
+    done
+  fi
+  echo "${c:--}"
 }
 
 task_result() { # the final answer: Claude's result event, or the last Codex message (result.md)
   if [ "$(meta "$1" AGENT)" = codex ]; then [ ! -f "$1/result.md" ] || cat "$1/result.md"; return; fi
   # A Stop hook (work log, issue, Rust check) makes the agent go on, and its last words are then about that only:
   # show what it had reported at each of those stops of the last run, too.
-  LC_ALL=C grep -E '"subtype":"init"|"type":"text"' "$1/log.jsonl" 2>/dev/null | jq -nr '
+  task_log "$1" | LC_ALL=C grep -E '"subtype":"init"|"type":"text"' 2>/dev/null | jq -nr '
     reduce (inputs | select(.parent_tool_use_id == null)) as $e ({};
       ([$e.message.content[]? | select(.type == "text") | .text] | join("\n\n")) as $t
       | if $e.subtype == "init" then {}
@@ -144,6 +168,13 @@ task_issues() { # task_issues <task dir>
     | sed -E 's/^[^A-Za-z0-9#]//' | awk '!seen[$0]++' | head -5 | tr '\n' ' ' | sed 's/ $//' || true
 }
 
+start_sha() { # start_sha <task dir>: the commit its branch started from, for the Stop hooks; empty without a branch
+  local s b w; s="$(meta "$1" SHA)"; b="$(meta "$1" BRANCH)"; w="$(meta "$1" WORKDIR)"
+  # A task from before SHA was recorded: where its branch left the base branch.
+  [ -n "$s" ] || [ -z "$b" ] || s="$(git -C "$w" merge-base "$(meta "$1" BASE)" "$b" 2>/dev/null || true)"
+  echo "$s"
+}
+
 launch() { # launch <task dir> [session id to resume]
   local d="$1" resume="${2:-}" id project workdir sys model merge acct prev own=""
   id="$(basename "$d")"; project="$(meta "$d" PROJECT)"; workdir="$(meta "$d" WORKDIR)"
@@ -186,7 +217,7 @@ launch() { # launch <task dir> [session id to resume]
     own=1; CLAUDE_CODE_OAUTH_TOKEN="$(cat "$(account_dir "$acct")/claude.token")"; export CLAUDE_CODE_OAUTH_TOKEN
   fi
   # Detached inside the container so the run outlives this shell; the sh pid marks it running.
-  docker exec -d ${own:+-e CLAUDE_CODE_OAUTH_TOKEN -e "AGENT_HUB_TASK_ACCOUNT=$acct"} ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" -e AGENT_HUB_TASK_ID="$id" -e RELAY_SPACE="$(relay_space "$project")" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
+  docker exec -d ${own:+-e CLAUDE_CODE_OAUTH_TOKEN -e "AGENT_HUB_TASK_ACCOUNT=$acct"} ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" -e AGENT_HUB_TASK_SHA="$(start_sha "$d")" -e AGENT_HUB_TASK_BRANCH="$(meta "$d" BRANCH)" -e AGENT_HUB_TASK_ID="$id" -e RELAY_SPACE="$(relay_space "$project")" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
     t="$1"; w="$2"; s="$3"; shift 3
     echo $$ > "$t/pid"
     cd "$w" || { echo 127 > "$t/exit"; exit 0; }
@@ -343,8 +374,8 @@ cmd_task() {
   task_workdir "$dir" "$id" "$wt" "$from"
   printf '%s\n' "$prompt" > "$d/prompt.txt"
   printf '## %s\n%s\n\n' "$(date '+%F %T')" "$prompt" > "$d/prompts.log"
-  printf 'PROJECT=%s\nWORKDIR=%s\nBRANCH=%s\nBASE=%s\nCREATED=%s\n' \
-    "$name" "$WORKDIR" "$BRANCH" "$BASE" "$(date '+%F %T')" > "$d/meta"
+  printf 'PROJECT=%s\nWORKDIR=%s\nBRANCH=%s\nBASE=%s\nSHA=%s\nCREATED=%s\n' "$name" "$WORKDIR" "$BRANCH" "$BASE" \
+    "$([ -z "$BRANCH" ] || git -C "$WORKDIR" rev-parse HEAD)" "$(date '+%F %T')" > "$d/meta"
   [ -z "$from" ] || echo "FROM=$from" >> "$d/meta"
   [ -z "$merge" ] || echo "MERGE=1" >> "$d/meta"
   [ -z "$model" ] || echo "MODEL=$model" >> "$d/meta"
@@ -388,6 +419,7 @@ cmd_reply() {
     can_launch "$(meta "$d" PROJECT)" claude "$account"   # a refused switch leaves the task on its account
     echo "TASK_ACCOUNT=$account" >> "$d/meta"
   fi
+  ! archived "$d" || gzip -d "$d/log.jsonl.gz" </dev/null || die "cannot unpack $(tilde "$d/log.jsonl.gz")"   # the run appends to it (a Codex task)
   printf '%s\n' "$prompt" > "$d/prompt.txt"
   printf '## %s\n%s\n\n' "$(date '+%F %T')" "$prompt" >> "$d/prompts.log"
   launch "$d" "$sid"
@@ -398,17 +430,16 @@ cmd_status() {
   if [ -n "${1:-}" ] && [ -f "$(env_file "$1")" ]; then status_list "$1"; return; fi
   if [ -z "${1:-}" ]; then status_list "*"; return; fi
   d="$(task_dir "$1")"
-  transcript_fresh "$d"
   printf 'task     %s\nproject  %s\nstate    %s\nbranch   %s\nworkdir  %s\ncreated  %s\n' \
     "$1" "$(meta "$d" PROJECT)" "$(task_state "$d")" "$(meta "$d" BRANCH)" \
     "$(tilde "$(meta "$d" WORKDIR)")$([ -d "$(meta "$d" WORKDIR)" ] || echo ' (gone)')" "$(meta "$d" CREATED)"
-  [ ! -f "$d/transcript.md" ] || printf 'transcript %s\n' "$(tilde "$d/transcript.md")"
+  [ ! -f "$d/transcript.md" ] || [ "$d/exit" -nt "$d/transcript.md" ] || printf 'transcript %s\n' "$(tilde "$d/transcript.md")"
   if [ "$(meta "$d" AGENT)" = codex ]; then
     printf 'agent    codex (account %s), %s tokens in / %s out\n\n' "$(meta "$d" HELPER)" \
-      "$(jq -s '[.[] | select(.type == "turn.completed") | .usage.input_tokens // 0] | add // 0' "$d/log.jsonl" 2>/dev/null)" \
-      "$(jq -s '[.[] | select(.type == "turn.completed") | .usage.output_tokens // 0] | add // 0' "$d/log.jsonl" 2>/dev/null)"
+      "$(task_log "$d" | jq -s '[.[] | select(.type == "turn.completed") | .usage.input_tokens // 0] | add // 0' 2>/dev/null)" \
+      "$(task_log "$d" | jq -s '[.[] | select(.type == "turn.completed") | .usage.output_tokens // 0] | add // 0' 2>/dev/null)"
   else
-    printf 'account  %s\nmodel    %s\n' "$(meta "$d" ACCOUNT)" "$(task_model "$d")"
+    printf 'account  %s\nmodel    %s\ncontext  %s\n' "$(meta "$d" ACCOUNT)" "$(task_model "$d")" "$(task_context "$d")"
     printf 'cost     %s USD, %s turns\n\n' "$(result_field "$d" total_cost_usd)" "$(result_field "$d" num_turns)"
   fi
   task_result "$d"
@@ -419,18 +450,17 @@ status_list() { # status_list <project|"*">: checks running tasks once for the w
   local p d project running state prompt
   running="$(running_tasks)"
   printf 'tasks running %s/%s (MAX_TASKS)\n' "$(printf '%s' "$running" | grep -c . || true)" "$MAX_TASKS"
-  printf '%-19s %-20s %-8s %-10s %s\n' TASK PROJECT STATE ACCOUNT PROMPT
+  printf '%-19s %-20s %-8s %-10s %-7s %s\n' TASK PROJECT STATE ACCOUNT CONTEXT PROMPT
   for p in "$HUB"/tasks/$1/; do
     p="${p%/}"; project="${p##*/}"
     [ -f "$(env_file "$project")" ] || continue   # project removed with `proj rm`
     for d in "$p"/*/; do
       d="${d%/}"
       [ -f "$d/meta" ] || continue
-      transcript_fresh "$d"
       if [ -f "$d/exit" ]; then state="$(task_state "$d")"
       else case $'\n'"$running"$'\n' in *$'\n'"$d"$'\n'*) state=running ;; *) state=lost ;; esac; fi
       prompt=""; IFS= read -r prompt 2>/dev/null < "$d/prompt.txt" || true
-      printf '%-19s %-20s %-8s %-10s %s\n' "${d##*/}" "$project" "$state" "$(run_account "$d")" "${prompt:0:60}"
+      printf '%-19s %-20s %-8s %-10s %-7s %s\n' "${d##*/}" "$project" "$state" "$(run_account "$d")" "$(task_context "$d")" "${prompt:0:60}"
     done
   done
 }
@@ -457,21 +487,21 @@ cmd_logs() {
   [ -n "${1:-}" ] || die "usage: proj logs <task> [-f]"
   d="$(task_dir "$1")"
   filter="$LOG_JQ"
-  if [ "${2:-}" = -f ]; then
+  if [ "${2:-}" = -f ] && ! archived "$d"; then
     # Stops when the task ends, so callers (the hub agent) are never left with an endless process.
     ( tail -n +1 -F "$d/log.jsonl" 2>/dev/null | jq --unbuffered -r "$filter" ) 2>/dev/null &
     local p=$!
     wait_task "$d" 86400 || true
     sleep 1; pkill -P "$p" 2>/dev/null || true; kill "$p" 2>/dev/null || true
   else
-    [ -s "$d/log.jsonl" ] && jq -r "$filter" "$d/log.jsonl"
+    task_log "$d" | jq -r "$filter" || true
     [ ! -s "$d/stderr.log" ] || { echo "--- stderr"; cat "$d/stderr.log"; }
   fi
 }
 
 # transcript.md: the task's Claude sessions (main agent + subagents) as Markdown with local times, read from
 # Claude Code's own session files. The container's ~/.claude/projects is bind-mounted at $HUB/sessions/<project>.
-# A run ends inside the container, so the file is (re)built on the host: proj transcript, or proj status/wait once stale.
+# Built on the host, only when asked for (proj transcript). archive_task deletes the session files; then the log's steps do.
 # Secrets go out before a text is cut, so no part of one is left: known values (secret_values), then known formats.
 TRANSCRIPT_JQ='
   ($ENV.AGENT_HUB_REDACT // "" | split("\n") | map(select(length >= 12)) | sort_by(-length)) as $secrets
@@ -514,19 +544,23 @@ secret_values() { # secret_values <project> [account]...: the values its contain
   shift; for f in "$@"; do cat "$(account_dir "$f")/claude.token" 2>/dev/null || true; echo; done
 }
 
+session_ids() { { task_log "$1" || true; } | jq -r 'select(.type == "system" and .subtype == "init") | .session_id' 2>/dev/null | sort -u; }
+
 transcript_md() { # transcript_md <task dir>: prints the Markdown; fails when no session file is found
   local d="$1" dir sids s
-  if [ "$(meta "$d" AGENT)" = codex ]; then   # Codex keeps its threads in its own account: the task log is the record
-    [ -s "$d/log.jsonl" ] || return 1
-    printf '# Task %s (%s, codex)\n\n## Prompts\n\n' "$(basename "$d")" "$(meta "$d" PROJECT)"
+  # Codex keeps its threads in its own account, and an archived task has no session files: the task log is the record.
+  if [ "$(meta "$d" AGENT)" = codex ] || archived "$d"; then
+    [ -s "$d/log.jsonl" ] || archived "$d" || return 1
+    printf '# Task %s (%s, %s)\n\n## Prompts\n\n' "$(basename "$d")" "$(meta "$d" PROJECT)" \
+      "$([ "$(meta "$d" AGENT)" = codex ] && echo codex || echo "archived: steps from the task log")"
     cat "$d/prompts.log" 2>/dev/null || true
     printf '## Steps\n\n'
-    jq -r "$LOG_JQ" "$d/log.jsonl" 2>/dev/null | sed -E 's/(sk-ant-|ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_-]+/[REDACTED]/g'
+    task_log "$d" | jq -r "$LOG_JQ" 2>/dev/null | sed -E 's/(sk-ant-|ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_-]+/[REDACTED]/g'
     return 0
   fi
   dir="$HUB/sessions/$(meta "$d" PROJECT)"
   # Every run (first and each proj reply) logs its session id; a resume may keep or change it.
-  sids="$(jq -r 'select(.type == "system" and .subtype == "init") | .session_id' "$d/log.jsonl" 2>/dev/null | sort -u)"
+  sids="$(session_ids "$d")"
   [ -n "$sids" ] || return 1
   set --
   for s in $sids; do set -- "$@" -e "\"sessionId\":\"$s\""; done
@@ -541,18 +575,14 @@ cmd_transcript() {
   local d
   [ -n "${1:-}" ] || die "usage: proj transcript <task>"
   d="$(task_dir "$1")"
+  # The full one, written before the task was archived, is better than what the log still gives.
+  if archived "$d" && [ -s "$d/transcript.md" ] && [ ! "$d/exit" -nt "$d/transcript.md" ] && ! grep -q '^No session records found' "$d/transcript.md"; then
+    tilde "$d/transcript.md"; echo; return
+  fi
   transcript_md "$d" > "$d/transcript.md.tmp" \
     || { rm -f "$d/transcript.md.tmp"; die "no session records for $1 in $(tilde "$HUB/sessions/$(meta "$d" PROJECT)") (task started before the sessions mount? proj up $(meta "$d" PROJECT))"; }
   mv "$d/transcript.md.tmp" "$d/transcript.md"
   echo "$(tilde "$d/transcript.md")"
-}
-
-transcript_fresh() { # rebuilds transcript.md when the task finished after it was last written
-  [ -f "$1/exit" ] || return 0
-  [ ! -f "$1/transcript.md" ] || [ "$1/exit" -nt "$1/transcript.md" ] || return 0
-  # A stub when there is nothing to read (task ran before the sessions mount), so status does not search again each time.
-  (cmd_transcript "$(basename "$1")") >/dev/null 2>&1 \
-    || printf '# Task %s\n\nNo session records found. Retry: proj transcript %s\n' "$(basename "$1")" "$(basename "$1")" > "$1/transcript.md"
 }
 
 wait_task() { # wait_task <task dir> <timeout s>: returns 0 when finished, 3 on timeout

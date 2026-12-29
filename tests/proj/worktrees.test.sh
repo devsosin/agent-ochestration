@@ -49,4 +49,44 @@ d="$HUB/tasks/cl/merged"; echo PROJECT=cl >> "$d/meta"; echo 0 > "$d/exit"; echo
 check "reply brings a removed worktree back" feat/merged "$(git -C "$r/.worktrees/merged" rev-parse --abbrev-ref HEAD)"
 rm -rf "$c" "$(env_file cl)" "$HUB/tasks/cl" "$HUB/sessions/cl"
 
+# Logs: LOG_DAYS after the end compressed, session files gone; status, logs and transcript still work.
+mk() { # mk <task> <session> <days since the end, "" = not ended> <last log line>
+  local d="$HUB/tasks/demo/$1" s="$HUB/sessions/demo/-repo"; mkdir -p "$d" "$s/$2/subagents"
+  printf 'PROJECT=demo\nWORKDIR=/nonexistent\nBRANCH=\nACCOUNT=a\n' > "$d/meta"; echo "prompt $1" | tee "$d/prompt.txt" > "$d/prompts.log"
+  printf '%s\n' "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$2\",\"model\":\"m-1\"}" \
+    '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[{"type":"text","text":"step one"}],"usage":{"input_tokens":42000}}}' "$4" > "$d/log.jsonl"
+  : > "$s/$2.jsonl"; : > "$s/$2/subagents/a.jsonl"
+  [ -z "$3" ] || { echo 0 > "$d/exit"; touch -t "$(perl -MPOSIX -e 'print strftime("%Y%m%d%H%M", localtime(time - 86400 * $ARGV[0]))' "$3")" "$d/exit"; }
+}
+ok='{"type":"result","is_error":false,"result":"all good"}'
+mk old1 s-old1 31 "$ok"; mk old2 s-old2 40 '{"type":"result","is_error":true,"result":"boom"}'; mk new1 s-new1 29 "$ok"; mk lost1 s-lost1 "" "$ok"
+mk evil '../../../keep' 40 "$ok"; mkdir -p "$HUB/keep"; mkdir "$HUB/sessions/demo/-repo/memory"
+printf 'PROJECT_DIR=/nonexistent\nACCOUNT=a\n' > "$(env_file demo)"
+sess() { ls "$HUB/sessions/demo/-repo" | tr '\n' ' '; }; before="$(sess)"; st="$(cmd_status old1)"; sl="$(cmd_logs old1)"
+check "logs: dry run names the old ones and changes nothing" "evil old1 old2 $before" \
+  "$(cmd_clean demo --dry-run | sed -n 's|^would archive demo/\([a-z0-9]*\) .*|\1|p' | sort | tr '\n' ' ')$(sess)"
+check "logs: LOG_DAYS=0 keeps all" "" "$(LOG_DAYS=0; cmd_clean demo)"
+cmd_clean demo > /dev/null
+gz() { ( cd "$HUB/tasks/demo" && ls */"$1" | tr '\n' ' ' ); }
+check "logs: old ones compressed, newer and unfinished ones not" "evil/log.jsonl.gz old1/log.jsonl.gz old2/log.jsonl.gz lost1/log.jsonl new1/log.jsonl" "$(echo $(gz log.jsonl.gz) $(gz log.jsonl))"
+check "logs: only their session files are gone" "memory s-lost1 s-lost1.jsonl s-new1 s-new1.jsonl" "$(echo $(sess))"
+check "logs: a session id with a path deletes nothing" yes "$([ -d "$HUB/keep" ] && echo yes || echo no)"
+check "logs: status as before" "$st" "$(cmd_status old1)"
+check "logs: proj logs as before" "$sl" "$(cmd_logs old1)"
+check "logs: list keeps state and context" "done 42k failed 42k" "$(echo $(status_list demo | awk '$1 ~ /^old/ { print $3, $5 }'))"
+check "logs: no new activity for proj idle" "" "$(find "$HUB/tasks/demo/old1" -newer "$HUB/tasks/demo/new1/exit" -name meta)"
+check "logs: transcript from the archived log" "1 1" "$(cmd_transcript old1 >/dev/null; f="$HUB/tasks/demo/old1/transcript.md"; echo "$(grep -c '^prompt old1' "$f") $(grep -c '^step one' "$f")")"
+echo "the full one" > "$HUB/tasks/demo/old2/transcript.md"; cmd_transcript old2 > /dev/null
+check "logs: an earlier full transcript stays" "the full one" "$(cat "$HUB/tasks/demo/old2/transcript.md")"
+check "logs: reply points to --from" "--from old1" "$( (cmd_reply old1 more) 2>&1 | grep -o -- '--from old1' || true)"
+mk cx s-cx 40 "$ok"; printf 'AGENT=codex\nWORKDIR=%s\n' "$HUB" >> "$HUB/tasks/demo/cx/meta"; cmd_clean demo >/dev/null
+( launch() { :; }; cmd_reply cx more )
+check "logs: a Codex task's reply unpacks the log" "cx/log.jsonl" "$(cd "$HUB/tasks/demo" && ls cx/log.jsonl*)"
+echo x > "$HUB/tasks/demo/heavy.log"; cmd_clean demo >/dev/null
+check "heavy.log: a small one stays" x "$(cat "$HUB/tasks/demo/heavy.log")"
+( HEAVY_LOG_MAX=1; cmd_clean demo --dry-run | grep -c 'would rotate' ; cmd_clean demo ) > "$HUB/rot"
+check "heavy.log: a large one becomes heavy.log.1" "1 x no" "$(head -1 "$HUB/rot") $(cat "$HUB/tasks/demo/heavy.log.1") $([ -e "$HUB/tasks/demo/heavy.log" ] && echo yes || echo no)"
+mk gone s-gone 40 "$ok"; rm "$(env_file demo)"; ( CLEAN_HOURS=0; rm -f "$HUB/clean.stamp"; clean_auto ) > "$HUB/auto"
+check "logs: automatic run, also for a removed project and with CLEAN_HOURS=0" 1 "$(grep -c 'archived demo/gone$' "$HUB/auto")"
+
 finish

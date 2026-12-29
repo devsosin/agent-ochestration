@@ -8,7 +8,9 @@
 #                  Any task: `gh pr merge` is blocked while the pull request adds conflict markers.
 #   pr-check post  PostToolUse (Bash), for issues the PR links: after a created PR, open checklist boxes; after a merged PR,
 #                  `Closes` issues still open or closed with open boxes, and the parent epic. Only context, never a block.
-#   pr-check stop  Stop, only with a task issue: blocks once when one of them was not touched since the run started.
+#   pr-check stop  Stop, only with a task issue: blocks once when one of them was not touched since the run started and the
+#                  task changed tracked files since its starting commit (AGENT_HUB_TASK_SHA; without one, a workspace
+#                  root, that cannot be told and it blocks). Never in merge tasks.
 # Release PRs (develop -> deploy) need no issue and get no reminders.
 # Fails open: without jq, awk, gh or the network the call goes through. Only issue numbers and counts are shown, no issue
 # text and no gh errors.
@@ -28,7 +30,11 @@ task_issues() {
 }
 
 if [ "$mode" = stop ]; then
+  [ "${AGENT_HUB_ALLOW_MERGE:-}" != 1 ] || exit 0
   [ -n "${AGENT_HUB_TASK_ISSUES:-}" ] && [ "$(printf '%s' "$in" | jq -r '.stop_hook_active // false' 2>/dev/null)" = false ] || exit 0
+  # Success = no differences, committed or not. An error (another repo, a commit that is gone) does not count as none.
+  [ -z "${AGENT_HUB_TASK_SHA:-}" ] \
+    || ! git -C "$(printf '%s' "$in" | jq -r '.cwd // "."')" diff --quiet --no-ext-diff "$AGENT_HUB_TASK_SHA" -- ':/' 2>/dev/null || exit 0
   left="$(task_issues | awk -v s="${AGENT_HUB_TASK_START:-0}" '$2 < s { printf "%s ", $1 }')"
   [ -z "$left" ] || jq -nc --arg l "$left" '{decision: "block", reason: ("This task was given \($l)but the issue was not updated. Before you finish: tick the checklist boxes this work completed, with evidence (PR, commit or test result), and comment on what is left and why. If this task changed nothing about the issue, or it was only mentioned as background, say so in your report and finish.")}'
   exit 0
