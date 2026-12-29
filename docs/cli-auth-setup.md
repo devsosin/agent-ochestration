@@ -42,14 +42,15 @@ proj helper ls                        # Codex 계정, 로그인, 쓰는 Claude �
 
 | 명령 | 동작 | 기본 시간 |
 |---|---|---|
-| `ask-codex <prompt\|->` | `-s read-only`, 마지막 메시지만 출력. Codex 샌드박스가 안 되면 거부(exit 4) | 600초 |
+| `ask-codex <prompt\|->` | `-s read-only`, 마지막 메시지만 출력. Codex 샌드박스가 안 되면 거부(exit 4). Docker 기본 seccomp에서는 안 됨 | 600초 |
+| `ask-codex --confined <prompt>` | `proj ask` 전용: Codex 샌드박스 대신 읽기 전용 마운트가 쓰기를 막음. 현재 폴더에 쓸 수 있으면 거부(exit 4). 웹 검색 끔 | 600초 |
 | `ask-codex --write <prompt>` | `-s danger-full-access`(컨테이너가 샌드박스, 훅이 통제). commit 안 함 | 1200초 |
 | `ask-codex --image <out.png> [--ref <img>]… <설명>` | GPT 이미지 생성만(셸·파일 읽기 끔) → `<out>`(덮어쓰지 않음) | 300초 |
 | `ask-codex --task [--last <file>] [--resume <thread>]` | `proj task --codex` 전용: Codex가 작업 에이전트. 전체 권한, 지시 그대로, JSON 이벤트를 stdout으로, 마지막 답은 `--last`. 스레드를 남겨 `--resume`으로 이어감 ([proj.md](proj.md) "Codex 작업") | 3600초 |
 
 공통: 답 12 KB에서 자름(`--max-bytes`, `ASK_MAX_BYTES`), `--timeout`, `--model`. 종료 코드: 2 사용법, 3 로그인 없음, 4 샌드박스 없음, 124 시간 초과.
 
-허브는 `proj ask <name> codex [--image <file>] …`로 부른다(읽기 전용·이미지만, `--write` 없음). 기록: `~/.agent-hub/tasks/<name>/asks/<id>/`(`prompt.txt`, `answer.md`, 이미지), 한 줄 로그 `~/.agent-hub/ask.log`.
+허브는 `proj ask <name> codex [--image <file>] …`, 등록하지 않은 폴더는 `proj ask codex --dir <folder> …`로 부른다(읽기 전용·이미지만, `--write` 없음). 읽기 전용 질문은 일회용 컨테이너에서 실행한다: 폴더 읽기 전용, Claude·GitHub 토큰과 Docker 접근 없음, `--cap-drop ALL`. Codex가 실행하는 명령의 네트워크 접속은 막지 않는다. 기록: `~/.agent-hub/tasks/<name>/asks/<id>/`(`prompt.txt`, `answer.md`, 이미지), 한 줄 로그 `~/.agent-hub/ask.log`.
 
 ## 사용량
 
@@ -81,4 +82,4 @@ proj task <name> --codex "Add a one-line comment to README.md saying this is a s
 ## 한계
 
 - 훅은 guard와 같은 문자열 검사라 마음먹은 셸은 우회할 수 있다. GitHub 브랜치 보호가 최종 차단.
-- 실제 로그인·호출, 훅이 실제로 호출을 막는지, Codex Linux 샌드박스가 OrbStack에서 되는지, `proj task --codex`·헬퍼 계정 이전은 맥미니에서 미확인 (가짜 CLI 테스트: `tests/ask.test.sh`, 훅 매핑: `tests/hooks.test.sh`). 샌드박스가 안 되면 `ask-codex` 읽기 전용은 exit 4 → 탐색은 Claude 작업으로.
+- 실제 로그인·호출, 훅이 실제로 호출을 막는지, `proj ask`의 일회용 컨테이너, `proj task --codex`·헬퍼 계정 이전은 맥미니에서 미확인 (가짜 CLI 테스트: `tests/ask.test.sh`, 훅 매핑: `tests/hooks.test.sh`). 작업 안에서 부르는 읽기 전용 `ask-codex`는 컨테이너에서 Codex 샌드박스가 안 되면 exit 4 → Claude가 직접 탐색.

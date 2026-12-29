@@ -19,7 +19,8 @@
 | `proj transcript <task>` | 대화 기록 `transcript.md`를 지금 다시 만듦 (진행 중이면 그 시점까지). 아래 "대화 기록" |
 | `proj close <task>` | 체크아웃 작업: 아무것도 지우지 않음. 작업 브랜치에 있고 변경이 없으면 기본 브랜치로 돌아감. worktree 작업: worktree 삭제(브랜치 유지), 커밋 안 된 변경이 있으면 거부 |
 | `proj clean [name] [--dry-run]` | merge된 worktree를 지금 모두 정리하고 남긴 것은 이유를 출력. `--dry-run`은 목록만. 평소에는 자동 (아래 "worktree 정리") |
-| `proj ask <name> codex [--repo <folder>] [--image <file.png> [--ref <path>]…] [--timeout 초] <지시…\|->` | 그 프로젝트 컨테이너에서 `ask-codex`를 읽기 전용으로 한 번 실행하고 답을 출력(작업 아님, `MAX_TASKS`·Claude 한도와 무관). `--image`는 GPT 이미지를 만들어 ask 폴더에 저장(컨테이너에서 `/var/agent-hub/tasks/asks/<id>/`). Codex의 도구 호출은 guard 훅을 거침. 기록 `tasks/<name>/asks/<id>/`, `~/.agent-hub/ask.log` |
+| `proj ask <name> codex [--repo <folder>] [--image <file.png> [--ref <path>]…] [--timeout 초] <지시…\|->` | 질문마다 일회용 컨테이너에서 `ask-codex`를 한 번 실행하고 답을 출력. 프로젝트 폴더와 `/refs`만 읽기 전용으로 보이고 토큰·Docker 접근은 없음(작업 아님, `MAX_TASKS`·Claude 한도와 무관). `--image`는 프로젝트 컨테이너에서 GPT 이미지를 만들어 ask 폴더에 저장(컨테이너에서 `/var/agent-hub/tasks/asks/<id>/`). Codex의 도구 호출은 guard 훅을 거침. 기록 `tasks/<name>/asks/<id>/`, `~/.agent-hub/ask.log` |
+| `proj ask codex --dir <folder> [--timeout 초] <지시…\|->` | 프로젝트로 등록하지 않은 폴더를 같은 방식으로 탐색. `DEFAULT_ACCOUNT`에 연결된 Codex 계정을 씀. `WORKSPACE_ROOT`나 `ASK_DIRS` 안의 폴더만 되고, 홈 전체·홈의 숨김 폴더·`~/.agent-hub`는 거부. 기록 `tasks/_/asks/<id>/` |
 
 ### 프로젝트
 
@@ -387,6 +388,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | `HEAVY_SLOTS` | `2` (동시에 돌 빌드·테스트 수. "빌드·테스트 순서") | 〃 |
 | `USAGE_MAX` | `0.95` (계정의 5시간·7일 한도 중 하나라도 넘으면 새 작업 거부) | 〃 |
 | `IDLE_HOURS` | `3` (`proj idle` 기본값) | 〃 |
+| `ASK_DIRS` | 없음 (`proj ask codex --dir`가 `WORKSPACE_ROOT` 말고도 읽을 수 있는 폴더. 여러 개는 `:`로 구분) | 〃 |
 | `CLEAN_HOURS` | `24` (이 시간 동안 쓰지 않은 merge된 worktree를 `proj idle`이 정리. `0`이면 자동 정리 끔) | 〃 |
 | `BROWSER_DAYS` | `30` (이 기간 쓰지 않은 Playwright 브라우저를 `proj idle`이 정리. `0`이면 끔) | 〃 |
 | `USAGE_STALE` | `1800` (작업 시작 시 사용량 값이 이보다 오래됐으면 먼저 짧은 요청으로 갱신, 초) | 〃 |
