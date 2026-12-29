@@ -33,7 +33,7 @@
 | `proj add <ws> <folder> [--repo URL\|owner/name \| --create [--public]]` | 워크스페이스에 저장소 추가: clone 또는 새로 만들기(+GitHub). 그 저장소에 필요한 이미지로 넓힘(예: rust + 프론트 → `rust-web`, 실행 중 작업이 없을 때) |
 | 이미 있는 저장소 (`--repo`) | 이름이 달라도 `origin` 주소로 찾아, `new`는 그 폴더를 열고(등록이 빠졌으면 등록) `add`는 위치를 알려 줌. 하나 더 둘 때만 `--allow-copy` |
 | `proj up` / `down` / `shell <name>` | 시작 / 중지(컨테이너 삭제, 볼륨 유지. 에이전트가 띄운 컨테이너는 멈추기만) / 컨테이너 셸 |
-| `proj rm <name> [--purge] [--yes]` | 컨테이너와 Claude 설정 볼륨, 에이전트가 띄운 컨테이너·네트워크·볼륨(라벨 `agent-hub.project=<name>`, DB 데이터 포함) 삭제, 폴더·작업 기록은 남김. `--purge`는 폴더·작업 기록·대화 기록(`sessions/<name>`)까지 삭제하되 커밋 안 된 변경이나 원격에 없는 커밋이 있으면 거부. 확인은 터미널에서 직접 답하거나 `--yes` (파이프로 넣은 `y`는 거부) |
+| `proj rm <name> [--purge] [--yes]` | 컨테이너와 Claude 설정 볼륨, 에이전트가 띄운 컨테이너·네트워크·볼륨(라벨 `agent-hub.project=<name>`, DB 데이터 포함) 삭제, 폴더·작업 기록·플러그인 설정은 남김(같은 이름으로 `proj new` 하면 플러그인과 옵션이 다시 적용되고 목록을 출력). `--purge`는 폴더·플러그인 설정·작업 기록·대화 기록(`sessions/<name>`)까지 삭제하되 커밋 안 된 변경이나 원격에 없는 커밋이 있으면 거부. 확인은 터미널에서 직접 답하거나 `--yes` (파이프로 넣은 `y`는 거부) |
 
 ### 프로젝트 설정
 
@@ -395,7 +395,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | `RELAY_URL`, `RELAY_AUTH_FILE` | 없음 (Relay 주소, 인증 헤더 파일 경로. "Relay 문서") | `~/.agent-hub/config` |
 | `AGENT_HUB_HOME` | `~/.agent-hub` | 환경변수 (계정 토큰이 있으므로 동기화 폴더에 두지 않는다) |
 
-플러그인: `~/.agent-hub/plugins/<marketplace>/`, 프로젝트별 설정 `~/.agent-hub/projects/<name>.managed-settings.json` (`proj rm`이 함께 삭제).
+플러그인: `~/.agent-hub/plugins/<marketplace>/`, 프로젝트별 설정 `~/.agent-hub/projects/<name>.managed-settings.json` (`proj rm` 뒤에도 남고 `--purge`가 삭제).
 
 참고 저장소: clone `$WORKSPACE_ROOT/refs/<repo>/`, 마운트 목록 `REFS`(프로젝트 env 파일), compose 추가 파일 `~/.agent-hub/projects/<name>.refs.yml` (`proj rm`이 함께 삭제, clone은 남김).
 

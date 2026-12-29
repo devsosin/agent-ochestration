@@ -158,9 +158,11 @@ ALIAS=$alias
 EOF
   docker volume create cargo-registry >/dev/null
   docker volume create cargo-git >/dev/null
+  local kept=""; [ ! -f "$(settings_file "$name")" ] || kept=1   # left by an earlier proj rm
   dc "$name" up -d
   sync_lsp "$name"
   echo "project '$name' ready: $(tilde "$dir") (account $account, image $image)"
+  [ -z "$kept" ] || { echo "plugin settings from before proj rm are back (change: proj plugin $name add|rm <plugin>):"; plugin_ls "$name"; }
 }
 
 uses_rust() { [ -f "$1/Cargo.toml" ] || ls "$1"/*/Cargo.toml >/dev/null 2>&1; }
@@ -328,7 +330,7 @@ cmd_rm() { # proj rm <name> [--purge] [--yes]
     unsaved="$(unsaved_work "$dir")"
     [ -z "$unsaved" ] || die "nothing removed — $dir has work that exists nowhere else:
 $unsaved"
-    what="$what, folder $dir, task records and transcripts, the hub's HUB.md for it"
+    what="$what, folder $dir, plugin settings, task records and transcripts, the hub's HUB.md for it"
   fi
   if [ "$yes" = 0 ]; then
     # Piped input is not consent: a person answers at a terminal; an agent passes --yes after the user agreed.
@@ -338,12 +340,14 @@ $unsaved"
   fi
   rm_started "$name"
   dc "$name" down -v
-  rm -f "$(env_file "$name")" "$(settings_file "$name")" "$(refs_file "$name")" "$(relay_token_file "$name")"
+  # The plugin settings stay for the next proj new; not in the task records, which the container can write.
+  rm -f "$(env_file "$name")" "$(refs_file "$name")" "$(relay_token_file "$name")"
   if [ "$purge" = 1 ]; then
+    rm -f "$(settings_file "$name")"
     rm -rf "$dir" "$HUB/tasks/$name" "$HUB/sessions/$name" "$(hub_dir)/projects/$name"
     echo "removed $what"
   else
-    echo "removed. kept: $(tilde "$dir"), $(tilde "$HUB/tasks/$name") (proj rm --purge also deletes them)"
+    echo "removed. kept: $(tilde "$dir"), $(tilde "$HUB/tasks/$name"), plugin settings (proj rm --purge also deletes them)"
   fi
 }
 
