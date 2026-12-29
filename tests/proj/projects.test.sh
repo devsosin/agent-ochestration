@@ -57,7 +57,15 @@ check "repo key: another host stays apart" gitlab.com/acme/web "$(repo_key https
   check "new: several unregistered folders, the user picks" 1 "$(n two --repo acme/two | grep -c 'two-a two-b. Pick one')"
   check "new: the folder of that name is picked" 1 "$(n two-b --repo acme/two | grep -c "project 'two-b' ready")"
   check "new: then the registered one wins" 1 "$(n two-a --repo acme/two | grep -c "already here: project 'two-b'")"
-  for p in web shop copy two-b x-other x-sub x-lib x-harness; do rm -f "$(env_file "$p")"; done
+  # proj rm keeps the plugin settings for the next proj new; --purge does not.
+  s="$(settings_file two-b)"; rm_started() { :; }; plug() { jq -r '"\(.env.AGENT_HUB_PLUGINS) \(.env.MODE) \(.env.AGENT_HUB_PROFILE)"' "$s"; }
+  check "new: nothing to bring back the first time" 0 "$(n other2 | grep -c 'are back')"
+  write_settings two-b '.env.AGENT_HUB_PLUGINS = "pony@mkt" | .env.MODE = "full"'
+  check "rm: says the plugin settings are kept" 1 "$( (cmd_rm two-b --yes) 2>&1 | grep -c 'kept: .*plugin settings')"
+  check "new after rm: plugins and options are back and shown" "1 1" "$(o="$(n two-b --profile marketing)"; echo "$(echo "$o" | grep -c 'are back') $(echo "$o" | grep -c 'pony@mkt.*MODE=full')")"
+  check "new after rm: the profile is the new one" "pony@mkt full marketing" "$(ensure_settings two-b; plug)"
+  check "rm --purge: plugin settings go too" no "$( (unsaved_work() { :; }; cmd_rm two-b --purge --yes) >/dev/null 2>&1; [ -e "$s" ] && echo yes || echo no)"
+  for p in other2 web shop copy two-b x-other x-sub x-lib x-harness; do rm -f "$(env_file "$p")"; done
   rm -rf "$ws" "$(account_dir a)"; [ "$fails" = 0 ] ) || fails=$((fails + 1))
 check "project name refs is reserved" reserved "$( (cmd_new Refs) 2>&1 | grep -o reserved || true)"
 

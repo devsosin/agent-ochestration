@@ -16,6 +16,7 @@ HEAVY_SLOTS="${HEAVY_SLOTS:-2}"           # builds and tests at once on this mac
 SLOTS_VOLUME=agent-hub-slots
 BROWSERS_VOLUME=agent-hub-browsers        # Playwright browsers the repos download, kept across containers
 IDLE_HOURS="${IDLE_HOURS:-3}"
+ASK_DIRS="${ASK_DIRS:-}"                 # folders outside WORKSPACE_ROOT that proj ask codex --dir may read, a:b
 CLEAN_HOURS="${CLEAN_HOURS:-24}"         # proj idle removes merged worktrees unused for this long; 0 = never
 BROWSER_DAYS="${BROWSER_DAYS:-30}"       # proj idle removes Playwright browsers unused for this long; 0 = never
 USAGE_MAX="${USAGE_MAX:-0.95}"

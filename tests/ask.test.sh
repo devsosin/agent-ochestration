@@ -49,6 +49,12 @@ hasnt "codex does not get GH_TOKEN" "GH_TOKEN=" "$ARGS.env"
 has "codex guard knows the project folder" "AGENT_HUB_PROJECT_DIR=$t/work" "$ARGS.env"
 check "codex read-only refuses without sandbox" 4 "$(FAKE_SANDBOX_RC=1 "$C" x 2>/dev/null; echo $?)"
 check "codex --write needs no Codex sandbox" 0 "$(FAKE_SANDBOX_RC=1 "$C" --write x >/dev/null 2>&1; echo $?)"
+check "codex --confined refuses a writable folder" 4 "$("$C" --confined x 2>/dev/null; echo $?)"
+( cd /proc/self && FAKE_SANDBOX_RC=1 "$C" --confined x ) >/dev/null 2>&1   # a folder even root cannot write
+has "codex --confined does not need Codex's sandbox" "danger-full-access" "$ARGS"
+has "codex --confined has no web search" 'web_search="disabled"' "$ARGS"
+has "codex --confined says do not modify" "Do not modify anything" "$STDIN"
+check "codex --confined is read-only only" 2 "$("$C" --write --confined x 2>/dev/null; echo $?)"
 check "codex --ref needs --image" 2 "$(echo x > r.png; "$C" --ref r.png x 2>/dev/null; echo $?)"
 
 # ask-codex --image: moved from CODEX_HOME into the given path, never over an existing file.
@@ -81,6 +87,8 @@ cat > "$t/bin/docker" <<'EOF'
 #!/bin/bash
 case "$1" in
   inspect) echo true ;;
+  run) case " $* " in *" ask-codex "*) ;; *) exit 1 ;; esac
+    printf '%s\n' "$@" > "$ARGS.run"; cat > "$STDIN"; echo "the answer"; exit "${FAKE_RC:-0}" ;;
   exec) printf '%s\n' "$@" > "$ARGS.docker"; [ "$2" = -d ] || { cat > /dev/null; echo "the answer"; } ;;
 esac
 EOF
@@ -95,14 +103,38 @@ echo '{}' > "$AGENT_HUB_HOME/helpers/codex/c1/auth.json"
 check "proj ask --image takes a file name" 1 "$("$P" ask demo codex --image ../a.png x >/dev/null 2>&1; echo $?)"
 check "proj ask has no --write" 1 "$("$P" ask demo codex --write x >/dev/null 2>&1; echo $?)"
 check "proj ask prints the answer" "the answer" "$("$P" ask demo codex "why" 2>/dev/null)"
-has "proj ask runs the wrapper in the project dir" "ask-codex" "$ARGS.docker"
-has "proj ask works in the project dir" "$t/work" "$ARGS.docker"
+has "proj ask runs the wrapper confined" "--confined" "$ARGS.run"
+has "proj ask mounts the project read-only" "source=$t/work,target=$t/work,readonly" "$ARGS.run"
+has "proj ask mounts the Codex login" "helpers/codex/c1:/home/node/.codex" "$ARGS.run"
+hasnt "proj ask gives no account folder" "accounts/acct" "$ARGS.run"
+hasnt "proj ask gives no Docker access" "docker.sock" "$ARGS.run"
+check "proj ask sends the prompt" "why" "$(cat "$STDIN")"
+check "proj ask with an old image names the fix" "proj build" "$(FAKE_RC=2 "$P" ask demo codex x 2>&1 | grep -o 'proj build')"
 "$P" ask demo codex --image hero.png "banner" >/dev/null 2>&1
 has "proj ask --image saves into the ask folder" "/var/agent-hub/tasks/asks/" "$ARGS.docker"
 has "proj ask tells the guard the project folder" "AGENT_HUB_PROJECT_DIR=$t/work" "$ARGS.docker"
-check "proj ask keeps prompt and answer" 2 "$(ls "$AGENT_HUB_HOME"/tasks/demo/asks/*/answer.md | wc -l | tr -d ' ')"
-check "proj ask logs one line per call" 2 "$(wc -l < "$AGENT_HUB_HOME/ask.log" | tr -d ' ')"
+check "proj ask keeps prompt and answer" 3 "$(ls "$AGENT_HUB_HOME"/tasks/demo/asks/*/answer.md | wc -l | tr -d ' ')"
+check "proj ask logs one line per call" 3 "$(wc -l < "$AGENT_HUB_HOME/ask.log" | tr -d ' ')"
 check "asks do not show up as tasks" "" "$(ls "$AGENT_HUB_HOME"/tasks/demo/*/meta 2>/dev/null)"
+
+# proj ask codex --dir: a folder that is no project, with the default account's Codex account.
+export WORKSPACE_ROOT="$t/ws" DEFAULT_ACCOUNT=acct; mkdir -p "$t/ws/notes" "$t/other/x" "$HOME/.ssh"; ln -s "$t/other" "$t/ws/link"
+real="$(cd "$t" && pwd -P)"
+check "ask --dir answers" "the answer" "$("$P" ask codex --dir "$t/ws/notes" "what is here" 2>/dev/null)"
+has "ask --dir mounts only that folder, read-only" "source=$real/ws/notes,target=$real/ws/notes,readonly" "$ARGS.run"
+check "ask --dir is kept with the asks" 1 "$(ls "$AGENT_HUB_HOME"/tasks/_/asks/*/answer.md | wc -l | tr -d ' ')"
+rm -f "$ARGS.run"
+out() { "$P" ask codex --dir "$@" 2>&1 >/dev/null | grep -oE 'is outside|contains|settings folder|no folder|need a project|usage' | head -1; }
+check "ask --dir: outside the workspace" "is outside" "$(out "$t/other/x" q)"
+check "ask --dir: a symlink out of it" "is outside" "$(out "$t/ws/link/x" q)"
+check "ask --dir: no such folder, no prompt" "no folder usage" "$(out "$t/ws/none" q) $(out "$t/ws/notes")"
+check "ask --dir: no images" "need a project" "$(out "$t/ws/notes" --image a.png q)"
+export ASK_DIRS="$t/other:$t"
+check "ask --dir: folders with logins, even when allowed" "contains contains settings folder settings folder" \
+  "$(out "$t" q) $(out "$HOME" q) $(out "$AGENT_HUB_HOME/accounts" q) $(out "$HOME/.ssh" q)"
+check "ask --dir: refused ones start no container" no "$([ -e "$ARGS.run" ] && echo yes || echo no)"
+check "ask --dir: ASK_DIRS allows more" "the answer" "$("$P" ask codex --dir "$t/other/x" q 2>/dev/null)"
+unset ASK_DIRS WORKSPACE_ROOT DEFAULT_ACCOUNT
 
 # proj task --codex: same task record, Codex runs it through ask-codex --task.
 check "codex task refuses --merge" "Claude only" "$("$P" task demo --codex --merge x 2>&1 | grep -o 'Claude only')"

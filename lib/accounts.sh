@@ -125,10 +125,15 @@ helper_mount() { # helper_mount <project> <tool>: host folder mounted at the CLI
   if [ -n "$h" ]; then helper_dir "$2" "$h"; else printf '%s/helpers/none/%s/%s' "$HUB" "$1" "$2"; fi
 }
 
-helper_need() { # helper_need <project> <tool>: dies unless the project's account uses a logged-in helper account
-  local a h; a="$(project_var "$1" ACCOUNT)"; h="$(helper_link "$a" "$2")"
-  [ -n "$h" ] || die "account $a has no $2 account: proj helper use $a $2 <name> (proj helper ls)"
+helper_ready() { # helper_ready <alias> <tool>: dies unless the Claude account uses a logged-in helper account
+  local h; h="$(helper_link "$1" "$2")"
+  [ -n "$h" ] || die "account $1 has no $2 account: proj helper use $1 $2 <name> (proj helper ls)"
   [ "$(helper_state "$2" "$h")" = yes ] || die "$2 account $h is not logged in: proj helper login $2 $h (in a terminal)"
+}
+
+helper_need() { # helper_need <project> <tool>: helper_ready for the project's account, and its container has that login
+  local a h; a="$(project_var "$1" ACCOUNT)"; h="$(helper_link "$a" "$2")"
+  helper_ready "$a" "$2"
   # The login is a mount: after proj account use during running tasks, the container still has the earlier account's.
   [ "$(helper_link "$(container_account "$1")" "$2")" = "$h" ] || [ -z "$(running_tasks "$1")" ] \
     || die "$1's container still has the $2 login of account $(container_account "$1"); try again when its running tasks are done"

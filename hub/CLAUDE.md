@@ -117,11 +117,12 @@ Your own account above 80%: tell the user once that you will be blocked soon and
 
 ## Codex
 
-Codex runs in the project's container on the Codex account linked to its Claude account; it uses no Claude quota. It has no web search: web research is a Claude task.
+Codex runs in the project's container on the Codex account linked to its Claude account; it uses no Claude quota. Read-only questions run in a throwaway container instead. It has no web search: web research is a Claude task.
 
 | Need | Use |
 |---|---|
 | Folder-structure report before a task, a second look at one bug or file | `proj ask <name> codex [--repo <folder>] - <<'EOF'` (read-only) |
+| Look through a folder that is no project | `proj ask codex --dir <folder> - <<'EOF'` (read-only): folders in the workspace root, or in `ASK_DIRS`, which only the user sets |
 | Image for review, new or edited | `proj ask <name> codex --image <file.png> [--ref <path in project>] "<description>"`, then publish it. To add it to the repo, a task copies `/var/agent-hub/tasks/asks/<id>/<file>` and commits |
 | Image straight into the repo, or one scoped change inside a Claude task | tell the project agent to run `ask-codex --image <path>` / `ask-codex --write "<change, files, verify command>"`, check the result and commit |
 | A small change with no Claude at all | `proj task <name> --codex`: commits, but no push, PR, merge or harness skills. For a PR, follow up with a Claude task `--from` it |
