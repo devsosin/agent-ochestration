@@ -73,6 +73,13 @@ check "project name refs is reserved" reserved "$( (cmd_new Refs) 2>&1 | grep -o
 check "claude code version from npm" 9.8.7 "$( (curl() { echo '{"version":"9.8.7"}'; }; claude_code_latest) )"
 check "claude code version: latest when npm fails" latest "$( (curl() { return 22; }; claude_code_latest) )"
 check "build passes the version to every image" 4 "$( (docker() { echo "$*"; }; claude_code_latest() { echo 9.8.7; }; cmd_build) | grep -c 'CLAUDE_CODE_VERSION=9.8.7' || true)"
+# After the images: replaced images of ours and cache over the limit go, nothing else; an old buildx only warns.
+b="$( (docker() { echo "$*"; [ "$1" != buildx ]  || echo "$*" >&2; }; claude_code_latest() { echo 1; }; cmd_build) 2>&1 | grep -v '^build ')"
+check "build: exactly these prunes" "image prune -f --filter label=agent-hub.image-rev|buildx prune -f --max-used-space 20gb" "$(printf '%s\n' "$b" | grep prune | paste -sd '|' -)"
+check "build: all five images carry the label" 5 "$( (docker() { echo "$*"; }; claude_code_latest() { echo 1; }; cmd_build) | grep -c '^build .*--label agent-hub.image-rev=')"
+check "build: a buildx without the option only warns" "0 1" "$( (docker() { [ "$1" != buildx ]; }; claude_code_latest() { echo 1; }; cmd_build >/dev/null 2>"$HUB/warn"; echo "$?") ) $(grep -c 'could not limit the build cache' "$HUB/warn")"
+/bin/bash -c '. "$1"; docker() { echo "$*"; [ "$1" != build ]; }; claude_code_latest() { echo 1; }; cmd_build' sh "$REPO_DIR/bin/proj" > "$HUB/failed" 2>&1 || true
+check "build: a failed build prunes nothing" "1 0" "$(grep -c '^build ' "$HUB/failed") $(grep -c prune "$HUB/failed" || true)"
 
 # Images by code: Cargo.toml → rust, package.json → web, both → rust-web; switching only adds.
 w="$(mktemp -d)"; mkdir -p "$w/api" "$w/fe"

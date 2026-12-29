@@ -87,3 +87,4 @@
 | 2026-12-29 | Stop 훅은 필요한 때만 막음: `worklog`는 추적 파일이 작업 시작 커밋과 다르고 그 브랜치의 행이 없을 때, `pr-check stop`은 추적 파일이 바뀐 작업만. merge 작업은 `worklog`·`pr-check`·`rust-check`의 Stop을 모두 건너뜀(PreToolUse·PostToolUse는 그대로). 행 형식은 SessionStart에서 미리 줌. `marketing`은 행에 브랜치 열이 없어 막지 않음 | 12월 작업 3,172개의 77%에서 `worklog`가 막아 전체 context로 답을 한 번씩 더 함 (사용자 결정) |
 | 2026-12-29 | `proj status`에 context 크기 표시. 허브는 150k를 넘거나 작은 수정이 아니면 `reply` 대신 `--from` | 300k를 넘은 작업이 수로는 13%, 비용으로는 63% (사용자 결정) |
 | 2026-12-29 | 끝난 지 30일 넘은 작업의 로그는 압축하고 세션 파일은 지움(`LOG_DAYS`). `heavy.log`와 대기 시간 파일은 크기로 자름. `transcript.md`는 `proj transcript`로만 만듦. 2026-11-19의 "대화 기록은 작업마다 `transcript.md`로 남긴다"를 바꿈 | 로그가 끝없이 늘어남 (사용자 결정) |
+| 2026-12-29 | `proj build` 끝에 태그가 없어진 agent-hub 이미지(label로 한정)를 지우고 build cache를 20 GB로 제한. 볼륨은 건드리지 않음. 허브는 `proj transcript`를 승인 창 없이 실행(`hub/settings.json`의 allow 한 줄) | 이미지와 cache를 지우는 것이 없어 계속 늘어남. `transcript.md`를 `proj transcript`만 만들게 됨 (사용자 결정) |
