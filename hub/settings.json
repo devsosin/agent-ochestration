@@ -5,6 +5,7 @@
       "Bash(proj ls*)",
       "Bash(proj status*)",
       "Bash(proj logs*)",
+      "Bash(proj transcript*)",
       "Bash(proj diff*)",
       "Bash(proj task*)",
       "Bash(proj reply*)",

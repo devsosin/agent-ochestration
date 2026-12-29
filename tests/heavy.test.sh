@@ -80,6 +80,8 @@ check "log: ordinary arguments stay" " run --release -p sim-engine --test db_tes
   "$(logged run --release -p sim-engine --test db_test_2 -- balance::skill_damage_is_capped_at_90 --seed 42 data/run.json)"
 printf '#!/bin/sh\nsed "s/hunter2/[REDACTED]/"\n' > "$T/filter"; chmod +x "$T/filter"
 check "log: the agents' filter sees it too" " login [REDACTED]" "$(HEAVY_FILTER="$T/filter" logged login hunter2)"
+seq 1000 1300 > "$HEAVY_DIR/narrow.times"; "$heavy" --narrow sleep 5
+check "times: cut to the last 20" "20 1282 5" "$(wc -l < "$HEAVY_DIR/narrow.times" | tr -d ' ') $(sed -n '1p;$p' "$HEAVY_DIR/narrow.times" | tr '\n' ' ' | sed 's/ $//')"
 check "no volume: just runs" ok "$(HEAVY_DIR="$T/none" "$heavy" echo ok 2>&1)"
 
 # cargo run: light only when nothing has to be compiled.

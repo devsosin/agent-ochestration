@@ -96,38 +96,65 @@ check "clean commit"            allow "$(verdict Bash command 'git commit -m x' 
 
 check "unparsable input passes" allow "$(echo 'not json' | "$H/guard" >/dev/null 2>&1 && echo allow || echo deny)"
 
-# Work log: asks once for a line in log/YYYY-MM.md when files changed and the log did not.
-stop() { jq -nc --arg c "$1" --argjson a "${2:-false}" '{cwd: $c, stop_hook_active: $a}' | "$H/worklog"; }
+# Work log: a task (its branch and starting commit from bin/proj) that changed tracked files needs a row naming its branch.
+r="$T/wl"; mkdir -p "$r"; git init -q -b main "$r"; rg() { git -C "$r" -c user.name=t -c user.email=t@t "$@"; }
+echo a > "$r/a.txt"; rg add .; rg commit -qm a; rg switch -q -c agent/x; sha="$(rg rev-parse HEAD)"
+month="log/$(date +%Y-%m).md"
+stop() { # stop <folder> [stop_hook_active] [VAR=value]...: the hook's answer in a task on agent/x
+  local c="$1" a="${2:-false}"; shift; [ $# = 0 ] || shift
+  jq -nc --arg c "$c" --argjson a "$a" '{cwd: $c, stop_hook_active: $a}' | env AGENT_HUB_TASK_BRANCH=agent/x AGENT_HUB_TASK_SHA="$sha" "$@" "$H/worklog"
+}
+has() { if printf '%s\n' "$1" | grep -q -- "$2"; then echo yes; else echo no; fi; }
 check "no changes: no request" "" "$(stop "$r")"
-echo x > "$r/a.txt"
+touch "$r/a.txt"; mkdir -p "$r/target"; echo x > "$r/target/build.o"
+check "touched and untracked files: no request" "" "$(stop "$r")"
+echo b > "$r/a.txt"
 check "changed file: block" block "$(stop "$r" | jq -r .decision)"
-check "request names the log file" yes "$(stop "$r" | jq -r .reason | grep -q "log/$(date +%Y-%m).md" && echo yes || echo no)"
-check "dev header" yes "$(stop "$r" | jq -r .reason | grep -qxF '| 일시 | 이슈·PR | 작업내용 | 브랜치 |' && echo yes || echo no)"
-check "header separator" yes "$(stop "$r" | jq -r .reason | grep -qxF '|---|---|---|---|' && echo yes || echo no)"
-check "row has time and branch" yes "$(stop "$r" | jq -r .reason | grep -qE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} \| .* \| agent/x \|$' && echo yes || echo no)"
-check "marketing columns" yes "$(jq -nc --arg c "$r" '{cwd: $c}' | AGENT_HUB_PROFILE=marketing "$H/worklog" | jq -r .reason | grep -qxF '| 시각 | 에이전트 | 내용 | 참조 |' && echo yes || echo no)"
-# Workspace (project dir is not a repo): one log at its root, with the repo folder as 대상.
-w="$T/ws"; mkdir -p "$w"; git init -q -b main "$w/api"; echo x > "$w/api/b.txt"
-ws="$(jq -nc --arg c "$w/api" '{cwd: $c}' | AGENT_HUB_PROJECT_DIR="$w" "$H/worklog" | jq -r .reason)"
-check "workspace: log at the root" yes "$(printf '%s' "$ws" | grep -qF "in $w." && echo yes || echo no)"
-check "workspace: 대상 column" yes "$(printf '%s' "$ws" | grep -qxF '| 일시 | 대상 | 이슈·PR | 작업내용 | 브랜치 |' && echo yes || echo no)"
-check "workspace: repo folder as 대상" yes "$(printf '%s' "$ws" | grep -qE '^\| [0-9-]+ [0-9:]+ \| api \| ' && echo yes || echo no)"
-check "single repo: no 대상 column" no "$(jq -nc --arg c "$r" '{cwd: $c}' | AGENT_HUB_PROJECT_DIR="$r" "$H/worklog" | jq -r .reason | grep -q '대상' && echo yes || echo no)"
+rg commit -qam b
+o="$(stop "$r" | jq -r '.decision + "\n" + .reason')"
+check "committed change: block" yes "$(has "$o" '^block$')"
+check "from a subfolder too" block "$(mkdir "$r/sub"; stop "$r/sub" | jq -r .decision)"
+check "request names the log file" yes "$(has "$o" "$month in $r\\.")"
+check "dev header" yes "$(has "$o" '^| 일시 | 이슈·PR | 작업내용 | 브랜치 |$')"
+check "header separator" yes "$(has "$o" '^|---|---|---|---|$')"
+check "row has time and branch" yes "$(printf '%s\n' "$o" | grep -qE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} \| .* \| agent/x \|$' && echo yes || echo no)"
 check "second stop passes" "" "$(stop "$r" true)"
-mkdir -p "$r/log"; sleep 1; echo "- line" >> "$r/log/$(date +%Y-%m).md"
-check "log written after changes: no request" "" "$(stop "$r")"
-mkdir -p "$r/target"; sleep 1; touch "$r/target/build.o"
-check "build output ignored" "" "$(stop "$r")"
+check "merge task passes" "" "$(stop "$r" false AGENT_HUB_ALLOW_MERGE=1)"
+check "marketing (no branch column) passes" "" "$(stop "$r" false AGENT_HUB_PROFILE=marketing)"
+check "task without a branch passes" "" "$(stop "$r" false AGENT_HUB_TASK_BRANCH= AGENT_HUB_TASK_SHA=)"
 check "missing cwd passes" "" "$(stop "$T/nope")"
+mkdir -p "$r/log"; printf '| 2026-12-01 10:00 | - | other work, not agent/x | agent/xy |\n' > "$r/$month"
+check "another branch's row does not count" block "$(stop "$r" | jq -r .decision)"
+printf '| 2026-12-01 10:00 | - | done | `agent/x` |\n' > "$r/log/2026-01.md"
+check "a row with the branch passes, in any month's file" "" "$(stop "$r")"
+rm "$r/log/2026-01.md"; rg branch -m feat/y; echo '| 2026-12-01 10:00 | - | done | feat/y |' >> "$r/$month"
+check "renamed branch: a row with the new name passes" "" "$(stop "$r")"
+rg branch agent/x
+check "but not a row of another branch that is checked out" block "$(stop "$r" | jq -r .decision)"
+rg branch -D agent/x -q; rg branch -m agent/x
+rg add "$month"; rg commit -qm log; rg checkout -q "$sha" -- a.txt; rg commit -qam "back"
+check "only the log differs: no request" "" "$(: > "$r/$month"; stop "$r")"
 
-# SessionStart: the last rows of the newest log as context.
-recent() { jq -nc --arg c "$1" '{cwd: $c}' | "$H/worklog" recent; }
-printf '| 일시 | 이슈·PR | 작업내용 | 브랜치 |\n|---|---|---|---|\n' > "$r/log/$(date +%Y-%m).md"
-for i in 1 2 3 4 5 6 7; do echo "| 2026-11-25 0$i:00 | - | row $i | agent/x |" >> "$r/log/$(date +%Y-%m).md"; done
-check "recent: five rows" 5 "$(recent "$r" | grep -c '^| 2026')"
-check "recent: newest last" yes "$(recent "$r" | tail -1 | grep -q 'row 7' && echo yes || echo no)"
-check "recent: no header" 0 "$(recent "$r" | grep -c '작업내용')"
-check "recent: no log, no output" "" "$(recent "$m")"
+# SessionStart: the format, and the last rows of the newest log.
+recent() { local c="$1"; shift; jq -nc --arg c "$c" '{cwd: $c}' | env "$@" "$H/worklog" recent; }
+o="$(recent "$r" AGENT_HUB_TASK_BRANCH=agent/x)"
+check "recent: format without any row" "yes yes yes yes" "$(has "$o" '^| 일시 | 이슈·PR | 작업내용 | 브랜치 |$') $(has "$o" '| agent/x |$') $(has "$o" 'Commit the row with your work') $(has "$o" "$month")"
+check "recent: no rows, none shown" no "$(has "$o" 'Recent work log')"
+check "recent: marketing columns" yes "$(has "$(recent "$r" AGENT_HUB_PROFILE=marketing)" '^| 시각 | 에이전트 | 내용 | 참조 |$')"
+printf '| 일시 | 이슈·PR | 작업내용 | 브랜치 |\n|---|---|---|---|\n' > "$r/$month"
+for i in 1 2 3 4 5 6 7; do echo "| 2026-11-25 0$i:00 | - | row $i | agent/x |" >> "$r/$month"; done
+check "recent: five rows" 5 "$(recent "$r" A=1 | grep -c '^| 2026')"
+check "recent: newest last" yes "$(recent "$r" A=1 | tail -1 | grep -q 'row 7' && echo yes || echo no)"
+# Workspace (project dir is not a repo): one log at its root, outside git, with the repo folder as 대상.
+w="$T/ws"; mkdir -p "$w"; git clone -q "$r" "$w/api" 2>/dev/null; sha="$(git -C "$w/api" rev-parse HEAD)"; echo x > "$w/api/a.txt"
+o="$(stop "$w/api" false AGENT_HUB_PROJECT_DIR="$w" | jq -r '.decision + "\n" + .reason')"
+check "workspace: log at the root" "yes yes" "$(has "$o" '^block$') $(has "$o" "in $w\\.")"
+check "workspace: 대상 column" yes "$(has "$o" '^| 일시 | 대상 | 이슈·PR | 작업내용 | 브랜치 |$')"
+check "workspace: repo folder as 대상" yes "$(printf '%s\n' "$o" | grep -qE '^\| [0-9-]+ [0-9:]+ \| api \| ' && echo yes || echo no)"
+check "workspace: nothing to commit" no "$(has "$o" 'Commit the row')"
+mkdir "$w/log"; echo '| 2026-12-01 10:00 | api | - | done | agent/x |' > "$w/$month"
+check "workspace: row at the root passes" "" "$(stop "$w/api" false AGENT_HUB_PROJECT_DIR="$w")"
+r="$T/repo"
 
 # Rust checks (dev profile): SQL status literals in new .rs text at once; fmt and clippy when the agent stops.
 rc_edit() { jq -nc --arg f "$1" --arg s "$2" '{tool_name: "Edit", tool_input: {file_path: $f, new_string: $s}}' | "$H/rust-check" edit; }
@@ -145,6 +172,7 @@ if command -v cargo >/dev/null 2>&1; then
   printf 'fn main() {\n    let v = vec![1];\n    let n = v.len() == 0;\n    println!("{n}");\n}\n' > "$c/src/main.rs"
   check "rust stop: clippy warning blocks" block "$(rc_stop "$c" | jq -r .decision)"
   check "rust stop: names the lint" yes "$(rc_stop "$c" | jq -r .reason | grep -q len_zero && echo yes || echo no)"
+  check "rust stop: merge task passes" "" "$(AGENT_HUB_ALLOW_MERGE=1 rc_stop "$c")"
   check "rust stop: second stop passes" "" "$(rc_stop "$c" true)"
   printf 'fn main() {\n    println!("ok");\n}\n' > "$c/src/main.rs"
   check "rust stop: clean crate passes" "" "$(rc_stop "$c")"
@@ -406,6 +434,12 @@ check "issue stop: second stop passes" "" "$(stp 1800000000 true)"
 check "issue stop: updated during the run passes" "" "$(stp 1700000000)"
 check "issue stop: task without an issue passes" "" "$(AGENT_HUB_TASK_ISSUES="" stp 1800000000)"
 check "issue stop: a pull request is not an issue" "" "$(AGENT_HUB_TASK_ISSUES="#51" stp 1800000000)"
+check "issue stop: merge task passes" "" "$(AGENT_HUB_ALLOW_MERGE=1 stp 1800000000)"
+git init -q -b main "$G/w"; gw() { git -C "$G/w" -c user.name=t -c user.email=t@t "$@"; }; echo a > "$G/w/f"; gw add f; gw commit -qm a; first="$(gw rev-parse HEAD)"
+check "issue stop: task that changed nothing passes" "" "$(AGENT_HUB_TASK_SHA="$first" stp 1800000000)"
+echo b > "$G/w/f"; check "issue stop: uncommitted change blocks" block "$(AGENT_HUB_TASK_SHA="$first" stp 1800000000 | jq -r .decision)"
+gw commit -qam b; check "issue stop: committed change blocks" block "$(AGENT_HUB_TASK_SHA="$first" stp 1800000000 | jq -r .decision)"
+check "issue stop: a commit that is gone does not count as unchanged" block "$(AGENT_HUB_TASK_SHA=0123456789012345678901234567890123456789 stp 1800000000 | jq -r .decision)"
 check "issue stop: gh failing passes" "" "$(touch "$G/fail"; stp 1800000000 2>&1; rm "$G/fail")"
 
 prp() { # prp <command> [tool_response JSON]: the context pr-check post adds

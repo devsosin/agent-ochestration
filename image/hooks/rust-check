@@ -6,6 +6,7 @@
 #                    for the crates they are in; on failure block the stop once with the output. Code that passed is not
 #                    checked again. Crates that only depend on a changed one, and tests, are left to the full verify
 #                    before a PR (harness github-pr): tasks share one machine, so the whole workspace is not built here.
+#                    Not in merge tasks (AGENT_HUB_ALLOW_MERGE=1): they run the project's checks before each merge.
 # Repos without Cargo.toml, and images without cargo, pass straight through.
 mode="${1:-stop}"
 in="$(cat)"
@@ -42,6 +43,7 @@ crates() {
     | unique | map("-p " + .) | join(" ")'
 }
 
+[ "${AGENT_HUB_ALLOW_MERGE:-}" != 1 ] || exit 0
 [ "$(printf '%s' "$in" | jq -r '.stop_hook_active // false' 2>/dev/null)" = false ] || exit 0
 command -v cargo >/dev/null 2>&1 || exit 0
 cwd="$(printf '%s' "$in" | jq -r '.cwd // empty')"

@@ -92,7 +92,11 @@ ran="$(date +%s)"
 held=1; [ "$lane" != light ] || held=light
 AGENT_HUB_HEAVY_HELD="$held" "$@" 9>&-
 rc=$?; secs=$(($(date +%s) - ran)); exec 9>&-   # the turn ends here, not after the log line
-[ "$secs" -lt 5 ] || echo "$secs" >> "$dir/$lane.times"   # a command that found nothing to do says nothing about the next
+if [ "$secs" -ge 5 ]; then   # a command that found nothing to do says nothing about the next
+  echo "$secs" >> "$dir/$lane.times"
+  # Only the last 20 are read (ahead). Rewritten in place: all containers share the file and its mode.
+  [ "$(wc -l < "$dir/$lane.times")" -le 200 ] || { last="$(tail -n 20 "$dir/$lane.times")"; printf '%s\n' "$last" > "$dir/$lane.times"; }
+fi
 
 # The command for the log. *** instead of what may hold a secret: values of variables, headers and options with such a
 # name, URLs, long random words, anything with blanks or unusual characters (scripts, bodies). Then the agents' own filter.

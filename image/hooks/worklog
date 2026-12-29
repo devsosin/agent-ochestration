@@ -1,46 +1,61 @@
 #!/bin/sh
-# Stop hook for project agents (image/settings/common.json): the work log, a Markdown table in log/YYYY-MM.md.
-# When files changed in the last hour and the log did not change after them, block the stop once and ask the agent
-# for one row. stop_hook_active ends the loop, so it asks at most once per stop.
+# The work log of project agents (image/settings/common.json): a Markdown table in log/YYYY-MM.md, one row per task.
+#   worklog recent  SessionStart: the header, the row format and the newest log's last five rows, so that the agent writes
+#                   its row together with the work.
+#   worklog         Stop: blocks once when the task changed tracked files (against the commit it started from, committed or
+#                   not, log files left out) and no row names its branch. stop_hook_active ends the loop.
+# bin/proj passes the task's branch and starting commit (AGENT_HUB_TASK_BRANCH, AGENT_HUB_TASK_SHA), the same ones on a
+# reply. No stop check without them (a task in a workspace root, proj shell), in merge tasks, and in the marketing
+# profile, whose rows have no branch column.
 # Where: a workspace (AGENT_HUB_PROJECT_DIR that is not a git repo) keeps one log at its root with a 대상 column;
 # otherwise the log is at the repo root (the worktree's, for --worktree tasks), else the working folder.
 # Columns follow the project's profile (AGENT_HUB_PROFILE, set in managed settings by bin/proj).
-# `worklog recent` (SessionStart): prints the newest log's last five rows as context instead.
 mode="${1:-stop}"
 in="$(cat)"
-[ "$mode" = recent ] || [ "$(printf '%s' "$in" | jq -r '.stop_hook_active // false' 2>/dev/null)" = false ] || exit 0
+profile="${AGENT_HUB_PROFILE:-dev}"; task="${AGENT_HUB_TASK_BRANCH:-}"; sha="${AGENT_HUB_TASK_SHA:-}"
+if [ "$mode" = stop ]; then
+  [ "$(printf '%s' "$in" | jq -r '.stop_hook_active // false' 2>/dev/null)" = false ] || exit 0
+  [ "${AGENT_HUB_ALLOW_MERGE:-}" != 1 ] && [ "$profile" != marketing ] && [ -n "$task" ] && [ -n "$sha" ] || exit 0
+fi
 cwd="$(printf '%s' "$in" | jq -r '.cwd // empty')"
 [ -d "$cwd" ] || exit 0
 root="${AGENT_HUB_PROJECT_DIR:-}"
 if [ -n "$root" ] && [ -d "$root" ] && ! git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
-  top="$root"
+  top="$root"; commit=""   # outside git
   case "$cwd/" in "$root"/?*) target="$(printf '%s' "${cwd#"$root"/}" | cut -d/ -f1)" ;; *) target="<repo folder(s)>" ;; esac
 else
-  top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || echo "$cwd")"; target=""
+  top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || echo "$cwd")"; target=""; commit=" Commit the row with your work."
 fi
+now="$(git -C "$cwd" symbolic-ref -q --short HEAD 2>/dev/null)" || now=""
+
+log="log/$(date +%Y-%m).md"
+case "$profile" in
+  marketing) when=시각; head="에이전트 | 내용 | 참조"; row="<agent, e.g. cmo> | <what you did> | <item IDs and main files, comma-separated>" ;;
+  *) when=일시; head="이슈·PR | 작업내용 | 브랜치"; row="<#issue or PR #n, else -> | <what you did> | ${task:-${now:-<branch you commit on, else ->}}" ;;
+esac
+[ -z "$target" ] || { head="대상 | $head"; row="$target | $row"; }
+head="| $when | $head |"
+sep="$(printf '%s' "$head" | sed -E 's/[^|]+/---/g')"
+format="add one row to the work log $log in $top.$commit If the file is missing, create it with this header:
+$head
+$sep
+Row (what you did in Korean, one line, no | inside cells):
+| $([ "$mode" = recent ] && echo '<YYYY-MM-DD HH:MM, now>' || date '+%Y-%m-%d %H:%M') | $row |"
+
 if [ "$mode" = recent ]; then
+  printf 'If you change files in this task, %s\n' "$format"
   last="$(ls "$top"/log/[0-9][0-9][0-9][0-9]-[0-9][0-9].md 2>/dev/null | sort | tail -1)"
   rows="$([ -z "$last" ] || grep -E '^\| ?[0-9]{4}-' "$last" | tail -5)"
   [ -z "$rows" ] || printf 'Recent work log (%s, newest last):\n%s\n' "${last#"$top"/}" "$rows"
   exit 0
 fi
-log="log/$(date +%Y-%m).md"
-newer=""; [ -f "$top/$log" ] && newer="-newer $top/$log"
-changed="$(find "$top" \( -name .git -o -name node_modules -o -name target -o -name .worktrees -o -name .pnpm-store -o -path "$top/.claude/worktrees" \
-  -o -path "$top/log" \) -prune -o -type f -mmin -60 $newer -print 2>/dev/null | head -1)"
-[ -n "$changed" ] || exit 0
 
-branch="$(git -C "$cwd" symbolic-ref -q --short HEAD 2>/dev/null)" || branch=-
-case "${AGENT_HUB_PROFILE:-dev}" in
-  marketing) when=시각; head="에이전트 | 내용 | 참조"; row="<agent, e.g. cmo> | <what you did> | <item IDs and main files, comma-separated>" ;;
-  *) when=일시; head="이슈·PR | 작업내용 | 브랜치"; row="<#issue or PR #n, else -> | <what you did> | $branch" ;;
-esac
-[ -z "$target" ] || { head="대상 | $head"; row="$target | $row"; }
-head="| $when | $head |"
-sep="$(printf '%s' "$head" | sed -E 's/[^|]+/---/g')"
-jq -nc --arg r "Before you finish, add one row to the work log $log in $top. If the file is missing, create it with this header:
-$head
-$sep
-Row (what you did in Korean, one line, no | inside cells):
-| $(date '+%Y-%m-%d %H:%M') | $row |
-If you commit, commit the log row with your work." '{decision: "block", reason: $r}'
+# 1 = there are differences. 0, or an error (another repo, a commit that is gone): nothing to ask for.
+git -C "$cwd" diff --quiet --no-ext-diff "$sha" -- ':/' ':(top,exclude,glob)log/[0-9][0-9][0-9][0-9]-[0-9][0-9].md' 2>/dev/null
+[ $? = 1 ] || exit 0
+! git -C "$cwd" show-ref -q --verify "refs/heads/$task" || now=""   # another name counts only when the agent renamed the branch
+# Any month's file: a task may run past the end of one.
+cat "$top"/log/[0-9][0-9][0-9][0-9]-[0-9][0-9].md 2>/dev/null | B="$task" N="$now" awk -F '|' '
+  /^\|/ { for (i = 2; i <= NF; i++) { c = $i; gsub(/^[ \t`]+|[ \t`\r]+$/, "", c); if (c != "" && (c == ENVIRON["B"] || c == ENVIRON["N"])) found = 1 } }
+  END { exit !found }' && exit 0
+jq -nc --arg r "Before you finish, $format" '{decision: "block", reason: $r}'

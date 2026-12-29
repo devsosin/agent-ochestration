@@ -1,9 +1,10 @@
-# A task's branch and folder afterwards: diff, close, clean.
+# A task's branch, folder and logs afterwards: diff, close, clean.
 #
 #? Tasks
 #?   proj diff <task>                            uncommitted changes, commits and diffstat of its branch
 #?   proj close <task>                           back to the default branch / remove the worktree; keeps the branch
-#?   proj clean [name] [--dry-run]               remove worktrees whose work is merged; keeps the branches
+#?   proj clean [name] [--dry-run]               remove worktrees whose work is merged (keeps the branches); compress logs and
+#?                                               delete sessions of tasks ended LOG_DAYS ago (30); rotate heavy.log
 
 cmd_diff() {
   local d w base r b
@@ -103,13 +104,52 @@ clean_project() { # clean_project <name> <unused hours> <dry> <why>
   for r in "$dir"/*/; do r="${r%/}"; ! is_repo "$r" || clean_repo "$1" "$r" "$2" "$3" "$4" "$busy"; done
 }
 
+# Claude Code's files of one session: <cwd folder>/<id>.jsonl and <cwd folder>/<id>/ (subagents, long outputs). Never the
+# cwd folder with something else in it: all checkout tasks of a project share one, and it holds the project's memory.
+session_files() { # session_files <project> <session id>
+  case "$2" in ''|*[!A-Za-z0-9-]*) return 0 ;; esac   # from a file the container writes
+  [ ! -d "$HUB/sessions/$1" ] || find "$HUB/sessions/$1" -mindepth 2 -maxdepth 2 \( -name "$2" -type d -o -name "$2.jsonl" -type f \)
+}
+
+archive_task() { # archive_task <task dir> <1 = only show>: log.jsonl → log.jsonl.gz, its session files deleted. No reply after that
+  local d="$1" p s f state context
+  p="$(basename "$(dirname "$d")")"
+  [ -f "$d/exit" ] && [ -s "$d/log.jsonl" ] && [ ! -L "$d/log.jsonl" ] && [ ! -L "$d/meta" ] && [ ! -e "$d/log.jsonl.gz" ] || return 0
+  if [ -n "$2" ]; then echo "would archive $p/$(basename "$d") ($(( $(wc -c < "$d/log.jsonl") / 1024 )) KB log, $(session_ids "$d" | while IFS= read -r s; do session_files "$p" "$s"; done | grep -c . || true) session files or folders)"; return; fi
+  # Noted in meta, so that proj status does not unpack every old log. Its time stays: proj idle takes a new file for activity.
+  state="$(task_state "$d")"; context="$(task_context "$d")"
+  printf 'STATE=%s\nCONTEXT=%s\n' "$state" "$context" >> "$d/meta"; touch -r "$d/exit" "$d/meta"
+  session_ids "$d" | while IFS= read -r s; do session_files "$p" "$s"; done | while IFS= read -r f; do
+    rm -rf "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true
+  done
+  gzip "$d/log.jsonl" </dev/null && echo "archived $p/$(basename "$d")"
+}
+
+HEAVY_LOG_MAX=5000000   # bytes, some 30,000 commands
+archive_logs() { # archive_logs <project|"*"> <1 = only show>: also projects removed with proj rm, whose task records stay
+  local t e f
+  if [ "$LOG_DAYS" != 0 ]; then
+    for t in "$HUB"/tasks/$1/; do
+      [ ! -d "$t" ] || find "${t%/}" -mindepth 2 -maxdepth 2 -name exit -type f -mmin +$((LOG_DAYS * 1440))
+    done | while IFS= read -r e; do archive_task "$(dirname "$e")" "$2" </dev/null || true; done
+  fi
+  # One older file is kept. Writers open the log anew for each line (image/heavy), so a rename is safe.
+  for f in "$HUB"/tasks/$1/heavy.log; do
+    [ -f "$f" ] && [ "$(wc -c < "$f")" -gt "$HEAVY_LOG_MAX" ] || continue
+    if [ -n "$2" ]; then echo "would rotate $(tilde "$f")"; else mv -f "$f" "$f.1" && echo "rotated  $(tilde "$f")"; fi
+  done
+}
+
 clean_auto() { # from proj idle: every 6 hours, so the network is not asked every 30 minutes
   local f stamp="$HUB/clean.stamp"
-  [ "$CLEAN_HOURS" != 0 ] && [ -z "$(find "$stamp" -mmin -360 2>/dev/null)" ] || return 0
+  [ -z "$(find "$stamp" -mmin -360 2>/dev/null)" ] || return 0
   touch "$stamp"
-  for f in "$HUB"/projects/*.env; do
-    [ ! -f "$f" ] || clean_project "$(basename "$f" .env)" "$CLEAN_HOURS" "" "" 2>/dev/null | sed "s/^/$(date '+%F %T') /" || true
-  done
+  if [ "$CLEAN_HOURS" != 0 ]; then
+    for f in "$HUB"/projects/*.env; do
+      [ ! -f "$f" ] || clean_project "$(basename "$f" .env)" "$CLEAN_HOURS" "" "" 2>/dev/null | sed "s/^/$(date '+%F %T') /" || true
+    done
+  fi
+  archive_logs "*" "" 2>/dev/null | sed "s/^/$(date '+%F %T') /" || true
 }
 
 cmd_clean() { # proj clean [name] [--dry-run]
@@ -117,8 +157,9 @@ cmd_clean() { # proj clean [name] [--dry-run]
   while [ $# -gt 0 ]; do
     case "$1" in --dry-run) dry=1 ;; -*) die "usage: proj clean [name] [--dry-run]" ;; *) name="$1" ;; esac; shift
   done
-  if [ -n "$name" ]; then require_project "$name"; clean_project "$name" 0 "$dry" 1; return; fi
+  if [ -n "$name" ]; then require_project "$name"; clean_project "$name" 0 "$dry" 1; archive_logs "$name" "$dry"; return; fi
   for f in "$HUB"/projects/*.env; do [ ! -f "$f" ] || clean_project "$(basename "$f" .env)" 0 "$dry" 1; done
+  archive_logs "*" "$dry"
 }
 
 cmd_close() {

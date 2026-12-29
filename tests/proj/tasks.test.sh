@@ -41,7 +41,7 @@ check "finished tasks are not running" "" "$(running_tasks)"
   docker() { return 1; }; cmd_ls > "$AGENT_HUB_HOME/ls-down.out" )
 check "running tasks: live pids only" "many/1 many/2 " "$(sed "s|^$AGENT_HUB_HOME/tasks/||" "$AGENT_HUB_HOME/running.out" | tr '\n' ' ')"
 check "status: state of every unfinished task" "running running lost lost " "$(awk '$2 == "many" {print $3}' "$AGENT_HUB_HOME/status.out" | tr '\n' ' ')"
-check "status: count and prompt's first line" "tasks running 2/$MAX_TASKS (MAX_TASKS)|first line" "$(sed -n 1p "$AGENT_HUB_HOME/status.out")|$(sed -n 's/^1 .* running  *a  *//p' "$AGENT_HUB_HOME/status.out")"
+check "status: count and prompt's first line" "tasks running 2/$MAX_TASKS (MAX_TASKS)|first line" "$(sed -n 1p "$AGENT_HUB_HOME/status.out")|$(sed -n 's/^1 .* running  *a  *-  *//p' "$AGENT_HUB_HOME/status.out")"
 check "status calls docker once per project with unfinished tasks" "exec exec " "$(tr '\n' ' ' < "$AGENT_HUB_HOME/docker-status.log")"
 check "ls counts running tasks" "running 2" "$(awk '$1 == "many" {print $4, $5}' "$AGENT_HUB_HOME/ls.out")"
 check "ls: each running task with its account" "  - 1  a|  - 2  b|" "$(grep '^  - ' "$AGENT_HUB_HOME/ls.out" | tr '\n' '|')"
@@ -139,6 +139,14 @@ echo 'Review client PR #231, #232와 #90 for issue #12' > "$td/prompts.log"; che
 echo MERGE=1 > "$td/meta"; echo 'Merge #5 and acme/web PR #6. 이슈 #13, Refs acme/api#7' > "$td/prompts.log"
 check "task issues: merge task, bare numbers are pull requests" "#13 acme/api#7" "$(task_issues "$td")"
 
+# Context size: the main agent's last answer, from the end of the log.
+as() { jq -nc --argjson p "$1" --argjson i "$2" --argjson r "$3" --argjson c "$4" '{type: "assistant", parent_tool_use_id: $p, message: {usage: {input_tokens: $i, cache_read_input_tokens: $r, cache_creation_input_tokens: $c, output_tokens: 9}}}'; }
+{ as null 5 1000 2000; as null 6 180000 4000; as '"tu1"' 1 9000 0; echo '{"type":"user","text":"\"usage\" of input"}'; as null 0 0 0; } > "$td/log.jsonl"
+check "context: input and cache tokens, main agent only, no empty answers" 184k "$(task_context "$td")"
+{ as null 1 70000 0; head -c 400000 /dev/zero | tr '\0' 'x' | jq -Rc '{type: "user", text: .}'; } > "$td/log.jsonl"
+check "context: found before a long tail" 70k "$(task_context "$td")"
+echo '{"type":"thread.started"}' > "$td/log.jsonl"; check "context: unknown" - "$(task_context "$td")"
+
 # The report a Stop hook interrupted stays in the result.
 ev() { jq -nc --arg t "$1" --arg i "$2" --arg x "$3" '{type: $t, message: {id: $i, content: [{type: "text", text: $x}]}, parent_tool_use_id: null}'; }
 { echo '{"type":"system","subtype":"init"}'; ev assistant m0 "old report"; ev user u "Stop hook feedback:
@@ -198,12 +206,9 @@ rm -rf "$sd/S1b.jsonl" "$AGENT_HUB_HOME/accounts/tracc" "$sf0"
 for f in "$(env_file demo)" "$sf0"; do [ ! -f "$f.bak" ] || mv "$f.bak" "$f"; done
 check "transcript: no thinking, api requests, or other sessions" 0 "$(printf '%s\n' "$t" | grep -cE 'hidden thoughts|SECRET-REQUEST|another task')"
 check "transcript: proj transcript writes the file" yes "$(cmd_transcript tr1 >/dev/null && [ -s "$td/transcript.md" ] && echo yes || echo no)"
-echo 0 > "$td/exit"; touch -t 202001010000 "$td/transcript.md"
-transcript_fresh "$td"
-check "transcript: regenerated when the task finished after it" yes "$([ "$td/exit" -nt "$td/transcript.md" ] && echo no || echo yes)"
+echo 0 > "$td/exit"; rm "$td/transcript.md"
+check "transcript: status and wait do not build it" no "$( (status_list demo; cmd_status tr1; cmd_wait tr1) >/dev/null; [ -e "$td/transcript.md" ] && echo yes || echo no)"
 check "transcript: missing sessions is an error" "no session records" "$( (rm -rf "$AGENT_HUB_HOME/sessions"; cmd_transcript tr1) 2>&1 | grep -o 'no session records' || true)"
-rm -f "$td/transcript.md"; transcript_fresh "$td"
-check "transcript: stub when there is nothing to read" 1 "$(grep -c 'No session records found' "$td/transcript.md")"
 rm -rf "$td"
 
 check "task refuses an unknown option" "unknown option: --here" "$( (cmd_task demo --here hi) 2>&1 | grep -o 'unknown option: --here' || true)"
@@ -216,6 +221,7 @@ w="$(mktemp -d)"; cp "$(env_file demo)" "$w/env.bak"; set_var demo PROJECT_DIR "
 ( can_launch() { :; }; launch() { cp "$1/meta" "$w/meta.out"; rm -rf "$1"; }; cmd_task demo --model opus hi )
 check "task --model is recorded in meta" opus "$(sed -n 's/^MODEL=//p' "$w/meta.out")"
 ( can_launch() { :; }; launch() { cp "$1/meta" "$w/meta.out"; rm -rf "$1"; }; cmd_task demo hi )
+check "no repository: no starting commit" "" "$(sed -n 's/^SHA=//p' "$w/meta.out")"
 check "task without --model records none" "" "$(sed -n 's/^MODEL=//p' "$w/meta.out")"
 launched_model() { # launched_model <task model> <project model> [session]: the --model that reaches claude
   local t="$w/m1"; mkdir -p "$t"; printf 'PROJECT=demo\nWORKDIR=%s\n' "$w" > "$t/meta"; echo hi > "$t/prompt.txt"
@@ -243,6 +249,20 @@ set_var demo PROJECT_DIR "$w/gone"
 check "task in a deleted project folder is refused" "is gone" "$( (cmd_task demo hi) 2>&1 | grep -o 'is gone' || true)"
 check "ls shows a deleted project folder as gone" gone "$(cmd_ls | awk '$1 == "demo" {print $2}')"
 cp "$w/env.bak" "$(env_file demo)"; rm -rf "$w"
+
+# The starting commit is recorded and reaches the hooks with the branch, the same one on a reply.
+w="$(mktemp -d)"; g() { git -C "$w" -c user.name=t -c user.email=t@t "$@"; }; git init -q -b main "$w"; g commit -q --allow-empty -m a; first="$(g rev-parse HEAD)"
+cp "$(env_file demo)" "$w.env"; set_var demo PROJECT_DIR "$w"; mkdir -p "$HUB/sessions/demo/-s"; : > "$HUB/sessions/demo/-s/s-sha.jsonl"
+envs() { ( can_launch() { :; }; refresh_harness() { :; }; refresh_refs() { :; }; ensure_up() { :; }; ensure_settings() { :; }; image_stale() { :; }
+  docker() { while [ $# -gt 0 ]; do case "$1" in AGENT_HUB_TASK_SHA=*|AGENT_HUB_TASK_BRANCH=*|AGENT_HUB_ALLOW_MERGE=*) printf '%s ' "${1#AGENT_HUB_}" >&3 ;; esac; shift; done; }
+  "$@" 3>"$w.envs" >"$w.out"; sed 's/ $//' "$w.envs" ); }
+o="$(envs cmd_task demo hi)"; id="$(sed 's/ .*//' "$w.out")"; td="$HUB/tasks/demo/$id"
+check "task: starting commit and branch go to the hooks" "TASK_SHA=$first TASK_BRANCH=agent/$id" "$o"
+g commit -q --allow-empty -m work; echo '{"type":"system","subtype":"init","session_id":"s-sha"}' > "$td/log.jsonl"; echo 0 > "$td/exit"
+check "reply: still the starting commit" "TASK_SHA=$first TASK_BRANCH=agent/$id" "$(envs cmd_reply "$id" more)"
+sed '/^SHA=/d' "$td/meta" > "$w.meta"; cp "$w.meta" "$td/meta"; echo 0 > "$td/exit"
+check "reply to a task from before: where its branch started" "TASK_SHA=$first TASK_BRANCH=agent/$id" "$(envs cmd_reply "$id" more)"
+cp "$w.env" "$(env_file demo)"; rm -rf "$w" "$w".* "$td" "$HUB/sessions/demo/-s"
 
 # --account: a task on another account than the container's gets that Claude token; the rest is the container's.
 w="$(mktemp -d)"; cp "$(env_file demo)" "$w/env.bak"

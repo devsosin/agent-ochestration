@@ -14,7 +14,7 @@
 #?   proj alias <name> <별칭>                    name the hub matches (e.g. 스모크)
 #?   proj image <name> agent-hub:base|web|rust|rust-web   (new and add pick it from the code)
 #? This machine
-#?   proj build                                  build the images (also updates Claude Code); then proj up <name>
+#?   proj build                                  build the images (also updates Claude Code), prune replaced ones; then proj up <name>
 
 # Agent images carry the git tree of image/ they were built from, so a host proj newer than the images (pulled, not
 # rebuilt) is noticed: agent-run, hooks and plugin loading live in the image, settings come from the host.
@@ -45,14 +45,22 @@ claude_code_latest() { # the newest Claude Code version on npm, or "latest" when
   echo "${v:-latest}"
 }
 
+BUILD_CACHE_MAX=20gb   # of the whole builder; the least recently used goes first
+build_prune() { # after a build: untagged images of ours (one a container still uses stays) and cache over the limit. Never volumes.
+  docker image prune -f --filter "label=$IMAGE_REV_LABEL" || echo "proj: warning: could not remove the replaced images" >&2
+  docker buildx prune -f --max-used-space "$BUILD_CACHE_MAX" >/dev/null \
+    || echo "proj: warning: could not limit the build cache (docker buildx prune --max-used-space needs a recent buildx)" >&2
+}
+
 cmd_build() {
-  docker build -t agent-hub:dockerproxy "$REPO_DIR/dockerproxy"
+  docker build --label "$IMAGE_REV_LABEL=$(image_rev)" -t agent-hub:dockerproxy "$REPO_DIR/dockerproxy"
   local tg f name want ver
   # An exact version, not "latest": Docker would reuse the cached install layer and keep the old CLI (and its model aliases).
   ver="$(claude_code_latest)"
   for tg in base web rust rust-web; do
     docker build --target "$tg" --build-arg "CLAUDE_CODE_VERSION=$ver" --label "$IMAGE_REV_LABEL=$(image_rev)" -t "agent-hub:$tg" "$REPO_DIR/image"
   done
+  build_prune
   # Images before the web split had Playwright in base: point out projects whose code now needs another image.
   for f in "$HUB"/projects/*.env; do
     [ -f "$f" ] || continue
