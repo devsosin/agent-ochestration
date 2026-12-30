@@ -37,9 +37,11 @@ inner_worktree() { # inner_worktree <repo> <worktree>: another worktree inside i
   done | head -1
 }
 
-worktree_used() { # worktree_used <worktree> <task dir>: last commit or checkout in it, or end of its task (epoch seconds)
+worktree_tasks() { grep -lxF "WORKDIR=$2" "$HUB/tasks/$1"/*/meta 2>/dev/null | sed 's,/meta$,,' || true; }   # worktree_tasks <project> <worktree>: --from tasks share one
+
+worktree_used() { # worktree_used <worktree> <project>: last commit or checkout in it, or end of a task there (epoch seconds)
   local g; g="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)"
-  { stat -f %m "$g/logs/HEAD" 2>/dev/null; stat -f %m "$2/exit" 2>/dev/null; echo 0; } | sort -n | tail -1
+  { stat -f %m "$g/logs/HEAD" 2>/dev/null; worktree_tasks "$2" "$1" | while IFS= read -r t; do stat -f %m "$t/exit" 2>/dev/null || true; done; echo 0; } | sort -n | tail -1
 }
 
 in_use() { # in_use <worktree> <running tasks' folders, one per line>
@@ -67,10 +69,9 @@ clean_repo() { # clean_repo <project> <repo> <unused hours> <1 = only show> <1 =
   while IFS="$(printf '\t')" read -r locked w; do
     [ -d "$w" ] || continue
     case "$w" in "$repo"/*) ;; *) continue ;; esac
-    d="$HUB/tasks/$project/$(basename "$w")"
     if [ "$locked" = locked ]; then keep "locked"; continue; fi
     if in_use "$w" "$busy"; then keep "a task is running"; continue; fi
-    if [ $(( $(date +%s) - $(worktree_used "$w" "$d") )) -lt $(( hours * 3600 )) ]; then keep "used in the last ${hours}h"; continue; fi
+    if [ $(( $(date +%s) - $(worktree_used "$w" "$project") )) -lt $(( hours * 3600 )) ]; then keep "used in the last ${hours}h"; continue; fi
     if ! st="$(git -C "$w" status --porcelain 2>/dev/null)" || [ -n "$st" ]; then keep "uncommitted changes"; continue; fi
     if [ -z "$dry" ] && [ -n "$(inner_worktree "$repo" "$w")" ]; then keep "holds another worktree"; continue; fi
     head="$(git -C "$w" rev-parse HEAD)"
@@ -84,10 +85,10 @@ clean_repo() { # clean_repo <project> <repo> <unused hours> <1 = only show> <1 =
     if [ -n "$dry" ]; then echo "would remove $(tilde "$w")"; continue; fi
     b="$(git -C "$w" symbolic-ref -q --short HEAD || true)"
     git -C "$repo" worktree remove "$w" 2>/dev/null </dev/null || { keep "git refused"; continue; }
-    if [ -f "$d/meta" ]; then
+    worktree_tasks "$project" "$w" | while IFS= read -r d; do
       [ -z "$b" ] || [ "$b" = "$(meta "$d" BRANCH)" ] || echo "BRANCH=$b" >> "$d/meta"   # the agent renamed it; reply needs the name
       touch "$d/closed"
-    fi
+    done
     echo "removed  $(tilde "$w")${b:+ (branch $b kept)}"
   done <<EOF2
 $list
@@ -172,6 +173,7 @@ cmd_close() {
   case "$w" in
     */.worktrees/*)
       if [ -n "$b" ] && [ -d "$w" ]; then
+        in="$(folder_users "$w" "$d" | head -1)"; [ -z "$in" ] || die "task $in works in $(tilde "$w")"
         in="$(inner_worktree "$(dirname "$(dirname "$w")")" "$w")"
         [ -z "$in" ] || die "another worktree is inside it: $(tilde "$in"). Check it and remove it first (git worktree remove)"
         # Refuses on uncommitted changes, so nothing is lost; the branch stays.

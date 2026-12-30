@@ -105,7 +105,7 @@
    - 시작 전 호스트에서 `git fetch origin` + `git remote set-head origin --auto`: 원격에서 default branch를 바꾸면 따라가고(로컬에 없으면 만듦), 로컬 기본 브랜치가 뒤처졌으면 `origin/<기본>`에서 갈라 나온 뒤 로컬도 fast-forward. `agent/<id>`에는 upstream을 걸지 않음. 원격이 없으면 건너뛰고, fetch 실패·로컬과 원격이 갈라진 경우는 경고 후 로컬 기본 브랜치에서 시작. `--from`은 fetch하지 않음.
    - 에이전트가 서브에이전트로 병렬 작업을 나누면 서브에이전트마다 worktree 격리(`isolation: worktree`, `.claude/worktrees/`)를 쓰도록 시스템 프롬프트로 안내.
    - 모든 작업에 시스템 프롬프트로 안내: 서브에이전트는 foreground 로 실행하고 기다림(턴 종료 시 중단·미커밋 worktree 남음), 끝내기 전에 작업이 만든 스크래치 컨테이너·임시 파일 정리(`target/`·`node_modules`·`.pnpm-store`는 남김), 빌드·테스트는 차례를 기다릴 수 있으니 제한 시간을 길게, 임시 파일 이름에 작업 id 포함 또는 `mktemp`(병렬 작업이 `/tmp` 공유).
-   - `--worktree`: `.worktrees/<id>`에 같은 브랜치를 만들고 거기서 실행(같은 프로젝트 병렬 작업용).
+   - `--worktree`: `.worktrees/<id>`에 같은 브랜치를 만들고 거기서 실행(같은 프로젝트 병렬 작업용). `--from <작업>`과 함께면 그 작업의 worktree와 브랜치를 그대로 이어 씀(빌드 결과 재사용). 실행 중인 작업이 있거나, 추적 중인 파일에 커밋 안 된 변경이 있거나, 잠겨 있으면 이유를 알리고 새 worktree.
    - 커밋이 없는 저장소·워크스페이스 루트: 폴더에서 바로 실행하고 브랜치를 만들지 않음.
 2. `proj status` / `proj logs <id> -f`로 진행 확인.
 3. `proj diff <id>` → VS Code로 프로젝트 폴더(`--worktree`면 worktree)를 열어 diff 확인.

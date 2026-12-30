@@ -5,7 +5,7 @@
 #?   proj task <name> [options] <prompt...|->    new task on a new branch agent/<id> (- reads the prompt from stdin)
 #?       --repo <folder>          a workspace's repo (without it: the workspace root)
 #?       --worktree               run in .worktrees/<id>, in parallel with the checkout's task
-#?       --from <task|branch>     new session on top of that branch
+#?       --from <task|branch>     new session on top of that branch; when it is to have a worktree, that task's own if free
 #?       --model <model>          opus|sonnet|haiku or a full name, for this task and its replies
 #?       --account <alias>        account of this task and its replies (default: the one with the most room)
 #?       --size small|large       how much of the account's limits it needs (default: large for opus, else small)
@@ -204,7 +204,7 @@ launch() { # launch <task dir> [session id to resume]
   sys="You run inside an agent-hub project container. Task $id, working directory $workdir"
   if [ -n "$(meta "$d" BRANCH)" ]; then
     sys="$sys on branch $(meta "$d" BRANCH) (from $(meta "$d" BASE)). Commit your changes on this branch with clear messages; do not switch branches."
-    [ -z "$(meta "$d" FROM)" ] || sys="$sys $(meta "$d" BASE) holds earlier work on this topic from another session: read its git log and its diff against the default branch before you continue."
+    sys="$sys$(earlier_note "$d")"
     sys="$sys If you split work across parallel subagents that edit files, give each one its own worktree (Agent tool isolation: \"worktree\") and merge their results into this branch."
   else
     sys="$sys on the checked-out branch. Do not commit unless the task asks."
@@ -255,7 +255,7 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
     sys="You are the task agent of an agent-hub project container (not a helper). Task $id, working directory $workdir"
     if [ -n "$(meta "$d" BRANCH)" ]; then
       sys="$sys on branch $(meta "$d" BRANCH) (from $(meta "$d" BASE)). Commit your changes on this branch with clear messages; do not switch branches."
-      [ -z "$(meta "$d" FROM)" ] || sys="$sys $(meta "$d" BASE) holds earlier work on this topic: read its git log and its diff against the default branch before you continue."
+      sys="$sys$(earlier_note "$d")"
     else
       sys="$sys on the checked-out branch. Do not commit unless the task asks."
     fi
@@ -305,6 +305,32 @@ base_start() { # base_start <repo> <branch>: origin/<branch> when the local bran
   fi
 }
 
+earlier_note() { # earlier_note <task dir>: for a --from task
+  local f; f="$(meta "$1" FROM)"; [ -n "$f" ] || return 0
+  [ "$f" != "$(meta "$1" BRANCH)" ] || f="This branch"   # it goes on in the earlier task's worktree
+  printf ' %s holds earlier work on this topic from another session: read its git log and its diff against the default branch before you continue.' "$f"
+}
+folder_users() { # folder_users <folder> [not this task dir]: tasks that run in this very folder, or were started there within the last minute
+  local t
+  { running_tasks; grep -lxF "WORKDIR=$1" "$HUB"/tasks/*/*/meta 2>/dev/null | while IFS= read -r t; do
+      [ -f "${t%/meta}/exit" ] || [ -z "$(find "$t" -mmin -1 2>/dev/null)" ] || echo "${t%/meta}"
+    done; } | sort -u | while IFS= read -r t; do
+    [ "$t" = "${2:-}" ] || [ "$(meta "$t" WORKDIR)" != "$1" ] || basename "$t"
+  done
+}
+reuse_worktree() { # reuse_worktree <repo> <earlier task's dir>: prints its worktree when a --from task can go on in it, so that
+  # build output there (target/) is used again. Otherwise says why not on stderr.
+  local w b why=""; w="$(meta "$2" WORKDIR)"
+  case "$w" in "$1"/.worktrees/*) [ -d "$w" ] || return 0 ;; *) return 0 ;; esac
+  b="$(git -C "$w" symbolic-ref -q --short HEAD || true)"
+  if [ -z "$b" ] || [ "$b" = "$(default_branch "$1")" ]; then why="it is not on a branch of its own"
+  elif [ -n "$(folder_users "$w")" ]; then why="task $(folder_users "$w" | head -1) works in it"
+  elif [ -n "$(git -C "$w" status --porcelain --untracked-files=no)" ]; then why="it has uncommitted changes"
+  elif git -C "$1" worktree list --porcelain | awk -v w="$w" '/^worktree / { on = substr($0, 10) == w } on && /^locked/ { f = 1 } END { exit !f }'; then why="it is locked"
+  else echo "$w"; return; fi
+  echo "proj: new worktree, $(tilde "$w") is not reused: $why" >&2
+}
+
 task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks, then sets WORKDIR BRANCH BASE (git changes only after all checks)
   local dir="$1" id="$2" wt="$3" t tw start
   WORKDIR="$dir"; BRANCH=""; BASE=""
@@ -348,7 +374,7 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
 }
 
 cmd_task() {
-  local name="${1:-}" wt=0 sub="" from="" merge="" model="" account="" size="" queue="" agent=claude id dir d t prompt WORKDIR BRANCH BASE
+  local name="${1:-}" wt=0 sub="" from="" merge="" model="" account="" size="" queue="" agent=claude id dir d t earlier="" reuse="" prompt WORKDIR BRANCH BASE
   require_project "$name"; shift
   while :; do
     case "${1:-}" in
@@ -389,7 +415,7 @@ cmd_task() {
   fi
   [ -n "$size" ] || size="$(model_size "${model:-$(project_var "$name" MODEL || true)}")"
   if [ -n "$from" ] && [ -d "$(task_dir "$from" 2>/dev/null || true)" ]; then
-    from="$(meta "$(task_dir "$from")" BRANCH)"
+    earlier="$(task_dir "$from")"; from="$(meta "$earlier" BRANCH)"
     [ -n "$from" ] || die "task has no branch to continue from"
   fi
   dir="$(project_var "$name" PROJECT_DIR)"
@@ -406,7 +432,10 @@ cmd_task() {
   id="$(new_task_id "$name")"
   d="$HUB/tasks/$name/$id"
   trap "rmdir $(printf %q "$d") 2>/dev/null || true" EXIT   # a failed check drops the empty reservation
-  task_workdir "$dir" "$id" "$wt" "$from"
+  [ "$wt" = 0 ] || [ -z "$earlier" ] || reuse="$(reuse_worktree "$dir" "$earlier")"
+  if [ -n "$reuse" ]; then
+    WORKDIR="$reuse"; BRANCH="$(git -C "$reuse" symbolic-ref --short HEAD)"; BASE="$(git -C "$reuse" rev-parse HEAD)"; from="$BRANCH"
+  else task_workdir "$dir" "$id" "$wt" "$from"; fi
   printf '%s\n' "$prompt" > "$d/prompt.txt"
   printf '## %s\n%s\n\n' "$(date '+%F %T')" "$prompt" > "$d/prompts.log"
   printf 'PROJECT=%s\nWORKDIR=%s\nBRANCH=%s\nBASE=%s\nSHA=%s\nCREATED=%s\n' "$name" "$WORKDIR" "$BRANCH" "$BASE" \
@@ -451,11 +480,9 @@ cmd_reply() {
   # Resume needs the session file and the folder it ran in; otherwise start fresh from the task's branch.
   [ -d "$w" ] && { [ "$(meta "$d" AGENT)" = codex ] || [ -n "$(find "$HUB/sessions/$(meta "$d" PROJECT)" -name "$sid.jsonl" 2>/dev/null | head -1)" ]; } \
     || die "cannot resume $id: its session or folder is gone. Start a new session from its branch: proj task $(meta "$d" PROJECT) --from $id <prompt>"
+  if [ -n "$b" ]; then t="$(folder_users "$w" "$d" | head -1)"; [ -z "$t" ] || busy "task $t is working in $(tilde "$w"); wait for it"; fi
   if [ -n "$b" ] && [ -d "$w" ] && [ "$(git -C "$w" rev-parse --abbrev-ref HEAD)" != "$b" ]; then
     # Checkout task whose checkout moved on (proj close or a later task): resume on its own branch.
-    for t in $(running_tasks); do
-      [ "$(meta "$t" WORKDIR)" != "$w" ] || busy "task $(basename "$t") is working in $(tilde "$w"); wait for it"
-    done
     [ -z "$(git -C "$w" status --porcelain)" ] || die "$(tilde "$w") has uncommitted changes; commit or discard them first"
     git -C "$w" switch -q "$b"
   fi
