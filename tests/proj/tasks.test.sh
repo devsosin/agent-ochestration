@@ -44,7 +44,7 @@ check "status: state of every unfinished task" "running running lost lost " "$(a
 check "status: count and prompt's first line" "tasks running 2/$MAX_TASKS (MAX_TASKS)|first line" "$(sed -n 1p "$AGENT_HUB_HOME/status.out")|$(sed -n 's/^1 .* running  *a  *-  *//p' "$AGENT_HUB_HOME/status.out")"
 check "status calls docker once per project with unfinished tasks" "exec exec " "$(tr '\n' ' ' < "$AGENT_HUB_HOME/docker-status.log")"
 check "ls counts running tasks" "running 2" "$(awk '$1 == "many" {print $3, $4}' "$AGENT_HUB_HOME/ls.out")"
-check "ls: each running task with its account and size" "  - 1  a  small|  - 2  b  large|" "$(grep '^  - ' "$AGENT_HUB_HOME/ls.out" | tr '\n' '|')"
+check "ls: each running task with its account and size" "  - 1 in progress a small|  - 2 in progress b large|" "$(sed -n '/^  - /{s/   */ /g;s/^ /  /;p;}' "$AGENT_HUB_HOME/ls.out" | tr '\n' '|')"
 check "status: account of every task" "a b a a " "$(awk '$2 == "many" {print $4}' "$AGENT_HUB_HOME/status.out" | tr '\n' ' ')"
 printf 'ACCOUNT=a\nHELPER=main\nAGENT=codex\n' > "$AGENT_HUB_HOME/tasks/many/4/meta"
 check "a codex task shows its Codex account" codex:main "$(run_account "$AGENT_HUB_HOME/tasks/many/4")"

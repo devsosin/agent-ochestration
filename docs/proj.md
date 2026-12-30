@@ -27,7 +27,7 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `proj ls` | 프로젝트, 종류(`repo`/`ws`, 폴더가 없으면 `gone`), 컨테이너 상태, 실행 중 작업 수, 별칭. 그 아래 실행 중 작업마다 `- <task>  <계정>  <크기>`. 크기는 예상 사용량(`small`/`large`, 아래 "계정별 자리와 대기열"), Codex 작업은 `codex:<이름>`만 |
+| `proj ls` | 프로젝트, 종류(`repo`/`ws`, 폴더가 없으면 `gone`), 컨테이너 상태, 실행 중 작업 수, 별칭. 그 아래 작업마다 `- <task>  in progress\|in queue  <계정>  <크기>` (대기 중이면 대기 id, 계정이 정해지지 않았으면 `any`). 크기는 예상 사용량(`small`/`large`, 아래 "계정별 자리와 대기열"), Codex 작업은 `codex:<이름>`만 |
 | `proj new <name> [--repo URL\|owner/name] [--alias 별칭] [--image I] [--mem 6g] [--profile dev\|marketing]` | `$WORKSPACE_ROOT/<name>`을 clone(`owner/name`은 호스트 `gh`로, 비공개 포함)·새로 만들기(빈 초기 커밋)·기존 폴더 등록 후 컨테이너 시작. 이미지를 안 주면 코드로 고름(아래 "이미지"), 마케팅 프로필은 `base`. 프로필 기본 `dev` (아래 "권한·훅 프로필") |
 | `proj new <name> --create [--public]` | 위와 같이 새로 만들고, 호스트 `gh`로 GitHub 저장소(기본 비공개)를 만들어 `origin`으로 push |
 | `proj new <name> --workspace` | 여러 저장소를 담는 빈 워크스페이스 폴더 (루트는 git 저장소가 아님) |
