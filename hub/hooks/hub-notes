@@ -10,13 +10,13 @@
 #                                proposal, is held once to ask whether it belongs in Relay. Only when a HUB.md names Relay.
 #   hub-notes forget <hub home>  SessionStart: a new, resumed or compacted context sees every file again.
 # A HUB.md may name Relay documents (`relay: <space>/<document>`, any number): lasting rules and knowledge the user approved
-# there. `pre` lists their names, shows sections approved since the last time (once) and the few that match the prompt being
-# sent; never whole documents. RELAY_URL and RELAY_AUTH_FILE (a file with the whole auth header) come from
+# there. `pre` lists their names, shows sections approved since the last time (once) and, the first time in a chat, the few that
+# match the prompt being sent; never whole documents. RELAY_URL and RELAY_AUTH_FILE (a file with the whole auth header) come from
 # <hub home>/config. The key only ever goes to curl as `-H @file`: never read it into a variable, argument or message.
 # The parts of the hub's guide that only some work needs (hub/guides/relay.md, codex.md) are shown by `pre` once per chat, at
 # the first command that needs them. The Relay server's own guide is kept as <hub home>/hub/.relay-cache/guide.
 # Everything fails open: a broken hook never stops the hub.
-# Outside the project checkout on purpose: an uncommitted file there makes `proj task` refuse, and a committed one goes
+# Outside the project checkout on purpose: an edited, committed file there makes `proj task` refuse, and it goes
 # back in time on every branch switch.
 mode="${1:-}"; hub="${2:-$HOME/.agent-hub}"
 MAX_BYTES=4000
@@ -66,9 +66,23 @@ current() { # current <project>: its HUB.md, with a pointer to one in the projec
   o="$(sed -n 's/^PROJECT_DIR=//p' "$hub/projects/$1.env" 2>/dev/null | tail -1)/HUB.md"
   [ ! -f "$o" ] || echo "(The project folder has its own $o: read it too, and bring what still holds into $(notes "$1"), without history or decision records.)"
 }
+own_change() { # own_change <project> <the file before>: adds what this chat did to the file to what it has seen; what
+  # another chat did stays different and is shown. Fails when the two cannot be told apart (changes on the same lines).
+  seen="$state/$1.seen"; [ -f "$seen" ] || return
+  current "$1" > "$seen.now"
+  { cat "$2"; tail -n +"$(($(wc -l < "$(notes "$1")") + 1))" "$seen.now"; } > "$seen.was"   # with the line `current` adds
+  if git merge-file -p "$seen" "$seen.was" "$seen.now" > "$seen.new" 2>/dev/null; then mv "$seen.new" "$seen"; r=0; else r=1; fi
+  rm -f "$seen.now" "$seen.was" "$seen.new"; return $r
+}
 own_edit() { # own_edit <project>: this chat's Edit or Write of HUB.md is nothing new to it, so `pre` need not show it.
   # Made on what the chat has seen, not on the file: lines another chat changed meanwhile still differ and are shown.
-  seen="$state/$1.seen"; [ -f "$seen" ] || return 0
+  seen="$state/$1.seen"
+  # Not shown yet, but Edit and Write only work on a file the chat has read.
+  [ -f "$seen" ] || { mkdir -p "$state" 2>/dev/null && current "$1" > "$seen"; return 0; }
+  if printf '%s' "$in" | jq -e '.tool_response.originalFile | strings' >/dev/null 2>&1; then
+    printf '%s' "$in" | jq -j '.tool_response.originalFile' > "$seen.before"
+    own_change "$1" "$seen.before"; r=$?; rm -f "$seen.before"; [ $r != 0 ] || return 0
+  fi
   if printf '%s' "$in" | jq -e '.tool_input | has("content")' >/dev/null 2>&1; then
     [ "$(printf '%s' "$in" | jq -r '.tool_input.content')" = "$(cat "$(notes "$1")")" ] || return 0
     new="$(current "$1")"
@@ -154,20 +168,21 @@ words() { # up to 8 words of the prompt to search for, the most repeated first, 
 }
 relay_search() { # relay_search <documents>: the 3 approved sections that fit the command best, at most 2,000 characters
   # One request per word: a query of many words may match nothing. Only the spaces HUB.md names.
-  s="$relay/search.$$"; i=0
+  # A section has to fit two of the words: every single word finds something.
+  s="$relay/search.$$"; i=0; found="$(words)"; min=2; [ "$(printf '%s\n' "$found" | grep -c .)" -gt 1 ] || min=1
   for space in $(printf '%s\n' $1 | sed 's#/.*##' | sort -u); do
-    for w in $(words); do
+    for w in $found; do
       i=$((i + 1))
       { [ "$(relay_get "$s.$i" search --data-urlencode "q=$w" --data-urlencode "workspace=$space" --data-urlencode limit=5)" = 200 ] \
         && jq -c --arg w "$w" --arg s "$space/" '(if type == "array" then . else [.[]? | arrays][0] // [] end) | map(objects | select(.ref | strings | startswith($s))) | to_entries[]
-          | .value + {score: (1 / (.key + 1) + (if "\(.value.itemTitle) \(.value.title)" | ascii_downcase | contains($w) then 1 else 0 end))}' "$s.$i" > "$s.$i.hits"; } 2>/dev/null &
+          | .value + {w: $w, score: (1 / (.key + 1) + (if "\(.value.itemTitle) \(.value.title)" | ascii_downcase | contains($w) then 1 else 0 end))}' "$s.$i" > "$s.$i.hits"; } 2>/dev/null &
     done
   done
   wait
   for d in $1; do c="$relay/$(relay_id "$d").json"; [ ! -f "$c" ] || jq -c --arg d "$d" '.sections[] | {full: "\($d)#\(.key)", body}' "$c"; done 2>/dev/null > "$s.bodies"
   set +f
-  cat "$s".*.hits 2>/dev/null | jq -rs --slurpfile b "$s.bodies" '($b | map({key: .full, value: .body}) | from_entries) as $body
-    | group_by(.ref) | sort_by(-(map(.score) | add)) | .[:3][] | .[0]
+  cat "$s".*.hits 2>/dev/null | jq -rs --argjson min "$min" --slurpfile b "$s.bodies" '($b | map({key: .full, value: .body}) | from_entries) as $body
+    | group_by(.ref) | map(select((map(.w) | unique | length) >= $min)) | sort_by(-(map(.score) | add)) | .[:3][] | .[0]
     | "* \(.ref) (\([.itemTitle, .title] | map(strings) | join(" > ")))\n\($body[.ref] // .excerpt // "")" | if length > 650 then .[:649] + "…" else . end' 2>/dev/null
   rm -f "$s".*
 }
@@ -197,6 +212,11 @@ case "$mode" in
     context UserPromptSubmit "If the user says something here that will matter for later work on a project too, update $hub/hub/projects/<project name>/HUB.md first, then act. It holds only what is true now: rewrite or delete the line it changes, no dates or history (see \"HUB.md\" in your guide).$split Do not mention this unless you wrote something." ;;
 
   pre)
+    rm -f "$state"/*.before
+    # A command that may write a HUB.md (sed, cat >): kept as it was, for `post` to see what the command changed.
+    ! printf '%s' "$in" | jq -r '.tool_input.command // empty' 2>/dev/null | grep -q 'HUB\.md' || for f in "$state"/*.seen; do
+      name="$(basename "$f" .seen)"; [ ! -f "$(notes "$name")" ] || cp "$(notes "$name")" "$state/$name.before"
+    done
     show=""; note=""; rshow=""; held=""; names="$(targets | tr '\n' ' ')"
     set -f
     docs="$(for name in $names; do relay_docs "$(notes "$name")"; done | sort -u)"
@@ -241,7 +261,8 @@ case "$mode" in
       [ -z "$unread" ] || warn="${warn}Could not be read, and there is no copy: $unread ($why). Their rules are unknown to you: tell the user.
 "
       now="$(current "$name")"
-      if [ ! -f "$state/$name.seen" ]; then hold=1; text="$(printf '%s\n' "$now" | head -c "$SHOW_BYTES")"
+      first=""
+      if [ ! -f "$state/$name.seen" ]; then hold=1; first=1; text="$(printf '%s\n' "$now" | head -c "$SHOW_BYTES")"
       else text="$(printf '%s\n' "$now" | diff "$state/$name.seen" - | sed -n 's/^> /+ /p; s/^< /- /p')"; [ -z "$text" ] || { hold=1; text="Changed lines (+ now, - before):
 $text"; }; fi
       if [ -z "$hold" ]; then [ -z "$warn" ] || note="$note
@@ -258,7 +279,7 @@ $text
       [ -z "$news" ] || news="Approved since you last looked:
 $(printf '%s' "$news" | chars 1500)
 "
-      hits=""; [ -n "$why" ] || hits="$(relay_search "$(relay_docs "$f")")"
+      hits=""; [ -z "$first" ] || [ -n "$why" ] || hits="$(relay_search "$(relay_docs "$f")")"
       [ -z "$hits" ] || hits="Found with words of your prompt:
 $(printf '%s' "$hits" | chars 1950)
 "
@@ -296,6 +317,12 @@ The Relay server's own guide changed: read $relay/guide again before you propose
         exit 0 ;;
       ?*) exit 0 ;;
     esac
+    for f in "$state"/*.before; do
+      [ -f "$f" ] || continue
+      name="$(basename "$f" .before)"
+      cmp -s "$f" "$(notes "$name")" || own_change "$name" "$f"
+      rm -f "$f"
+    done
     [ "$(printf '%s' "$in" | jq -r '.tool_response | type' 2>/dev/null)" = object ] || exit 0   # a failed call
     # Proposed, or about to be asked below: the stop hook need not ask again.
     ! printf '%s' "$in" | jq -r '.tool_input.command // empty' 2>/dev/null | grep -qE '/changes([^A-Za-z]|$)' || rm -f "$state/lasting"

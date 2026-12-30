@@ -55,6 +55,19 @@ check "at the limit already" yes "$(says "$(room three small "")" 'its 5-hour li
 at two 0.05 0.05
 check "an idle, hardly used account always takes a task" "" "$(USAGE_PLAN_MAX=0.2 room two large "")"
 
+# A ceiling of its own for one account, and for one task.
+check "ceiling: default, own, at most 98%, one task" "0.90 0.90 0.98 0.98 0.98" "$(plan_max two) $(USAGE_PLAN_MAX="0.90 one=0.98" plan_max two) $(USAGE_PLAN_MAX="0.90 one=0.98" plan_max one) $(USAGE_PLAN_MAX="0.9 one=1" plan_max one) $(OVER_LIMIT=1 plan_max two)"
+hist="$(cat "$HUB/usage/history.tsv")"
+for i in 1 2 3 4 5 6 7 8 9 10; do printf 'h%s\ttwo\tsmall\t2501%02d000000\t2501%02d000001\t0.01\t%s\n' $i $i $i "$([ $i -lt 9 ] && echo 0.005 || echo 0.03)"; done > "$HUB/usage/history.tsv"
+at two 0.10 0.93
+check "ceiling: 93% is refused by default, allowed with its own or --over-limit" "yes||" "$(says "$(room two small "")" 'limit 90%')|$(USAGE_PLAN_MAX="0.90 two=0.98" room two small "")|$(OVER_LIMIT=1 room two small "")"
+at two 0.10 0.96
+check "ceiling: above the default it counts with what tasks need at most: 96 + 3" yes "$(says "$(OVER_LIMIT=1 room two small "")" 'about 99% (limit 98%)')"
+at two 0.10 0.98; check "ceiling: never at 98%" yes "$(says "$(USAGE_MAX=1 OVER_LIMIT=1 room two small "")" 'its 7-day limit is at 98%')"
+at two 0.10 0.93; : > "$HUB/usage/history.tsv"
+check "ceiling: without figures the default stays" yes "$(says "$(OVER_LIMIT=1 room two small "")" 'limit 90%')"
+printf '%s\n' "$hist" > "$HUB/usage/history.tsv"; at two 0.05 0.05
+
 # take_place: the refusal helps to go on; places of starting projs count.
 running_tasks() { echo "$T/r1"; }
 MAX_TASKS=9; at one 0.10 0.10
@@ -100,7 +113,24 @@ EOF
 check "eight at once: one gets the place" 1 "$(for _ in 1 2 3 4 5 6 7 8; do /bin/bash "$HUB/try.sh" & done | grep -c got)"
 rm -rf "$T"/r1
 
-# proj usage lists what runs on each account.
+# Whoever was queued earlier goes first, also before a task started directly.
+waits() { mkdir -p "$HUB/queue/$1"; echo queued > "$HUB/queue/$1/state"; echo "$2" > "$HUB/queue/$1/account"; echo "$3" > "$HUB/queue/$1/out"; printf 'task\ndemo\n' > "$HUB/queue/$1/args"; }
+start() { ( queue_kick() { :; }; usage_probe() { :; }; take_place "$1" small demo; echo "$PLACE_ACCOUNT" ) 2>&1 || true; rm -f "$HUB/slots/r.$$"; }
+rm -f "$HUB"/slots/r.*; at one 0.1 0.1; at two 0.2 0.1; at three 0.3 0.1
+waits q1-1 one "proj: no room for a large task on account one: x"
+check "queue first: its account is refused, others are not, auto takes another" "yes two two codex:c" "$(says "$(start one)" 'q1-1 goes first: room on one') $(start two) $(start '') $(start codex:c)"
+check "queue first: only for what was queued later" "one yes" "$(AGENT_HUB_QUEUE_ID=q1-1 start one) $(says "$(AGENT_HUB_QUEUE_ID=q2-1 start one)" 'q1-1 goes first')"
+echo "proj: q0-1 goes first: room on one is what" > "$HUB/queue/q1-1/out"
+check "queue first: one that waits behind another holds its account too" yes "$(says "$(start one)" 'q1-1 goes first')"
+ln -s "$PPID" "$HUB/queue/runner"
+check "a runner from before a git pull is not held up by its own entry" "" "$(queue_before)"; rm "$HUB/queue/runner"
+waits q1-1 any "proj: no room for a large task on any account:"
+check "queue first: waiting for any account" "yes yes" "$(says "$(start two)" 'q1-1 goes first') $(says "$(start '')" 'q1-1 goes first')"
+waits q1-1 one "proj: MAX_TASKS=2 tasks already running"
+check "queue first: waiting for one of the MAX_TASKS places" "yes yes" "$(says "$(start two)" 'q1-1 goes first') $(says "$(start codex:c)" 'q1-1 goes first')"
+waits q1-1 one "proj: task t is already working in ~/x; wait for it"
+check "waiting for a folder: holds only that checkout" "one q1-1  " "$(start one) $(queue_folder demo '') $(queue_folder demo sub) $(queue_folder other '')"
+rm -r "$HUB/queue"
 
 # The whole way through bin/proj with a fake docker: a task holds the account, the queued one starts after it.
 mkdir "$HUB/bin" "$HUB/work"; unset -f running_tasks
@@ -132,6 +162,7 @@ prompt' 2>&1)"; q="$(printf '%s\n' "$o" | sed -n 's/^queued as \(q[0-9-]*\):.*/\
 check "--queue: kept, listed by queue and status" "yes yes" "$(says "$(P queue)" "$q  queued  task demo  account any  second") $(says "$(P status)" "$q  queued")"
 check "status of a project and of the id: waiting tasks too" "yes yes" "$(says "$(P status demo)" "$q  queued") $(says "$(P status "$q" nope)" "$q  queued")"
 check "ls: a waiting task" "in queue any large" "$(P ls | sed -nE 's/^  - [^ ]+ +(in [a-z]+) +/\1 /p' | tr -s ' ' | paste -sd'|' -)"
+check "a direct start waits behind it, even with a free place" "75 yes" "$(o="$(P task demo --model sonnet later 2>&1)" && rc=0 || rc=$?; echo "$rc $(says "$o" "$q goes first")")"
 check "wait on a queued task: times out with the reason" "yes 3" "$(o="$(P wait "$q" 1)" && rc=0 || rc=$?; echo "$(says "$o" "still waits after 1s") $rc")"
 kill "$(cat "$T/$first/pid")"; echo 0 > "$T/$first/exit"
 i=0; while [ "$(queue_state "$q")" = queued ] && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
@@ -151,6 +182,8 @@ check "queue rm takes only queue ids" "usage" "$(P queue rm ../tasks 2>&1 | grep
 o="$(P task demo --repo nope --queue x 2>&1)" && rc=0 || rc=$?
 check "--queue: a wrong command fails at once" "1 yes 1" "$rc $(says "$o" 'no folder nope') $(ls -d "$HUB"/queue/q* | grep -c .)"
 check "--size and --queue do not go with --codex" "yes yes" "$(says "$(P task demo --codex --size small x 2>&1 || true)" 'do not go with --codex') $(says "$(P task demo --size big x 2>&1 || true)" '--size takes')"
+o="$(P task demo --size large --over-limit --queue four 2>&1)"; q="$(printf '%s\n' "$o" | sed -n 's/^queued as \(q[0-9-]*\):.*/\1/p')"
+check "--over-limit stays with a queued task" 1 "$(grep -c '^--over-limit$' "$HUB/queue/$q/args")"; P queue rm "$q" >/dev/null
 kill "$(cat "$T/$third/pid")" 2>/dev/null || true
 
 finish

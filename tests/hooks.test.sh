@@ -441,6 +441,10 @@ check "issue stop: task that changed nothing passes" "" "$(AGENT_HUB_TASK_SHA="$
 echo b > "$G/w/f"; check "issue stop: uncommitted change blocks" block "$(AGENT_HUB_TASK_SHA="$first" stp 1800000000 | jq -r .decision)"
 gw commit -qam b; check "issue stop: committed change blocks" block "$(AGENT_HUB_TASK_SHA="$first" stp 1800000000 | jq -r .decision)"
 check "issue stop: a commit that is gone does not count as unchanged" block "$(AGENT_HUB_TASK_SHA=0123456789012345678901234567890123456789 stp 1800000000 | jq -r .decision)"
+stx() { jq -nc --arg d "$G/w" --arg m "$1" '{cwd: $d, stop_hook_active: false, last_assistant_message: $m}' | AGENT_HUB_TASKS_DIR="$G/tk" AGENT_HUB_TASK_ID=t AGENT_HUB_TASK_START=1800000000 PATH="$G/bin:$PATH" "$H/pr-check" stop | jq -r .decision; }
+mkdir -p "$G/tk/t"; o="$(stx 'Left: docs/plans/x.md, next')"; echo "150 156005" > "$G/tk/t/context"
+check "issue stop: not when the task stops at its context limit, unless it is complete" "block||block" "$o|$(stx 'done
+Left: docs/plans/x.md, next')|$(stx '**Left:** nothing')"
 check "issue stop: gh failing passes" "" "$(touch "$G/fail"; stp 1800000000 2>&1; rm "$G/fail")"
 
 prp() { # prp <command> [tool_response JSON]: the context pr-check post adds
@@ -493,5 +497,28 @@ check "context: noted for proj status" "150 156005|200 206005|" "$(tr '\n' '|' <
 check "context: no record folder, silent" - "$(ID=gone ctx 2>/dev/null)"
 head -c 400000 /dev/zero | tr '\0' x | jq -Rc '{type: "user", text: .}' >> "$C/log"; mkdir "$C/tasks/t2"
 check "context: found before a long tail" 206k "$(ID=t2 ctx)"
+
+# pause-push: after a stop at the context limit no commit stays on this machine only.
+P="$T/pp"; mkdir -p "$P/t"; git init -q --bare -b main "$P/o.git"; git clone -q "$P/o.git" "$P/r" 2>/dev/null; R="$P/r"
+gp() { git -C "$R" -c user.name=t -c user.email=t@t "$@"; }
+git -C "$R" config user.name t; git -C "$R" config user.email t@t; git -C "$R" switch -q -c main 2>/dev/null
+echo a > "$R/a"; gp add a; gp commit -q -m a; gp push -q origin main 2>/dev/null; gp remote set-head origin main; gp switch -q -c agent/p1
+pp() { rm -f "$P/t/pushed"; "$H/pause-push" "$P/t" "$R"; cat "$P/t/pushed" 2>/dev/null || echo -; }
+on() { git -C "$P/o.git" rev-parse -q --verify "refs/heads/$1" 2>/dev/null; }
+report() { jq -nc --arg r "$1" '{type: "result", result: $r}' > "$P/t/log.jsonl"; }
+report "Left: docs/plans/x.md, next"
+check "pause-push: nothing without a context notice" - "$(pp)"
+echo "150 156005" > "$P/t/context"; gp commit -q --allow-empty -m one; echo b > "$R/a"; echo n > "$R/new"
+o="$(pp)"; check "pause-push: commits tracked changes, pushes, names new files" "pushed agent/p1 ($(gp rev-parse --short HEAD)), with a wip commit of the uncommitted changes, 1 new file(s) not in git stay here" "$o"
+check "pause-push: the branch is on the remote, the new file untouched" "$(gp rev-parse HEAD) b n" "$(on agent/p1) $(git -C "$P/o.git" show agent/p1:a) $(cat "$R/new")"
+rm "$R/new"; report "Left: nothing"; gp commit -q --allow-empty -m two; check "pause-push: a finished task is left alone" - "$(pp)"
+report "no line"; printf 'ghp_%s\n' "$(printf 'a%.0s' $(seq 36))" > "$R/a"
+o="$(pp)"; check "pause-push: the guard keeps a token out of the commit" "yes yes" "$(case "$o" in *"possible secret"*) echo yes ;; esac) $([ "$(on agent/p1)" = "$(gp rev-parse HEAD)" ] && git -C "$P/o.git" show agent/p1:a | grep -q '^b$' && [ -n "$(git -C "$R" diff --name-only)" ] && echo yes)"
+gp checkout -q a; gp commit -q --amend --allow-empty -m rewritten; old="$(on agent/p1)"
+check "pause-push: never forces" "not pushed: git push failed (stderr.log) $old" "$(pp) $(on agent/p1)"
+m="$(on main)"; gp switch -q main; gp commit -q --allow-empty -m direct
+check "pause-push: never the default branch" "not pushed: main is not a task branch $m" "$(pp) $(on main)"
+git -C "$R" switch -q agent/p1; touch "$R/.git/MERGE_HEAD"; check "pause-push: not in the middle of a merge" "not pushed: a merge or rebase is not finished" "$(pp)"; rm "$R/.git/MERGE_HEAD"
+git -C "$R" remote remove origin; check "pause-push: no remote" "not pushed: no remote" "$(pp)"
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

@@ -26,8 +26,10 @@ usage_source() { # newest file holding the account's rate-limit data (task log o
     | while read -r m f; do [ -z "$(usage_event "$f")" ] || { echo "$m $f"; break; }; done || true   # no file: no output, not an error
 }
 
+# env LC_ALL=C, never LC_ALL=C alone, here and everywhere in lib/: Homebrew's bash changes its own locale for the latter, and
+# in a pipeline that runs macOS libraries in a forked process, which crashes (Segmentation fault: 11, output lost).
 usage_event() { # usage_event <log>: its last rate-limit event of the account the task runs on now (see usage_switch)
-  LC_ALL=C awk '/^\{"type":"agent-hub","account":/ { e = "" } /"rate_limit_event"/ { e = $0 } END { if (e != "") print e }' "$1"
+  env LC_ALL=C awk '/^\{"type":"agent-hub","account":/ { e = "" } /"rate_limit_event"/ { e = $0 } END { if (e != "") print e }' "$1"
 }
 
 usage_switch() { # usage_switch <task dir> <old alias> <new alias>: a task goes on with another account. Its log so far holds

@@ -13,7 +13,7 @@ mac-agent/
 ├── image/                   # Agent image: Dockerfile (targets base, web, rust, rust-web) + files copied into it
 │   ├── managed-settings.json  # default managed settings; bin/proj copies it per project (harness switch AGENT_HUB_HARNESS)
 │   ├── settings/            # permission + hook profiles: common.json + one team file (dev, marketing), merged per project
-│   ├── hooks/               # guard (.env, Codex logins, folder, settings, secrets, merge gate), secrets (denies printing tokens, redacts tool output and log.jsonl), pr-check (dev, tasks given an issue: link in the PR, issue updated before the end), cli-guard (Codex calls → guard), context-stop (tells a task at 150k/200k context to commit, note what is left in the plan and stop), worklog → /usr/local/lib/agent-hub/hooks
+│   ├── hooks/               # guard (.env, Codex logins, folder, settings, secrets, merge gate), secrets (denies printing tokens, redacts tool output and log.jsonl), pr-check (dev, tasks given an issue: link in the PR, issue updated before the end), cli-guard (Codex calls → guard), context-stop (tells a task at 150k/200k context to commit, note what is left in the plan and stop), pause-push (then pushes that task's branch), worklog → /usr/local/lib/agent-hub/hooks
 │   ├── agent-run            # loads the GitHub token, then execs claude (web images: with mcp.json)
 │   ├── ask-codex            # headless Codex CLI (read-only analysis, --write, --image; --task runs proj task --codex)
 │   ├── heavy, shim          # machine-wide queue for builds and tests; shim = cargo and pnpm on PATH
@@ -55,7 +55,7 @@ Runtime state lives outside the repo (never commit it):
 | `~/.agent-hub/idle.log`, `clean.stamp`, `browsers.stamp` | `proj idle` runs from launchd (`com.agent-hub.idle`); last automatic cleanup of worktrees and logs, and of unused Playwright browsers |
 | `~/.agent-hub/hub-settings.json` | `hub/settings.json` with paths rewritten for `WORKSPACE_ROOT`/`AGENT_HUB_HOME` (`proj hub run`) |
 | `~/.agent-hub/hub/` | hub working dir (`CLAUDE.md` symlink, `hub.log`); launchd: `~/Library/LaunchAgents/com.agent-hub.hub.plist` |
-| `~/.agent-hub/hub/projects/<name>/HUB.md` | what the hub needs to direct that project today (current state, what the user stressed, needed facts; no history), written by the hub (not in the checkout: an uncommitted file there blocks `proj task`); `hub/.notes-state/` holds which chat has seen which version, `hub/.relay-cache/` the last copies of Relay documents named by `relay:` lines |
+| `~/.agent-hub/hub/projects/<name>/HUB.md` | what the hub needs to direct that project today (current state, what the user stressed, needed facts; no history), written by the hub (not in the checkout: an edited, committed file there blocks `proj task`); `hub/.notes-state/` holds which chat has seen which version, `hub/.relay-cache/` the last copies of Relay documents named by `relay:` lines |
 | `~/.claude-<alias>/` | host Claude config per account (full login, used by the hub) |
 | `~/workspace/<name>/` (`WORKSPACE_ROOT`) | project checkout (tasks run here on `agent/<id>`); `--worktree` tasks in `.worktrees/<id>/` |
 | `~/workspace/refs/<repo>/` | reference repo clones (`proj ref`), pulled on the host before each task run; mounted read-only at `/refs/<repo>` only in projects listing them (`REFS` in `<name>.env`, compose override `<name>.refs.yml`) |

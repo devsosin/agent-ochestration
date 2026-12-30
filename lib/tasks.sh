@@ -5,14 +5,15 @@
 #?   proj task <name> [options] <prompt...|->    new task on a new branch agent/<id> (- reads the prompt from stdin)
 #?       --repo <folder>          a workspace's repo (without it: the workspace root)
 #?       --worktree               run in .worktrees/<id>, in parallel with the checkout's task
-#?       --from <task|branch>     new session on top of that branch
+#?       --from <task|branch>     new session on top of that branch; when it is to have a worktree, that task's own if free
 #?       --model <model>          opus|sonnet|haiku or a full name, for this task and its replies
 #?       --account <alias>        account of this task and its replies (default: the one with the most room)
 #?       --size small|large       how much of the account's limits it needs (default: large for opus, else small)
+#?       --over-limit             this task may take the account up to 98%, not only to USAGE_PLAN_MAX: only when the owner asks
 #?       --queue                  no room now: wait and start by itself (proj queue)
 #?       --merge                  the user asked to merge: lifts the merge guard
-#?       --codex                  Codex does the task, not Claude (not with --merge, --model, --size, --queue)
-#?   proj reply <task> [--account <alias>] [--size small|large] [--queue] <prompt...|->   continue the task's session (from now on with that account)
+#?       --codex                  Codex does the task, not Claude (not with --merge, --model, --size, --over-limit, --queue)
+#?   proj reply <task> [--account <alias>] [--size small|large] [--over-limit] [--queue] <prompt...|->   continue the task's session (from now on with that account)
 #?   proj wait <task|queue id> [secs]                     wait until it ends (default 1800 s), then show its status
 #?   proj status [name] [--all]                  running count, running and waiting tasks, the last 10 that ended (--all: every one)
 #?   proj status <task> [<task>...]              one task: state, model, context, cost, result; several: one line each
@@ -85,7 +86,7 @@ running_tasks() { # running_tasks [project] -> task dirs; one docker exec per pr
 
 result_field() { # last result event's field from log.jsonl
   # grep first: it drops nearly the whole log, which jq is slow to parse; jq then picks the real result events.
-  task_log "$1" | LC_ALL=C grep -F '"result"' 2>/dev/null \
+  task_log "$1" | env LC_ALL=C grep -F '"result"' 2>/dev/null \
     | jq -rs --arg k "$2" '[.[] | select(.type == "result")] | last | .[$k] // empty' 2>/dev/null || true
 }
 
@@ -120,7 +121,7 @@ task_result() { # the final answer: Claude's result event, or the last Codex mes
   if [ "$(meta "$1" AGENT)" = codex ]; then [ ! -f "$1/result.md" ] || cat "$1/result.md"; return; fi
   # A Stop hook (work log, issue, Rust check) makes the agent go on, and its last words are then about that only:
   # show what it had reported at each of those stops of the last run, too.
-  task_log "$1" | LC_ALL=C grep -E '"subtype":"init"|"type":"text"' 2>/dev/null | jq -nr '
+  task_log "$1" | env LC_ALL=C grep -E '"subtype":"init"|"type":"text"' 2>/dev/null | jq -nr '
     reduce (inputs | select(.parent_tool_use_id == null)) as $e ({};
       ([$e.message.content[]? | select(.type == "text") | .text] | join("\n\n")) as $t
       | if $e.subtype == "init" then {}
@@ -203,7 +204,9 @@ launch() { # launch <task dir> [session id to resume]
   sys="You run inside an agent-hub project container. Task $id, working directory $workdir"
   if [ -n "$(meta "$d" BRANCH)" ]; then
     sys="$sys on branch $(meta "$d" BRANCH) (from $(meta "$d" BASE)). Commit your changes on this branch with clear messages; do not switch branches."
-    [ -z "$(meta "$d" FROM)" ] || sys="$sys $(meta "$d" BASE) holds earlier work on this topic from another session: read its git log and its diff against the default branch before you continue."
+    sys="$sys$(earlier_note "$d")"
+    [ -z "$(git -C "$workdir" ls-files --others --exclude-standard 2>/dev/null | grep -m1 . || true)" ] || [ -n "$resume" ] \
+      || sys="$sys Untracked files that are here at the start are not yours: do not commit, change or delete them unless the task says so."
     sys="$sys If you split work across parallel subagents that edit files, give each one its own worktree (Agent tool isolation: \"worktree\") and merge their results into this branch."
   else
     sys="$sys on the checked-out branch. Do not commit unless the task asks."
@@ -219,10 +222,11 @@ launch() { # launch <task dir> [session id to resume]
   fi
   sys="$sys Run subagents in the foreground and wait for them: never end your turn while a background subagent runs (ending the task stops it and leaves its worktree uncommitted). Before you finish, remove what this task created outside the commit: scratch containers, temp files, caches it made in odd places. Keep what later tasks reuse: target/, node_modules and .pnpm-store at the project root (never commit them). Name temp files with the task id or use mktemp, never a fixed /tmp name (parallel tasks share /tmp)."
   sys="$sys Builds and tests of all projects on this machine take turns: cargo and pnpm wait by themselves, put \`heavy\` in front of other heavy commands (docker build, cargo or tests inside another container). A script that runs several of them (scripts/verify.sh): run it as it is when it calls \`heavy\` itself (\`grep heavy scripts/verify.sh\` finds it), because then it waits once and not at all for code that already passed; otherwise \`heavy\` once in front of the script, so that it waits once. A short run of a tool that is already built: \`heavy --light\`, or nothing. Give such commands a long timeout (up to 3600000 ms); a wait is normal, never stop or repeat a waiting command."
+  sys="$sys Command output over 10,000 characters is cut to a short preview, with the rest in a file. Ask for the part you need (rg with a limit, sed -n ranges of about 150 lines) and do not run many large reads side by side: all of it stays in your context."
   sys="$sys Helper on your PATH, for work you can hand off (see --help): ask-codex (read-only analysis; --write for one scoped change; --image <file> for a GPT image). --write runs do not commit: review its diff and commit yourself. Give them a narrow scope and ask for a short structured answer; never use them to review whole diffs."
   sys="$sys$(relay_note "$project")"
   sys="$sys Do not push or open pull requests unless the task asks. End with a short report: what changed, how you verified it, open questions. In the report, give file paths relative to the working directory, never absolute."
-  rm -f "$d/exit" "$d/pid" "$d/context"
+  rm -f "$d/exit" "$d/pid" "$d/context" "$d/pushed"
   prev="$(meta "$d" ACCOUNT)"
   [ -z "$prev" ] || [ "$prev" = "$acct" ] || usage_switch "$d" "$prev" "$acct"
   echo "ACCOUNT=$acct" >> "$d/meta"   # usage is tracked per account
@@ -237,6 +241,7 @@ launch() { # launch <task dir> [session id to resume]
     '"$LOG_FILTER_SH"'
     { agent-run -p --output-format stream-json --verbose --permission-mode bypassPermissions \
       --append-system-prompt "$s" "$@" < "$t/prompt.txt" 2>> "$t/stderr.log"; echo $? > "$t/rc"; } | log_filter >> "$t/log.jsonl"
+    f=/usr/local/lib/agent-hub/hooks/pause-push; [ ! -s "$t/context" ] || [ ! -x "$f" ] || "$f" "$t" "$w"
     mv "$t/rc" "$t/exit" || echo 1 > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" "$sys" ${model:+--model "$model"} ${resume:+--resume "$resume"}
   unset CLAUDE_CODE_OAUTH_TOKEN
   place_started "$id"
@@ -254,7 +259,7 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
     sys="You are the task agent of an agent-hub project container (not a helper). Task $id, working directory $workdir"
     if [ -n "$(meta "$d" BRANCH)" ]; then
       sys="$sys on branch $(meta "$d" BRANCH) (from $(meta "$d" BASE)). Commit your changes on this branch with clear messages; do not switch branches."
-      [ -z "$(meta "$d" FROM)" ] || sys="$sys $(meta "$d" BASE) holds earlier work on this topic: read its git log and its diff against the default branch before you continue."
+      sys="$sys$(earlier_note "$d")"
     else
       sys="$sys on the checked-out branch. Do not commit unless the task asks."
     fi
@@ -304,8 +309,45 @@ base_start() { # base_start <repo> <branch>: origin/<branch> when the local bran
   fi
 }
 
+earlier_note() { # earlier_note <task dir>: for a --from task
+  local f; f="$(meta "$1" FROM)"; [ -n "$f" ] || return 0
+  [ "$f" != "$(meta "$1" BRANCH)" ] || f="This branch"   # it goes on in the earlier task's worktree
+  printf ' %s holds earlier work on this topic from another session: read its git log and its diff against the default branch before you continue.' "$f"
+}
+folder_users() { # folder_users <folder> [not this task dir]: tasks that run in this very folder, or were started there within the last minute
+  local t
+  { running_tasks; grep -lxF "WORKDIR=$1" "$HUB"/tasks/*/*/meta 2>/dev/null | while IFS= read -r t; do
+      [ -f "${t%/meta}/exit" ] || [ -z "$(find "$t" -mmin -1 2>/dev/null)" ] || echo "${t%/meta}"
+    done; } | sort -u | while IFS= read -r t; do
+    [ "$t" = "${2:-}" ] || [ "$(meta "$t" WORKDIR)" != "$1" ] || basename "$t"
+  done
+}
+reuse_worktree() { # reuse_worktree <repo> <earlier task's dir>: prints its worktree when a --from task can go on in it, so that
+  # build output there (target/) is used again. Otherwise says why not on stderr.
+  local w b why=""; w="$(meta "$2" WORKDIR)"
+  case "$w" in "$1"/.worktrees/*) [ -d "$w" ] || return 0 ;; *) return 0 ;; esac
+  b="$(git -C "$w" symbolic-ref -q --short HEAD || true)"
+  if [ -z "$b" ] || [ "$b" = "$(default_branch "$1")" ]; then why="it is not on a branch of its own"
+  elif [ -n "$(folder_users "$w")" ]; then why="task $(folder_users "$w" | head -1) works in it"
+  elif [ -n "$(git -C "$w" status --porcelain --untracked-files=no)" ]; then why="it has uncommitted changes"
+  elif git -C "$1" worktree list --porcelain | awk -v w="$w" '/^worktree / { on = substr($0, 10) == w } on && /^locked/ { f = 1 } END { exit !f }'; then why="it is locked"
+  else echo "$w"; return; fi
+  echo "proj: new worktree, $(tilde "$w") is not reused: $why" >&2
+}
+
+switch_blocked() { # switch_blocked <checkout> [commit to switch to]: why not; untracked files only block when that commit has them
+  local top f n
+  if ! top="$(git -C "$1" rev-parse --show-toplevel)" || ! n="$(git -C "$1" status --porcelain --untracked-files=no)" || [ -n "$n" ]; then
+    echo "uncommitted changes ($(git -C "$1" rev-parse --abbrev-ref HEAD))"; return; fi
+  [ -n "${2:-}" ] || return 0
+  # Ignored files too: git switch would overwrite those without a word.
+  n="$(git -C "$top" -c core.quotePath=false diff --no-renames --diff-filter=A --name-only HEAD "$2" -- | while IFS= read -r f; do
+    if [ -e "$top/$f" ] || [ -L "$top/$f" ]; then printf '%s ' "$f"; fi
+  done)"
+  [ -z "$n" ] || echo "files outside git that $2 would overwrite: ${n% }"
+}
 task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks, then sets WORKDIR BRANCH BASE (git changes only after all checks)
-  local dir="$1" id="$2" wt="$3" t tw start
+  local dir="$1" id="$2" wt="$3" t tw start why
   WORKDIR="$dir"; BRANCH=""; BASE=""
   if [ "$wt" = 0 ]; then
     # One agent per checkout: refuse when a running task works in this folder, inside it, or above it.
@@ -326,8 +368,8 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
   for t in /.worktrees/ /.claude/worktrees/ /.pnpm-store/; do   # worktrees and pnpm's store stay out of git status
     grep -qxF "$t" "$dir/.git/info/exclude" 2>/dev/null || echo "$t" >> "$dir/.git/info/exclude"
   done
-  [ "$wt" = 1 ] || [ -z "$(git -C "$dir" status --porcelain)" ] \
-    || die "$(tilde "$dir") has uncommitted changes ($(git -C "$dir" rev-parse --abbrev-ref HEAD)); commit or discard them first, or use --worktree"
+  why=""; [ "$wt" = 1 ] || why="$(switch_blocked "$dir")"
+  [ -z "$why" ] || die "$(tilde "$dir") has $why; commit or discard them first, or use --worktree"
   # New work starts from the remote's current default branch; --from continues a local branch as it is.
   if [ -n "${4:-}" ]; then
     BASE="$4"; start="$4"
@@ -336,6 +378,8 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
     git -C "$dir" rev-parse -q --verify "refs/heads/$BASE" >/dev/null || die "no default branch in $(tilde "$dir") (HEAD is detached)"
     start="$(base_start "$dir" "$BASE")"
   fi
+  [ "$wt" = 1 ] || why="$(switch_blocked "$dir" "$start")"
+  [ -z "$why" ] || die "$(tilde "$dir") has $why; move them away first, or use --worktree"
   if [ "$wt" = 1 ]; then
     WORKDIR="$dir/.worktrees/$id"
     git -C "$dir" worktree add -q --no-track -b "$BRANCH" "$WORKDIR" "$start"
@@ -347,7 +391,7 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
 }
 
 cmd_task() {
-  local name="${1:-}" wt=0 sub="" from="" merge="" model="" account="" size="" queue="" agent=claude id dir d prompt WORKDIR BRANCH BASE
+  local name="${1:-}" wt=0 sub="" from="" merge="" model="" account="" size="" queue="" agent=claude id dir d t earlier="" reuse="" prompt WORKDIR BRANCH BASE
   require_project "$name"; shift
   while :; do
     case "${1:-}" in
@@ -362,6 +406,7 @@ cmd_task() {
         valid_name "${2:-}" || die "--account takes an account (proj usage)"
         account="$2"; shift 2 ;;
       --size) valid_size "${2:-}"; size="$2"; shift 2 ;;
+      --over-limit) OVER_LIMIT=1; shift ;;
       --queue) queue=1; shift ;;
       --merge) merge=1; shift ;;   # the user asked to merge: lifts the guard hook's merge gate for this task
       --*) die "unknown option: $1" ;;   # not silently part of the prompt
@@ -369,10 +414,10 @@ cmd_task() {
     esac
   done
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
-  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--account <alias>] [--size small|large] [--queue] [--merge | --codex] <prompt...|->"
+  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--account <alias>] [--size small|large] [--over-limit] [--queue] [--merge | --codex] <prompt...|->"
   [ "$agent" = claude ] || [ -z "$merge" ] || die "--merge tasks run Claude only"
   [ "$agent" = claude ] || [ -z "$model" ] || die "--model picks a Claude model; it does not go with --codex"
-  [ "$agent" = claude ] || [ -z "$size$queue" ] || die "--size and --queue are for Claude accounts; they do not go with --codex"
+  [ "$agent" = claude ] || [ -z "$size$queue$OVER_LIMIT" ] || die "--size, --over-limit and --queue are for Claude accounts; they do not go with --codex"
   if [ -n "$queue" ]; then
     set -- "$name"
     [ -z "$sub" ] || set -- "$@" --repo "$sub"
@@ -380,13 +425,14 @@ cmd_task() {
     [ -z "$from" ] || set -- "$@" --from "$from"
     [ -z "$model" ] || set -- "$@" --model "$model"
     [ -z "$size" ] || set -- "$@" --size "$size"
+    [ -z "$OVER_LIMIT" ] || set -- "$@" --over-limit
     [ -z "$merge" ] || set -- "$@" --merge
     [ -z "$account" ] || set -- "$@" --account "$account"
     queue_add "${account:-any}" "$prompt" task "$@"; return
   fi
   [ -n "$size" ] || size="$(model_size "${model:-$(project_var "$name" MODEL || true)}")"
   if [ -n "$from" ] && [ -d "$(task_dir "$from" 2>/dev/null || true)" ]; then
-    from="$(meta "$(task_dir "$from")" BRANCH)"
+    earlier="$(task_dir "$from")"; from="$(meta "$earlier" BRANCH)"
     [ -n "$from" ] || die "task has no branch to continue from"
   fi
   dir="$(project_var "$name" PROJECT_DIR)"
@@ -396,11 +442,17 @@ cmd_task() {
     is_repo "$dir/$sub" || die "$sub is not a git repository in $name (proj add $name $sub …); repos: $(ws_repos "$dir")"
     dir="$dir/$sub"
   fi
+  if [ "$wt" = 0 ]; then
+    t="$(queue_folder "$name" "$sub")"; [ -z "$t" ] || queue_first "$t" "the checkout $(tilde "$dir")"
+  fi
   can_launch "$name" "$agent" "$account" "$size"; account="$PLACE_ACCOUNT"
   id="$(new_task_id "$name")"
   d="$HUB/tasks/$name/$id"
   trap "rmdir $(printf %q "$d") 2>/dev/null || true" EXIT   # a failed check drops the empty reservation
-  task_workdir "$dir" "$id" "$wt" "$from"
+  [ "$wt" = 0 ] || [ -z "$earlier" ] || reuse="$(reuse_worktree "$dir" "$earlier")"
+  if [ -n "$reuse" ]; then
+    WORKDIR="$reuse"; BRANCH="$(git -C "$reuse" symbolic-ref --short HEAD)"; BASE="$(git -C "$reuse" rev-parse HEAD)"; from="$BRANCH"
+  else task_workdir "$dir" "$id" "$wt" "$from"; fi
   printf '%s\n' "$prompt" > "$d/prompt.txt"
   printf '## %s\n%s\n\n' "$(date '+%F %T')" "$prompt" > "$d/prompts.log"
   printf 'PROJECT=%s\nWORKDIR=%s\nBRANCH=%s\nBASE=%s\nSHA=%s\nCREATED=%s\n' "$name" "$WORKDIR" "$BRANCH" "$BASE" \
@@ -415,22 +467,23 @@ cmd_task() {
 
 cmd_reply() {
   local id="${1:-}" d sid prompt w b t account="" size="" queue=""
-  [ -n "$id" ] || die "usage: proj reply <task> [--account <alias>] [--size small|large] [--queue] <prompt...|->"
+  [ -n "$id" ] || die "usage: proj reply <task> [--account <alias>] [--size small|large] [--over-limit] [--queue] <prompt...|->"
   d="$(task_dir "$id")"; shift
   while :; do
     case "${1:-}" in
       --account) valid_name "${2:-}" || die "--account takes a Claude account (proj account ls)"; account="$2"; shift 2 ;;
       --size) valid_size "${2:-}"; size="$2"; shift 2 ;;
+      --over-limit) OVER_LIMIT=1; shift ;;
       --queue) queue=1; shift ;;
       *) break ;;
     esac
   done
-  [ -z "$account$size$queue" ] || [ "$(meta "$d" AGENT)" != codex ] || die "$id is a Codex task: it stays on its account, and --size and --queue are for Claude"
+  [ -z "$account$size$queue$OVER_LIMIT" ] || [ "$(meta "$d" AGENT)" != codex ] || die "$id is a Codex task: it stays on its account, and --size, --over-limit and --queue are for Claude"
   [ -n "$queue" ] || [ "$(task_state "$d")" != running ] || busy "$id is still running"
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
   [ -n "$prompt" ] || die "empty prompt"
   if [ -n "$queue" ]; then
-    set -- "$id"; [ -z "$size" ] || set -- "$@" --size "$size"
+    set -- "$id"; [ -z "$size" ] || set -- "$@" --size "$size"; [ -z "$OVER_LIMIT" ] || set -- "$@" --over-limit
     account="${account:-$(task_account "$d")}"
     queue_add "$account" "$prompt" reply "$@" --account "$account"; return
   fi
@@ -444,12 +497,10 @@ cmd_reply() {
   # Resume needs the session file and the folder it ran in; otherwise start fresh from the task's branch.
   [ -d "$w" ] && { [ "$(meta "$d" AGENT)" = codex ] || [ -n "$(find "$HUB/sessions/$(meta "$d" PROJECT)" -name "$sid.jsonl" 2>/dev/null | head -1)" ]; } \
     || die "cannot resume $id: its session or folder is gone. Start a new session from its branch: proj task $(meta "$d" PROJECT) --from $id <prompt>"
+  if [ -n "$b" ]; then t="$(folder_users "$w" "$d" | head -1)"; [ -z "$t" ] || busy "task $t is working in $(tilde "$w"); wait for it"; fi
   if [ -n "$b" ] && [ -d "$w" ] && [ "$(git -C "$w" rev-parse --abbrev-ref HEAD)" != "$b" ]; then
     # Checkout task whose checkout moved on (proj close or a later task): resume on its own branch.
-    for t in $(running_tasks); do
-      [ "$(meta "$t" WORKDIR)" != "$w" ] || busy "task $(basename "$t") is working in $(tilde "$w"); wait for it"
-    done
-    [ -z "$(git -C "$w" status --porcelain)" ] || die "$(tilde "$w") has uncommitted changes; commit or discard them first"
+    t="$(switch_blocked "$w" "$b")"; [ -z "$t" ] || die "$(tilde "$w") has $t; commit, move or discard them first"
     git -C "$w" switch -q "$b"
   fi
   # Before anything changes: a refused reply leaves the task as it was.
@@ -475,6 +526,7 @@ cmd_status() {
   printf 'task     %s\nproject  %s\nstate    %s\nbranch   %s\nworkdir  %s\ncreated  %s\n' \
     "$1" "$(meta "$d" PROJECT)" "$state" "$(meta "$d" BRANCH)" \
     "$(tilde "$(meta "$d" WORKDIR)")$([ -d "$(meta "$d" WORKDIR)" ] || echo ' (gone)')" "$(meta "$d" CREATED)"
+  [ ! -s "$d/pushed" ] || printf 'pushed   %s\n' "$(cat "$d/pushed")"
   if [ "$state" = paused ]; then
     printf 'paused   at %sk tokens of context. left: %s\n         go on in a fresh session: proj task %s --from %s …\n' "$(tail -1 "$d/context" | awk '{print int($2 / 1000)}')" \
       "$(task_left "$d" | grep . || echo 'the report has no "Left:" line, check it')" "$(meta "$d" PROJECT)" "$1"

@@ -64,7 +64,21 @@ printf -- '- 다시\n- 다시\n' > "$notes"; own '{"content": "- 다시\n- 다�
 printf -- '- 끝\n- 끝\n' > "$notes"; own '{"old_string": "다시", "new_string": "끝", "replace_all": true}'
 check "own Edit with replace_all: not held back" "[allow]" "$(pre 'proj task smoke "y"')"
 jq -nc '{session_id: "s1"}' | "$N" forget "$T"; own '{"old_string": "x", "new_string": "끝"}'
-check "own Edit before the file was shown: still shown" "[deny]" "$(ends "$(pre 'proj task smoke "y"')")"
+check "own Edit before the file was shown (Edit needs a Read first): not held back" "[allow]" "$(pre 'proj task smoke "y"')"
+# Edit as Claude Code reports it, with the file as it was: also when old_string is not found as given.
+printf -- '- a\n- b\n- c\n- d\n' > "$notes"; own '{"content": "- a\n- b\n- c\n- d\n"}'
+printf -- '- a\n- b\n- c\n- D\n' > "$notes"
+jq -nc --arg f "$notes" '{session_id: "s1", tool_input: {file_path: $f, old_string: "“d”", new_string: "D"}, tool_response: {originalFile: "- a\n- b\n- c\n- d\n"}}' | "$N" post "$T"
+check "own Edit, quotes changed by the tool: not held back" "[allow]" "$(pre 'proj task smoke "y"')"
+# Own changes through the shell.
+sh_edit() { pre "$1" >/dev/null; sh -c "$1"; post "$1" >/dev/null; }
+sh_edit "sed -i.bak 's/^- a/- A/' '$notes'"; rm -f "$notes.bak"
+check "own change through Bash: not held back" "[allow]" "$(pre 'proj task smoke "y"')"
+printf -- '- A\n- b\n- c\n- theirs\n' > "$notes"; sh_edit "sed -i.bak 's/^- A/- mine/' '$notes'"; rm -f "$notes.bak"
+r="$(pre 'proj task smoke "y"')"
+check "own change through Bash next to another chat's: only the other is shown" "yes no [deny]" "$(printf '%s' "$r" | grep -q '^+ - theirs' && echo yes || echo no) $(printf '%s' "$r" | grep -q mine && echo yes || echo no) $(ends "$r")"
+input "cat '$notes'" | "$N" pre "$T"; echo '- during' >> "$notes"; input 'proj ls' | "$N" pre "$T"
+check "another chat's change is not taken for the own one of an earlier command" "[deny]" "$(ends "$(pre 'proj task smoke "y"')")"
 head -c 5000 /dev/zero | tr '\0' x >> "$notes"
 check "large file: compact it" yes "$(edit "$notes" | grep -q 'Compact it now' && echo yes || echo no)"
 check "other files: silent" "" "$(edit /x/a.md)"
@@ -114,6 +128,8 @@ echo 'Authorization: Bearer SECRETKEY' > "$T/key"; printf 'RELAY_URL=https://rel
 
 r="$(go)"
 check "the first line says that nothing ran" yes "$(has "$(printf '%s\n' "$r" | head -1)" 'NOT RUN')"
+check "sections only the first time, not when a line of HUB.md changed" "[deny] no" "$(go >/dev/null; echo '- 델타' >> "$rnotes"; o="$(go)"; sed -i.bak '/델타/d' "$rnotes"; rm "$rnotes.bak"; go >/dev/null; echo "$(ends "$o") $(has "$o" 'Found with')")"
+check "one word in common of several is not enough" "no yes" "$(forget; o="$(go '메테오를 파란 하늘에')"; forget; q="$(go '메테오는 셋이 쓴다')"; echo "$(has "$o" 'Found with') $(has "$q" 'space/rules#joint')")"
 check "names of the documents, not their text" "yes yes no no [deny]" "$(has "$r" '베타') $(has "$r" 'space/rules, space/facts, space/규칙') $(has "$r" '리뷰는 한국어로') $(has "$r" 'API는 v2') $(ends "$r")"
 check "a section that fits the prompt, particle removed, other spaces left out" "yes yes no" "$(has "$r" '* space/rules#joint (규칙 > 합동 스킬)') $(has "$r" '메테오는 셋이 쓴다') $(has "$r" '남의 공간')"
 check "the item address is encoded" yes "$(has "$(cat "$FAKE/calls")" 'https://relay.test/api/v1/items/space%2Frules')"

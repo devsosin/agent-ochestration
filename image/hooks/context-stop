@@ -24,8 +24,9 @@ level=0
 seen="$(tail -1 "$mark" 2>/dev/null | cut -d' ' -f1)"
 [ "$level" -gt "${seen:-0}" ] || exit 0
 g="$(git -C "$(f .cwd)" rev-parse --absolute-git-dir 2>/dev/null)"
+push="proj pushes the branch when you have stopped"; [ -n "$g" ] || push="push the branch of each repository you changed"
 [ -z "$g" ] || for x in MERGE_HEAD CHERRY_PICK_HEAD rebase-merge rebase-apply; do [ ! -e "$g/$x" ] || exit 0; done
 echo "$level $c" >> "$mark" 2>/dev/null || exit 0   # not noted: it would come after every call
-jq -nc --arg k "$((c / 1000))k" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext:
-  "Context is at \($k) tokens. Finish only the piece in hand and commit it. Write what is left into the plan of this work (docs/plans/<topic>.md; create it if there is none), commit, and stop: a fresh session goes on from there. Do not start another piece. End your report with one line: \"Left: <plan path>, <next step>\", or \"Left: nothing\" when the task is complete."}}'
+jq -nc --arg p "$push" --arg k "$((c / 1000))k" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext:
+  "Context is at \($k) tokens. Finish only the piece in hand and commit it. Write what is left into the plan of this work (docs/plans/<topic>.md; create it if there is none), commit everything that belongs to the work, new files too, and stop (\($p)): a fresh session goes on from there. Do not start another piece. End your report with one line: \"Left: <plan path>, <next step>\", or \"Left: nothing\" when the task is complete."}}'
 exit 0

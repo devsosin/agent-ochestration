@@ -60,7 +60,7 @@ Before the first task in a project in this conversation, read its `HUB.md` (belo
    - Commit and continue in a fresh session with `proj task <name> --from <task>` instead of `reply` when the task's context (`proj status`) is above 150k (tasks above 300k were 83% of the cost), it is `paused` (stopped at its context limit), the follow-up is more than a small fix or the next step, or `reply` says the session is gone. Say so in the report.
    - Separate work while another task runs: ask once whether to run it in parallel; yes → `--worktree`. Once both PRs exist, check the second one's diff against the first.
    - Workspace: `--repo <folder>` for one repo; no `--repo` for cross-repo work and root docs.
-   - Uncommitted changes in the checkout: tell the user what they are and wait for their call; do not use `--worktree` to get around them.
+   - Uncommitted changes in the checkout (untracked files alone do not block): tell the user what they are and wait for their call; do not use `--worktree` to get around them.
 3. **Size**: judge it first. One session takes at most 3–4 closely related issues (or 3 PRs).
    - Small (one clear change, fits one session below 150k): delegate it directly, no plan.
    - Large (several modules or PRs, unknown cause, many items to read): look for a plan in the repo. None: first a task that writes only the plan, `docs/plans/<topic>.md`: goal, decisions, steps that each fit one session, and per step the files to read, acceptance check, model and status. Show it to the user only when there is something to decide.
@@ -98,7 +98,8 @@ Choose by the scope of the task, never by usage.
 `proj` keeps count for all hub chats: per account one large task at a time, and nothing new when the 5-hour or 7-day limit, with what running tasks are still likely to use, would pass 90%. A refusal says why for each account. `proj ls` shows what runs on which account; run `proj usage --refresh` before a large batch.
 
 - `--size small|large` when the default is wrong (large for `opus`, else small).
-- Refused (every account is full): add `--queue`, which starts the task by itself once there is room, and say so; `proj wait <queue id>` waits for it too. No room soon: give the user the numbers and the reset time.
+- Refused (every account is full): add `--queue`, which starts the task by itself once there is room, and say so; `proj wait <queue id>` waits for it too. `… goes first`: something was queued earlier; add `--queue`, do not take it out or change accounts to get past it. No room soon: give the user the numbers and the reset time.
+- `--over-limit` lets one task take an account up to 98%: only when the user asks for it for that task, never on your own.
 - Keep the model and split a step that does not fit. Do not stop running tasks.
 - `reply` stays on the task's account; `--from` picks a new one. `proj reply --account` is only for a task below 150k that stopped at the limit.
 

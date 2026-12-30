@@ -10,6 +10,7 @@ check "help finds commands listed together" 1 "$(usage shell | wc -l | tr -d ' '
 check "help for an unknown command" "no such command: nope" "$( (usage nope) 2>&1 | grep -o 'no such command: nope' || true)"
 check "<command> --help prints help and runs nothing" "proj build" "$( (docker() { echo ran; }; main build --help) | awk '{print $1, $2}')"
 check "an unknown command shows the help and fails" "1 1" "$(o="$( (main nope) 2>&1)" && rc=0 || rc=$?; echo "$rc $(printf '%s\n' "$o" | grep -c '^Tasks$')")"
+check "no locale set by bash itself (crashes in Homebrew's bash on macOS): env LC_ALL=C" "" "$(cd "$(dirname "$0")/../.." && grep -nE '(^|[|;({&]|then|do|else)[[:space:]]*(LC_[A-Z]+|LANG)=' bin/proj lib/*.sh)"
 
 # Nothing is forgotten when a command is added: a "#?" line in its own file and docs/proj.md.
 for c in $(declare -F | sed -n 's/^declare -f cmd_//p'); do
