@@ -1,0 +1,31 @@
+#!/bin/sh
+# PostToolUse: tells a task's agent at 150k and again at 200k tokens of context to finish the piece in hand, commit, write
+# what is left into the plan and stop. Long sessions cost the most, because every call sends the whole context again.
+# Hook input has the window size but not the tokens used, so they are read from the end of the transcript: the usage of
+# the main agent's last answer, counted like proj status (task_context). It may be one call behind.
+# Silent for subagents, in merge tasks, and in the middle of a merge or rebase (the next call after it tells).
+# Each notice goes as "<level> <tokens>" into the task's record (`context`), which proj launch clears; task_state
+# (lib/tasks.sh) reads it with the "Left:" line of the report.
+[ -n "${AGENT_HUB_TASK_ID:-}" ] && [ "${AGENT_HUB_ALLOW_MERGE:-}" != 1 ] || exit 0
+in="$(cat)"
+f() { printf '%s' "$in" | jq -r "$1 // empty" 2>/dev/null; }
+[ -z "$(f .agent_id)" ] || exit 0
+log="$(f .transcript_path)"; mark="${AGENT_HUB_TASKS_DIR:-/var/agent-hub/tasks}/$AGENT_HUB_TASK_ID/context"
+[ -f "$log" ] || exit 0
+for n in 262144 8388608; do
+  c="$(tail -c "$n" "$log" | jq -Rnr '[inputs | select(contains("\"usage\"")) | fromjson? | objects
+    | select(.type == "assistant" and (.isSidechain | not)) | .message.usage | objects
+    | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0) | select(. > 0)] | last // empty' 2>/dev/null)"
+  [ -z "$c" ] || break
+done
+level=0
+[ "${c:-0}" -lt 150000 ] || level=150
+[ "${c:-0}" -lt 200000 ] || level=200
+seen="$(tail -1 "$mark" 2>/dev/null | cut -d' ' -f1)"
+[ "$level" -gt "${seen:-0}" ] || exit 0
+g="$(git -C "$(f .cwd)" rev-parse --absolute-git-dir 2>/dev/null)"
+[ -z "$g" ] || for x in MERGE_HEAD CHERRY_PICK_HEAD rebase-merge rebase-apply; do [ ! -e "$g/$x" ] || exit 0; done
+echo "$level $c" >> "$mark" 2>/dev/null || exit 0   # not noted: it would come after every call
+jq -nc --arg k "$((c / 1000))k" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext:
+  "Context is at \($k) tokens. Finish only the piece in hand and commit it. Write what is left into the plan of this work (docs/plans/<topic>.md; create it if there is none), commit, and stop: a fresh session goes on from there. Do not start another piece. End your report with one line: \"Left: <plan path>, <next step>\", or \"Left: nothing\" when the task is complete."}}'
+exit 0

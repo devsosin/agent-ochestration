@@ -2,13 +2,13 @@
 #
 #? Tasks
 #?   proj ask <name> codex [options] <prompt...|->   one read-only Codex call, no task
-#?       --repo <folder>  --timeout <secs>
+#?       --repo <folder>  --timeout <secs>  --account <name>   (default: the Codex account used least)
 #?       --image <file.png> [--ref <path>]...    generate or edit an image
 #?   proj ask codex --dir <folder> <prompt...|->     same for a folder that is no project (in WORKSPACE_ROOT or ASK_DIRS)
 
 # Read-only for the hub (no --write): analysis answers on stdout, images (--image: GPT image) into the ask folder,
 # which the container sees at $CTR_TASKS/asks/<id>/ (a task copies them in).
-# Questions run in a throwaway container that has the folder read-only and neither tokens nor Docker: Codex's own
+# Questions run in a throwaway container that has the folder read-only and neither tokens nor Docker, only the one Codex login: Codex's own
 # read-only sandbox does not start under Docker's default seccomp profile. Images need no sandbox and use the project's.
 
 ask_dir() { # ask_dir <folder>: its real path when Codex may look at it (inside WORKSPACE_ROOT or ASK_DIRS, no logins in it)
@@ -40,20 +40,17 @@ ask_run() { # ask_run <image> <Codex account> <folder to mount> <working dir> <r
 }
 
 cmd_ask() { # proj ask <name> codex [--repo <folder>] [--image <file>] [--ref <path>]... [--timeout S] <prompt...|->
-  local name="${1:-}" tool="${2:-}" sub="" img="" to="" prompt dir root id d h acc image refs="" rc=0 a=()
-  local use="usage: proj ask <name> codex [--repo <folder>] [--image <file.png>] [--ref <path>]... [--timeout S] <prompt...|->
-       proj ask codex --dir <folder> [--timeout S] <prompt...|->"
-  if [ "$name $tool" = "codex --dir" ]; then   # no project: the default account's Codex account
-    name=_ tool=codex acc="$DEFAULT_ACCOUNT" image=agent-hub:base   # "_" is no valid project name
-    [ -n "$acc" ] || die "set DEFAULT_ACCOUNT in $(tilde "$HUB/config"): its Codex account answers"
+  local name="${1:-}" tool="${2:-}" sub="" img="" to="" prompt dir root id d h="" image refs="" rc=0 a=()
+  local use="usage: proj ask <name> codex [--repo <folder>] [--image <file.png>] [--ref <path>]... [--timeout S] [--account <name>] <prompt...|->
+       proj ask codex --dir <folder> [--timeout S] [--account <name>] <prompt...|->"
+  if [ "$name $tool" = "codex --dir" ]; then   # no project
+    name=_ tool=codex image=agent-hub:base   # "_" is no valid project name
     [ $# -ge 3 ] || die "$use"
     root="$(ask_dir "$3")"; shift 3
-    helper_ready "$acc" codex
   else
     require_project "$name"
     case "$tool" in codex) shift 2 ;; *) die "$use" ;; esac
-    helper_need "$name" "$tool"
-    acc="$(project_var "$name" ACCOUNT)"; image="$(project_var "$name" IMAGE)"; refs="$(project_var "$name" REFS)"
+    image="$(project_var "$name" IMAGE)"; refs="$(project_var "$name" REFS)"
     root="$(project_var "$name" PROJECT_DIR)"
   fi
   while :; do
@@ -61,6 +58,7 @@ cmd_ask() { # proj ask <name> codex [--repo <folder>] [--image <file>] [--ref <p
       --repo) sub="${2:-}"; shift 2 ;;
       --image) img="${2:-}"; shift 2 ;;   # file name in the ask folder
       --ref) a+=(--ref "${2:-}"); shift 2 ;;   # image path in the container, relative to the working directory
+      --account) h="${2:-}"; shift 2 ;;
       --timeout) to="${2:-}"; shift 2 ;;
       --*) die "unknown option: $1" ;;
       *) break ;;
@@ -77,6 +75,7 @@ cmd_ask() { # proj ask <name> codex [--repo <folder>] [--image <file>] [--ref <p
     [ -d "$dir/$sub" ] || die "no folder $sub in $name; repos: $(ws_repos "$dir")"
     dir="$dir/$sub"
   fi
+  h="$(need_helper "$tool" "$h")" || exit 1
   mkdir -p "$HUB/tasks/$name/asks"
   while :; do   # same scheme as task ids; mkdir reserves the id atomically
     id="$(date +%y%m%d-%H%M%S)-$(printf '%04d' $((RANDOM % 10000)))-$tool"; d="$HUB/tasks/$name/asks/$id"
@@ -87,14 +86,13 @@ cmd_ask() { # proj ask <name> codex [--repo <folder>] [--image <file>] [--ref <p
   if [ -n "$img" ]; then
     ensure_up "$name"
     a+=(--image "$CTR_TASKS/asks/$id/$img")
-    docker exec -i -w "$dir" -e AGENT_HUB_PROJECT_DIR="$root" "$(container "$name")" "ask-$tool" "${a[@]}" - < "$d/prompt.txt" > "$d/answer.md" || rc=$?
+    docker exec -i -w "$dir" -e AGENT_HUB_PROJECT_DIR="$root" -e CODEX_HOME="$CTR_CODEX/$h" "$(container "$name")" "ask-$tool" "${a[@]}" - < "$d/prompt.txt" > "$d/answer.md" || rc=$?
   else
-    h="$(helper_link "$acc" "$tool")"
     ask_run "${image:-agent-hub:base}" "$h" "$root" "$dir" "$refs" ${a[@]+"${a[@]}"} < "$d/prompt.txt" > "$d/answer.md" || rc=$?
     [ "$rc" != 2 ] || echo "proj: an image from before this feature does not know --confined: proj build" >&2
   fi
   cat "$d/answer.md"
   printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$name" "$tool" "$rc" "$id" >> "$HUB/ask.log"
-  echo "ask $id ($tool, exit $rc): $(tilde "$d")${img:+ · container: $CTR_TASKS/asks/$id/$img}" >&2
+  echo "ask $id ($tool account $h, exit $rc): $(tilde "$d")${img:+ · container: $CTR_TASKS/asks/$id/$img}" >&2
   return "$rc"
 }

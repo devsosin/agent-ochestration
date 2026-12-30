@@ -43,14 +43,14 @@ check "running tasks: live pids only" "many/1 many/2 " "$(sed "s|^$AGENT_HUB_HOM
 check "status: state of every unfinished task" "running running lost lost " "$(awk '$2 == "many" {print $3}' "$AGENT_HUB_HOME/status.out" | tr '\n' ' ')"
 check "status: count and prompt's first line" "tasks running 2/$MAX_TASKS (MAX_TASKS)|first line" "$(sed -n 1p "$AGENT_HUB_HOME/status.out")|$(sed -n 's/^1 .* running  *a  *-  *//p' "$AGENT_HUB_HOME/status.out")"
 check "status calls docker once per project with unfinished tasks" "exec exec " "$(tr '\n' ' ' < "$AGENT_HUB_HOME/docker-status.log")"
-check "ls counts running tasks" "running 2" "$(awk '$1 == "many" {print $4, $5}' "$AGENT_HUB_HOME/ls.out")"
+check "ls counts running tasks" "running 2" "$(awk '$1 == "many" {print $3, $4}' "$AGENT_HUB_HOME/ls.out")"
 check "ls: each running task with its account" "  - 1  a|  - 2  b|" "$(grep '^  - ' "$AGENT_HUB_HOME/ls.out" | tr '\n' '|')"
 check "status: account of every task" "a b a a " "$(awk '$2 == "many" {print $4}' "$AGENT_HUB_HOME/status.out" | tr '\n' ' ')"
 printf 'ACCOUNT=a\nHELPER=main\nAGENT=codex\n' > "$AGENT_HUB_HOME/tasks/many/4/meta"
 check "a codex task shows its Codex account" codex:main "$(run_account "$AGENT_HUB_HOME/tasks/many/4")"
-check "ls: a stopped container runs nothing" "exited 0" "$(awk '$1 == "off" {print $4, $5}' "$AGENT_HUB_HOME/ls.out")"
+check "ls: a stopped container runs nothing" "exited 0" "$(awk '$1 == "off" {print $3, $4}' "$AGENT_HUB_HOME/ls.out")"
 check "ls calls docker once, plus once per running project" "ps exec " "$(tr '\n' ' ' < "$AGENT_HUB_HOME/docker.log")"
-check "ls without docker shows absent" "absent 0" "$(awk '$1 == "many" {print $4, $5}' "$AGENT_HUB_HOME/ls-down.out")"
+check "ls without docker shows absent" "absent 0" "$(awk '$1 == "many" {print $3, $4}' "$AGENT_HUB_HOME/ls-down.out")"
 rm -rf "$AGENT_HUB_HOME/tasks/many" "$AGENT_HUB_HOME/tasks/off" "$(env_file many)" "$(env_file off)"
 check "wait returns at once for a finished task" 0 "$(wait_task "$d" 5 >/dev/null; echo $?)"
 
@@ -156,6 +156,21 @@ add a row"; ev assistant m2 "row added"; echo '{"type":"result","result":"row ad
 check "task result: report before the hook, last run only" "full||report||--- after a stop hook:||row added|" "$(task_result "$td" | tr '\n' '|')"
 { echo '{"type":"system","subtype":"init"}'; ev assistant m1 "done"; echo '{"type":"result","result":"done"}'; } > "$td/log.jsonl"
 check "task result: no hook, unchanged" "done" "$(task_result "$td")"
+# Paused: told to stop at the context limit (image/hooks/context-stop) and work is left.
+rep() { { echo '{"type":"system","subtype":"init"}'; ev assistant m1 "$1"; [ -z "${2:-}" ] || { ev user u "Stop hook feedback:
+add a row"; ev assistant m2 "$2"; }; jq -nc --arg r "${2:-$1}" '{type: "result", is_error: false, result: $r}'; } > "$td/log.jsonl"; }
+echo 0 > "$td/exit"; echo PROJECT=demo > "$td/meta"
+rep "All good. Left: x"; check "paused: not without a notice" "done" "$(task_state "$td")"
+echo '150 152345' > "$td/context"
+rep "Did A.
+**Left:** docs/plans/a.md, step 3"; check "paused: work is left" "paused docs/plans/a.md, step 3" "$(task_state "$td") $(task_left "$td")"
+rep "Left: docs/plans/a.md, step 3" "row added"; check "paused: also when a stop hook made it go on" "paused" "$(task_state "$td")"
+rep "Did it.
+Left: nothing"; check "paused: complete is done" "done" "$(task_state "$td")"
+rep "Did it."; check "paused: a report that does not say is not done" "paused" "$(task_state "$td")"
+echo 1 > "$td/exit"; check "paused: a failed run is failed" failed "$(task_state "$td")"
+mkdir -p "$HUB/tasks/demo/pz"; echo 0 > "$td/exit"; cp "$td"/* "$HUB/tasks/demo/pz/"
+check "status: says how to go on" 1 "$(cmd_status pz | grep -c -- 'proj task demo --from pz')"; rm -rf "$HUB/tasks/demo/pz"
 rm -rf "$td"
 
 # transcript.md is built from Claude Code's session files ($HUB/sessions/<project>/, bind-mounted .claude/projects).
@@ -192,17 +207,18 @@ check "transcript: tokens redacted" 0 "$(printf '%s\n' "$t" | grep -cE 'sk-ant-o
 check "transcript: redaction marker" 2 "$(printf '%s\n' "$t" | grep -c '\[REDACTED\]')"
 # Exact values of the project's secrets, whatever their format; also where the text is cut at 160 characters.
 sf0="$(settings_file demo)"; for f in "$(env_file demo)" "$sf0"; do [ ! -f "$f" ] || cp "$f" "$f.bak"; done
-mkdir -p "$AGENT_HUB_HOME/accounts/tracc"; echo "ACCOUNT=tracc" > "$(env_file demo)"
-printf 'GIT_AUTHOR_NAME=someone-long-name\nFAKE_SECRET="odd-value-0123456789"\n' > "$AGENT_HUB_HOME/accounts/tracc/git.env"
-printf 'tok-a-0123456789' > "$AGENT_HUB_HOME/accounts/tracc/claude.token"; printf 'tok-b-0123456789' > "$AGENT_HUB_HOME/accounts/tracc/gh.token"   # no newline
+mkdir -p "$AGENT_HUB_HOME/github"
+printf 'GIT_AUTHOR_NAME=someone-long-name\nFAKE_SECRET="odd-value-0123456789"\n' > "$AGENT_HUB_HOME/github/git.env"
+mkdir -p "$AGENT_HUB_HOME/accounts/tracc"; printf 'tok-a-0123456789' > "$AGENT_HUB_HOME/accounts/tracc/claude.token"; printf 'tok-b-0123456789' > "$AGENT_HUB_HOME/github/gh.token"   # no newline
 echo '{"env":{"PLUG_API_KEY":"plug-value-0123456789","MODE":"not-a-secret-value"}}' > "$sf0"
 pad="$(printf 'p%.0s' $(seq 1 150))"
 jq -nc --arg a "Exit code 1 tok-a-0123456789 tok-b-0123456789 odd-value-0123456789 plug-value-0123456789 someone-long-name not-a-secret-value" --arg b "$pad odd-value-0123456789" \
   '{type:"user",sessionId:"S1",timestamp:"2026-11-19T03:00:00.000Z"} + ({uuid:"x1",message:{content:[{type:"tool_result",tool_use_id:"t",content:$a}]}}, {uuid:"x2",message:{content:[{type:"tool_result",tool_use_id:"t",content:$b}]}})' > "$sd/S1b.jsonl"
-t2="$(TZ=Asia/Seoul transcript_md "$td")"
+cp "$td/meta" "$td/meta.bak"; echo ACCOUNT=tracc >> "$td/meta"
+t2="$(TZ=Asia/Seoul transcript_md "$td")"; mv "$td/meta.bak" "$td/meta"
 check "transcript: exact secret values redacted, others kept" 1 "$(printf '%s\n' "$t2" | grep -cxF '← Exit code 1 [REDACTED] [REDACTED] [REDACTED] [REDACTED] someone-long-name not-a-secret-value')"
 check "transcript: no part of a cut secret" 0 "$(printf '%s\n' "$t2" | grep -c 'p odd-')"
-rm -rf "$sd/S1b.jsonl" "$AGENT_HUB_HOME/accounts/tracc" "$sf0"
+rm -rf "$sd/S1b.jsonl" "$AGENT_HUB_HOME/accounts/tracc" "$AGENT_HUB_HOME/github" "$sf0"
 for f in "$(env_file demo)" "$sf0"; do [ ! -f "$f.bak" ] || mv "$f.bak" "$f"; done
 check "transcript: no thinking, api requests, or other sessions" 0 "$(printf '%s\n' "$t" | grep -cE 'hidden thoughts|SECRET-REQUEST|another task')"
 check "transcript: proj transcript writes the file" yes "$(cmd_transcript tr1 >/dev/null && [ -s "$td/transcript.md" ] && echo yes || echo no)"
@@ -264,52 +280,49 @@ sed '/^SHA=/d' "$td/meta" > "$w.meta"; cp "$w.meta" "$td/meta"; echo 0 > "$td/ex
 check "reply to a task from before: where its branch started" "TASK_SHA=$first TASK_BRANCH=agent/$id" "$(envs cmd_reply "$id" more)"
 cp "$w.env" "$(env_file demo)"; rm -rf "$w" "$w".* "$td" "$HUB/sessions/demo/-s"
 
-# --account: a task on another account than the container's gets that Claude token; the rest is the container's.
+# Accounts: every run gets its Claude token and Codex login; without --account the least used one.
 w="$(mktemp -d)"; cp "$(env_file demo)" "$w/env.bak"
-mkdir -p "$HUB/accounts/one" "$HUB/accounts/two"; printf 'tok-one' > "$HUB/accounts/one/claude.token"; printf 'tok-two' > "$HUB/accounts/two/claude.token"
-set_var demo ACCOUNT one; set_var demo PROJECT_DIR "$w"
-stubs() { usage_ok() { echo "$1" >> "$w/usage.out"; }; refresh_harness() { :; }; refresh_refs() { :; }; ensure_settings() { :; }; image_stale() { :; }
-  ensure_up() { :; }; dc() { echo "dc $*" >> "$w/dc.out"; }
-  docker() { case "$*" in *grep*AGENT_HUB_TASK_ACCOUNT*) [ -z "${OLD_IMAGE:-}" ] ;; "exec -d "*) echo "${CLAUDE_CODE_OAUTH_TOKEN:-container}|$*" > "$w/exec.out" ;; *sha256sum*) shasum -a 256 "$HUB/accounts/$(project_var demo ACCOUNT)/claude.token" ;; esac; }; }
+for a in one two; do mkdir -p "$HUB/accounts/$a"; printf "tok-$a" > "$HUB/accounts/$a/claude.token"; done
+use() { mkdir -p "$HUB/usage"; printf '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":%s,"resetsAt":%s,"status":"allowed"}}}}\n' "$2" "$(( $(date +%s) + 3600 ))" > "$HUB/usage/$1.jsonl"; }
+use one 0.10; use two 0.05; set_var demo PROJECT_DIR "$w"
+stubs() { usage_probe() { :; }; refresh_harness() { :; }; refresh_refs() { :; }; ensure_settings() { :; }; image_stale() { :; }
+  dc() { echo "dc $*" >> "$w/dc.out"; }
+  docker() { case "$*" in *Mounts*) [ -z "${OLD:-}" ] || echo /home/node/.codex ;; inspect*) echo true ;; "exec -d "*) echo "${CLAUDE_CODE_OAUTH_TOKEN:-none}|$*" > "$w/exec.out" ;; esac; }; }
 ran() { sed -n '1s/|.*//p' "$w/exec.out"; }
-( stubs; cmd_task demo --account two hi ) > "$w/out"; id="$(sed 's/ .*//' "$w/out")"; td="$HUB/tasks/demo/$id"
-check "task --account: that account's token" tok-two "$(ran)"
-check "task --account: token value not on the command line" "0 1" "$(sed '1s/^[^|]*|//' "$w/exec.out" | grep -c tok-two || true) $(grep -c 'AGENT_HUB_TASK_ACCOUNT=two' "$w/exec.out")"
-check "task --account: its limits are the ones checked" two "$(sort -u "$w/usage.out")"
-check "task --account: recorded" two "$(meta "$td" ACCOUNT)"
-printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-acc"}' > "$td/log.jsonl"; echo 0 > "$td/exit"
+has() { grep -c -- "$1" "$w/exec.out" || true; }
+( stubs; cmd_task demo hi ) > "$w/out" 2>/dev/null; id="$(sed 's/ .*//' "$w/out")"; td="$HUB/tasks/demo/$id"
+check "task: the least used account, named in the answer" "tok-two two 1" "$(ran) $(meta "$td" ACCOUNT) $(grep -c 'account two' "$w/out")"
+check "task: token value not on the command line" 0 "$(sed '1s/^[^|]*|//' "$w/exec.out" | grep -c tok-two || true)"
+check "task: no Codex login, no CODEX_HOME" 0 "$(has CODEX_HOME)"
+echo 0 > "$td/exit"; use two 0.5; printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-acc"}' > "$td/log.jsonl"
 mkdir -p "$HUB/sessions/demo/-a"; : > "$HUB/sessions/demo/-a/s-acc.jsonl"
 ( stubs; cmd_reply "$id" more ) >/dev/null
-check "reply keeps the task's account" "tok-two two" "$(ran) $(meta "$td" ACCOUNT)"
+check "reply stays on the task's account, however used" "tok-two two" "$(ran) $(meta "$td" ACCOUNT)"
 echo 0 > "$td/exit"
 check "reply to an account without a token is refused" "has no Claude token" "$( (stubs; cmd_reply "$id" --account nope more) 2>&1 | grep -o 'has no Claude token' || true)"
-check "and the task stays on its account" two "$(task_account "$td")"
+check "and the task stays on its account" "two more" "$(task_account "$td") $(cat "$td/prompt.txt")"
+mkdir -p "$HUB/helpers/codex/c1"; echo '{}' > "$HUB/helpers/codex/c1/auth.json"
 ( stubs; cmd_reply "$id" --account one more ) >/dev/null
-check "reply --account back to the container's: its own token" "container one more" "$(ran) $(meta "$td" ACCOUNT) $(cat "$td/prompt.txt")"
+check "reply --account: that one from now on, with the Codex login" "tok-one one one 1" "$(ran) $(meta "$td" ACCOUNT) $(task_account "$td") $(has 'CODEX_HOME=/var/agent-hub/codex/c1')"
+printf 'PROJECT=demo\nACCOUNT=one\nACCOUNT=two\n' > "$w/meta"; check "a task from before: its last run's account" two "$(task_account "$w")"
 echo 0 > "$td/exit"
-check "an old image is refused, not run on the wrong account" "before per-task accounts" "$( (stubs; OLD_IMAGE=1; cmd_task demo --account two hi) 2>&1 | grep -o 'before per-task accounts' || true)"
-check "--account does not go with --codex" "does not go with --codex" "$( (stubs; cmd_task demo --codex --account two hi) 2>&1 | grep -o 'does not go with --codex' || true)"
 check "--account needs a value" "--account takes" "$( (stubs; cmd_task demo --account --worktree hi) 2>&1 | grep -o -- '--account takes' || true)"
+( stubs; cmd_task demo --codex --account c1 hi ) > "$w/out"; cx="$HUB/tasks/demo/$(sed 's/ .*//' "$w/out")"
+check "--codex --account: that Codex account, no Claude token" "none codex:c1 1" "$(ran) $(run_account "$cx") $(has 'CODEX_HOME=/var/agent-hub/codex/c1')"
+check "--codex: an unknown account" "no codex account nope" "$( (stubs; cmd_task demo --codex --account nope hi) 2>&1 | grep -o 'no codex account nope' || true)"
+( stubs; cmd_shell demo --account one ) 2>/dev/null; check "shell: an unknown account is refused" "has no Claude token" "$( (stubs; cmd_shell demo --account nope) 2>&1 | grep -o 'has no Claude token' || true)"
 
-# proj account use while a task runs: no new container; new tasks get the new token; the container follows later.
-rm -f "$w/dc.out" "$w/exec.out"; echo "WORKDIR=/elsewhere" >> "$td/meta"
-( stubs; running_tasks() { echo "$td"; }; account_use demo two ) >/dev/null
-check "account use while running: nothing re-created" "two one no" "$(project_var demo ACCOUNT) $(container_account demo) $([ -e "$w/dc.out" ] && echo yes || echo no)"
-( stubs; running_tasks() { echo "$td"; }; MAX_TASKS=9; cmd_task demo hi ) >/dev/null
-check "new task then uses the new account's token" tok-two "$(ran)"
-mkdir -p "$HUB/helpers/codex/c1"; echo '{}' > "$HUB/helpers/codex/c1/auth.json"; helper_set_link two codex c1
-check "Codex waits: the container still mounts the earlier login" "still has the codex login" "$( (stubs; running_tasks() { echo "$td"; }; helper_need demo codex) 2>&1 | grep -o 'still has the codex login' || true)"
-check "proj up does not kill the running task" "running tasks" "$( (stubs; running_tasks() { echo "$td"; }; cmd_up demo) 2>&1 | grep -o 'running tasks' || true)"
-eval "real_$(declare -f ensure_up)"
-( stubs; running_tasks() { :; }; real_ensure_up demo )
-check "first start with none running re-creates the container" "dc demo up -d --force-recreate two" "$(cat "$w/dc.out") $(container_account demo)"
-( stubs; running_tasks() { echo "$td"; }; account_use demo one; account_use demo two ) >/dev/null
-check "switching back while running leaves nothing waiting" "" "$(project_var demo CONTAINER_ACCOUNT)"
-
-# image/profile.sh keeps a token given per task, else reads the container's.
-printf 'tok-secret' > "$w/claude_token"; sed "s#/run/secrets#$w#g" "$REPO_DIR/image/profile.sh" > "$w/profile.sh"
-check "profile: container's token by default" tok-secret "$(CLAUDE_CODE_OAUTH_TOKEN=x sh -c '. "$1"; echo "$CLAUDE_CODE_OAUTH_TOKEN"' sh "$w/profile.sh")"
-check "profile: the task's token stays" x "$(CLAUDE_CODE_OAUTH_TOKEN=x AGENT_HUB_TASK_ACCOUNT=two sh -c '. "$1"; echo "$CLAUDE_CODE_OAUTH_TOKEN"' sh "$w/profile.sh")"
+# A container from when a project had an account: re-created, but never under a running task.
+rm -f "$w/dc.out"; rm -rf "$cx"
+o="$( (stubs; OLD=1; running_tasks() { echo "$td"; }; cmd_task demo hi) 2>&1)" && rc=0 || rc=$?
+check "old container with a running task: refused, nothing re-created" "75 yes no" "$rc $(case "$o" in *"re-created once"*) echo yes ;; esac) $([ -e "$w/dc.out" ] && echo yes || echo no)"
+check "nor by proj up" 75 "$( (stubs; OLD=1; running_tasks() { echo "$td"; }; cmd_up demo) >/dev/null 2>&1 && echo 0 || echo $?)"
+( stubs; OLD=1; running_tasks() { :; }; cmd_task demo hi ) >/dev/null 2>&1
+check "old container, nothing running: re-created" "dc demo up -d --quiet-pull" "$(cat "$w/dc.out")"
+printf 'PROJECT_NAME=demo\nACCOUNT=one\nACCOUNT_DIR=/x\nCONTAINER_ACCOUNT=two\nIMAGE=x\n' > "$(env_file demo)"
+( docker() { :; }; dc demo up -d ) >/dev/null 2>&1; check "its account lines go from the project file" "PROJECT_NAME=demo IMAGE=x" "$(tr '\n' ' ' < "$(env_file demo)" | sed 's/ $//')"
+check "compose: every variable it needs is set by proj" "" "$(for v in $(grep -oE '\$\{[A-Z_]+:\?\}' "$REPO_DIR/compose/project.yml" | tr -d '${:?}' | sort -u); do grep -qE "(^|[^A-Z_])$v=" "$REPO_DIR"/lib/core.sh "$REPO_DIR"/lib/projects.sh || echo "$v"; done)"
+check "profile: the run's Claude token stays" x "$(CLAUDE_CODE_OAUTH_TOKEN=x sh -c '. "$1"; echo "$CLAUDE_CODE_OAUTH_TOKEN"' sh "$REPO_DIR/image/profile.sh")"
 cp "$w/env.bak" "$(env_file demo)"; rm -rf "$w"
 
 finish

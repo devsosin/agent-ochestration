@@ -92,14 +92,19 @@ helper_usage_line() { # helper_usage_line <tool> <name>: "(plus)  5h 12% (until 
     + "  [checked \(.checked_at | t)]"' "$f" 2>/dev/null | head -1 || true
 }
 
+helper_usage_fresh() { # helper_usage_fresh <tool> <name>: its limits were read less than USAGE_STALE ago
+  local f; f="$(helper_usage_file "$1" "$2")"
+  [ -s "$f" ] && [ $(( $(date +%s) - $(stat -f %m "$f") )) -lt "$USAGE_STALE" ]
+}
+
 helper_usage_ok() { # helper_usage_ok <tool> <name>: dies when a window is at or over USAGE_MAX; refreshes data older than USAGE_STALE
   local f u; f="$(helper_usage_file "$1" "$2")"
-  [ -s "$f" ] && [ $(( $(date +%s) - $(stat -f %m "$f") )) -lt "$USAGE_STALE" ] || helper_usage_refresh "$1" "$2"
+  helper_usage_fresh "$1" "$2" || helper_usage_refresh "$1" "$2"
   [ -s "$f" ] || return 0
   u="$(jq -r --argjson now "$(date +%s)" --argjson max "$USAGE_MAX" \
     '[.windows[] | select(.used >= $max and (.resets_at == null or .resets_at > $now))] | first
      | if . then "\(.name) \(.used * 100 | round)%" + (if .resets_at then " until \(.resets_at | localtime | strftime("%m/%d %H:%M"))" else "" end) else empty end' "$f" 2>/dev/null || true)"
-  [ -z "$u" ] || die "$1 account $2 is at $u (USAGE_MAX=$USAGE_MAX). Switch: proj helper use <alias> $1 <other>, or wait"
+  [ -z "$u" ] || die "$1 account $2 is at $u (USAGE_MAX=$USAGE_MAX). Other accounts: proj helper ls, or wait"
 }
 
 usage_windows() { # usage_windows <alias> -> lines "five_hour 0.81 <resetsAt> allowed"
@@ -125,23 +130,33 @@ EOF
   echo "${out:-usage: no data yet}"
 }
 
-usage_ok() { # dies when the account is at or over USAGE_MAX in any window; refreshes data older than USAGE_STALE
-  local w u r st src
-  src="$(usage_source "$1")"
-  [ -n "$src" ] && [ $(( $(date +%s) - ${src%% *} )) -lt "$USAGE_STALE" ] || usage_probe "$1"
-  while read -r w u r st; do
-    [ -n "$w" ] || continue
-    # allowed_warning (sent from ~75%) still works; only rejected or USAGE_MAX stops new tasks.
-    if [ "$st" = rejected ] || awk -v u="$u" -v m="$USAGE_MAX" 'BEGIN{exit !(u >= m)}'; then
-      die "account $1 is at $(awk -v u="$u" 'BEGIN{printf "%d", u*100}')% of its $w limit until $(date -r "$r" '+%m/%d %H:%M'). Other account: --account <alias> (proj task, proj reply) or proj account use <project> <alias>; or wait"
-    fi
-  done <<EOF
-$(usage_windows "$1")
-EOF
+usage_fresh() { # usage_fresh <account>: its limits were read less than USAGE_STALE ago
+  local src; src="$(usage_source "$1")"
+  [ -n "$src" ] && [ $(( $(date +%s) - ${src%% *} )) -lt "$USAGE_STALE" ]
+}
+
+account_lines() { # account_lines <slot_users output>: Claude accounts, their limits and what runs on them
+  local d a
+  for d in "$HUB"/accounts/*/; do
+    [ -d "$d" ] || continue
+    a="$(basename "$d")"
+    printf '  %-12s %s%s\n' "$a" "$(if [ -s "$d/claude.token" ]; then short_usage "$a"; else echo "no token (proj account add $a)"; fi)" \
+      "$([ "$a" != "${HUB_ACCOUNT:-}" ] || echo '  (hub)')"
+    printf '%s\n' "$1" | awk -v a="$a" '$1 == a { printf "    - %s  %s  %s\n", $4 == "-" ? "starting" : $4, $3, $2 }'
+  done
+}
+
+helper_lines() { # helper_lines <tool> <slot_users output>: the same for helper accounts
+  local h
+  for h in $(helper_names "$1"); do
+    printf '  %-12s %s%s\n' "$h" "$(helper_usage_line "$1" "$h")" \
+      "$([ "$(helper_state "$1" "$h")" = yes ] || echo "not logged in (proj helper login $1 $h)")"
+    printf '%s\n' "$2" | awk -v a="$1:$h" '$1 == a { printf "    - %s  %s\n", $4 == "-" ? "starting" : $4, $3 }'
+  done
 }
 
 cmd_usage() { # proj usage [--refresh]
-  local d a t h
+  local d t h users
   if [ "${1:-}" = --refresh ]; then
     # All at once: each writes only its own file (usage/<alias>.jsonl, usage/helpers/<tool>.<name>.jsonl).
     mkdir -p "$HUB/usage/helpers"
@@ -149,21 +164,10 @@ cmd_usage() { # proj usage [--refresh]
     for t in $HELPER_TOOLS; do for h in $(helper_names "$t"); do helper_usage_refresh "$t" "$h" & done; done
     wait
   fi
-  echo "claude"
-  for d in "$HUB"/accounts/*/; do
-    [ -d "$d" ] || continue
-    a="$(basename "$d")"
-    printf '  %-12s %s  [codex=%s]\n' "$a" "$(usage_line "$a")" "$(helper_label "$a" codex)"
-  done
-  for t in $HELPER_TOOLS; do
-    [ -n "$(helper_names "$t")" ] || continue
-    echo "$t"
-    for h in $(helper_names "$t"); do
-      printf '  %-12s %s%s\n' "$h" "$(helper_usage_line "$t" "$h")" \
-        "$([ "$(helper_state "$t" "$h")" = yes ] || echo 'not logged in (proj helper login '"$t $h"')')"
-    done
-  done
-  echo "(Claude: latest task or probe; --refresh asks Claude now, ~900 tokens each, and reads Codex plan limits without a model call. USAGE_MAX=$USAGE_MAX blocks new tasks)"
+  users="$(slot_users)"
+  echo "claude"; account_lines "$users"
+  for t in $HELPER_TOOLS; do [ -z "$(helper_names "$t")" ] || { echo "$t"; helper_lines "$t" "$users"; }; done
+  echo "(Claude: latest task or probe; --refresh asks Claude now, ~900 tokens each, and reads Codex plan limits without a model call. A task goes to the least used account and starts while usage and what running tasks still need stay under USAGE_PLAN_MAX=$USAGE_PLAN_MAX, with LARGE_SLOTS=\"$LARGE_SLOTS\" large tasks per account; Codex: USAGE_MAX=$USAGE_MAX)"
 }
 
 cmd_model() { # proj model <project> [model | -]: read at each launch, no restart needed
@@ -209,6 +213,6 @@ cmd_idle() { # proj idle [hours] | install [hours] | uninstall
         "$REPO_DIR/bin/proj" idle "${2:-$IDLE_HOURS}"
       echo "every 30 min: stop containers idle for ${2:-$IDLE_HOURS}h. log: $HUB/idle.log" ;;
     uninstall) uninstall_agent com.agent-hub.idle ;;
-    *) idle_stop "${1:-$IDLE_HOURS}"; clean_auto; browsers_clean ;;
+    *) idle_stop "${1:-$IDLE_HOURS}"; clean_auto; browsers_clean; usage_history 1000; queue_clean; queue_kick ;;
   esac
 }

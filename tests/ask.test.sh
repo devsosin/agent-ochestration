@@ -82,7 +82,7 @@ check "codex --resume needs --task" 2 "$("$C" --resume th-9 x 2>/dev/null; echo 
 
 # proj ask: argument checks and the docker exec it runs (docker faked).
 export AGENT_HUB_HOME="$t/hub"; mkdir -p "$AGENT_HUB_HOME/projects" "$AGENT_HUB_HOME/accounts/acct"
-printf 'PROJECT_NAME=demo\nPROJECT_DIR=%s\nACCOUNT=acct\nACCOUNT_DIR=%s\n' "$t/work" "$AGENT_HUB_HOME/accounts/acct" > "$AGENT_HUB_HOME/projects/demo.env"
+printf 'PROJECT_NAME=demo\nPROJECT_DIR=%s\n' "$t/work" > "$AGENT_HUB_HOME/projects/demo.env"
 cat > "$t/bin/docker" <<'EOF'
 #!/bin/bash
 case "$1" in
@@ -95,10 +95,9 @@ EOF
 chmod +x "$t/bin/docker"
 P="$root/bin/proj"
 check "proj ask needs a tool" 1 "$("$P" ask demo claude x >/dev/null 2>&1; echo $?)"
-check "proj ask without a Codex account says so" "has no codex account" "$("$P" ask demo codex x 2>&1 | grep -o 'has no codex account')"
+check "proj ask without a Codex account says so" "no logged-in codex account" "$("$P" ask demo codex x 2>&1 | grep -o 'no logged-in codex account')"
 mkdir -p "$AGENT_HUB_HOME/helpers/codex/c1"
-printf 'codex=c1\n' > "$AGENT_HUB_HOME/accounts/acct/helpers"
-check "proj ask with a logged-out Codex account says so" "is not logged in" "$("$P" ask demo codex x 2>&1 | grep -o 'is not logged in')"
+check "proj ask with a logged-out Codex account says so" "is not logged in" "$("$P" ask demo codex --account c1 x 2>&1 | grep -o 'is not logged in')"
 echo '{}' > "$AGENT_HUB_HOME/helpers/codex/c1/auth.json"
 check "proj ask --image takes a file name" 1 "$("$P" ask demo codex --image ../a.png x >/dev/null 2>&1; echo $?)"
 check "proj ask has no --write" 1 "$("$P" ask demo codex --write x >/dev/null 2>&1; echo $?)"
@@ -112,13 +111,14 @@ check "proj ask sends the prompt" "why" "$(cat "$STDIN")"
 check "proj ask with an old image names the fix" "proj build" "$(FAKE_RC=2 "$P" ask demo codex x 2>&1 | grep -o 'proj build')"
 "$P" ask demo codex --image hero.png "banner" >/dev/null 2>&1
 has "proj ask --image saves into the ask folder" "/var/agent-hub/tasks/asks/" "$ARGS.docker"
+has "proj ask --image gives the container the Codex account" "CODEX_HOME=/var/agent-hub/codex/c1" "$ARGS.docker"
 has "proj ask tells the guard the project folder" "AGENT_HUB_PROJECT_DIR=$t/work" "$ARGS.docker"
 check "proj ask keeps prompt and answer" 3 "$(ls "$AGENT_HUB_HOME"/tasks/demo/asks/*/answer.md | wc -l | tr -d ' ')"
 check "proj ask logs one line per call" 3 "$(wc -l < "$AGENT_HUB_HOME/ask.log" | tr -d ' ')"
 check "asks do not show up as tasks" "" "$(ls "$AGENT_HUB_HOME"/tasks/demo/*/meta 2>/dev/null)"
 
-# proj ask codex --dir: a folder that is no project, with the default account's Codex account.
-export WORKSPACE_ROOT="$t/ws" DEFAULT_ACCOUNT=acct; mkdir -p "$t/ws/notes" "$t/other/x" "$HOME/.ssh"; ln -s "$t/other" "$t/ws/link"
+# proj ask codex --dir: a folder that is no project, on any Codex account.
+export WORKSPACE_ROOT="$t/ws"; mkdir -p "$t/ws/notes" "$t/other/x" "$HOME/.ssh"; ln -s "$t/other" "$t/ws/link"
 real="$(cd "$t" && pwd -P)"
 check "ask --dir answers" "the answer" "$("$P" ask codex --dir "$t/ws/notes" "what is here" 2>/dev/null)"
 has "ask --dir mounts only that folder, read-only" "source=$real/ws/notes,target=$real/ws/notes,readonly" "$ARGS.run"
@@ -134,13 +134,13 @@ check "ask --dir: folders with logins, even when allowed" "contains contains set
   "$(out "$t" q) $(out "$HOME" q) $(out "$AGENT_HUB_HOME/accounts" q) $(out "$HOME/.ssh" q)"
 check "ask --dir: refused ones start no container" no "$([ -e "$ARGS.run" ] && echo yes || echo no)"
 check "ask --dir: ASK_DIRS allows more" "the answer" "$("$P" ask codex --dir "$t/other/x" q 2>/dev/null)"
-unset ASK_DIRS WORKSPACE_ROOT DEFAULT_ACCOUNT
+unset ASK_DIRS WORKSPACE_ROOT
 
 # proj task --codex: same task record, Codex runs it through ask-codex --task.
 check "codex task refuses --merge" "Claude only" "$("$P" task demo --codex --merge x 2>&1 | grep -o 'Claude only')"
 "$P" task demo --codex "rename the helper" > "$t/task.out" 2>&1
 td="$(ls -d "$AGENT_HUB_HOME"/tasks/demo/*/ | grep -v '/asks/$' | head -1)"; td="${td%/}"
-has "codex task starts" "started (demo, codex)" "$t/task.out"
+has "codex task starts" "started (demo, codex account c1)" "$t/task.out"
 has "codex task is marked in meta" "AGENT=codex" "$td/meta"
 has "codex task records the Codex account" "HELPER=c1" "$td/meta"
 has "codex task runs ask-codex --task" "ask-codex --task" "$ARGS.docker"
@@ -159,6 +159,10 @@ has "codex task transcript from its log" "renamed it" <("$P" transcript "$(basen
 "$P" reply "$(basename "$td")" "also the docs" >/dev/null 2>&1
 has "codex reply resumes the thread" "th-7" "$ARGS.docker"
 check "codex reply sends only the new prompt" "also the docs" "$(cat "$td/codex-prompt.txt")"
+
+mkdir -p "$AGENT_HUB_HOME/helpers/codex/c0"; echo '{}' > "$AGENT_HUB_HOME/helpers/codex/c0/auth.json"; echo 0 > "$td/exit"
+"$P" reply "$(basename "$td")" "again" >/dev/null 2>&1
+has "codex reply keeps the account that has the thread" "CODEX_HOME=/var/agent-hub/codex/c1" "$ARGS.docker"
 
 # image/agent-usage: Codex app-server faked.
 U="$root/image/agent-usage"

@@ -8,6 +8,7 @@ future=$(( $(date +%s) + 3600 )); past=$(( $(date +%s) - 60 ))
 printf '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.97,"resetsAt":%s,"status":"allowed"},"seven_day":{"utilization":0.4,"resetsAt":%s,"status":"allowed"}}}}\n' "$future" "$past" > "$u/log.jsonl"
 check "5h usage shown as percent" yes "$(usage_line acct | grep -q '5h 97%' && echo yes || echo no)"
 check "expired 7d window counts as 0" yes "$(usage_line acct | grep -q '7d 0%' && echo yes || echo no)"
+usage_ok() { [ -z "$(USAGE_PLAN_MAX=1 room "$1" small "")" ]; }
 check "over USAGE_MAX blocks" blocked "$( (USAGE_MAX=0.95; usage_ok acct) >/dev/null 2>&1 && echo ok || echo blocked)"
 check "under a higher USAGE_MAX passes" ok "$( (USAGE_MAX=0.99; usage_ok acct) >/dev/null 2>&1 && echo ok || echo blocked)"
 w="$AGENT_HUB_HOME/tasks/demo/w1"; mkdir -p "$w"; printf 'PROJECT=demo\nACCOUNT=warn\n' > "$w/meta"
@@ -45,8 +46,8 @@ echo '{"type":"thread.started","thread_id":"th"}' > "$c/log.jsonl"
 check "codex task log is not a Claude usage source" yes "$(usage_line acct | grep -q '5h 2%' && echo yes || echo no)"
 rm -rf "$c"
 
-# Codex accounts: main (linked to acct) and old, both logged in.
-mkdir -p "$HUB/accounts/acct" "$HUB/helpers/codex/main" "$HUB/helpers/codex/old"; helper_set_link acct codex main
+# Codex accounts: main and old, both logged in.
+mkdir -p "$HUB/accounts/acct" "$HUB/helpers/codex/main" "$HUB/helpers/codex/old"
 echo '{}' > "$HUB/helpers/codex/main/auth.json"; echo '{}' > "$HUB/helpers/codex/old/auth.json"
 
 # Plan limits per helper account (agent-usage output kept by helper_usage_refresh).
@@ -73,6 +74,6 @@ check "proj usage lists helper accounts apart" 1 "$(cmd_usage | sed -n '/^codex$
 ( usage_probe() { sleep 1; }; helper_usage_refresh() { sleep 1; }
   s0=$(date +%s); cmd_usage --refresh >/dev/null; echo $(( $(date +%s) - s0 )) > "$AGENT_HUB_HOME/elapsed" )
 check "usage --refresh runs the checks in parallel" yes "$([ "$(cat "$AGENT_HUB_HOME/elapsed")" -le 2 ] && echo yes || echo no)"
-check "proj usage shows the Claude account's helpers" 1 "$(cmd_usage | grep -c '^  acct .*\[codex=main\]')"
+check "proj usage: the account of the hub is marked" 1 "$(HUB_ACCOUNT=acct cmd_usage | grep -c '^  acct .*(hub)')"
 
 finish

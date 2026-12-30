@@ -18,6 +18,9 @@
     "PostToolUse": [
       {
         "hooks": [{ "type": "command", "command": "/usr/local/lib/agent-hub/hooks/secrets redact", "timeout": 20 }]
+      },
+      {
+        "hooks": [{ "type": "command", "command": "[ ! -x /usr/local/lib/agent-hub/hooks/context-stop ] || /usr/local/lib/agent-hub/hooks/context-stop", "timeout": 10 }]
       }
     ],
     "SessionStart": [

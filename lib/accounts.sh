@@ -1,12 +1,11 @@
-# Claude accounts and helper (Codex) accounts.
+# Claude accounts, helper (Codex) accounts, the GitHub token. None of them belongs to a project: each task gets the Claude
+# and the Codex account with the most room (lib/slots.sh, pick_helper), GitHub is one token for all projects.
 #
 #? Accounts and usage
-#?   proj account ls | add <alias>               Claude and GitHub tokens (add: terminal, user only)
-#?   proj account use <name> <alias>             switch a project (running tasks keep theirs); one task: proj task --account
-#?   proj account login <alias> codex|status     shortcut: proj helper login + use for that account
-#?   proj helper ls                              Codex (ChatGPT) accounts and who uses them
-#?   proj helper use <alias> codex <name>|-      Codex account of a Claude account's projects (shareable)
+#?   proj account ls | add <alias>               Claude accounts (add: terminal, user only); one task: proj task --account
+#?   proj helper ls                              Codex (ChatGPT) accounts
 #?   proj helper login|logout|rm codex <name>    sign in / sign out / delete (terminal, user only)
+#?   proj github [set | use <alias>]             GitHub token and commit name of all projects (set, use: terminal, user only)
 
 # --- accounts -----------------------------------------------------------------
 
@@ -16,19 +15,17 @@ cmd_account() {
   local sub="${1:-ls}"; shift || true
   case "$sub" in
     add) account_add "$@" ;;
-    ls) account_ls ;;
-    use) account_use "$@" ;;
-    login) account_login "$@" ;;
-    *) die "usage: proj account add <alias> | ls | use <project> <alias> | login <alias> codex|status" ;;
+    ls) account_lines "$(slot_users)" ;;
+    *) die "usage: proj account add <alias> | ls" ;;
   esac
 }
 
 account_add() {
-  local alias="${1:-}" dir tok gh name email ans
+  local alias="${1:-}" dir tok ans
   valid_name "$alias" || die "usage: proj account add <alias>"
   dir="$(account_dir "$alias")"
   if [ -d "$dir" ]; then
-    read -rp "account '$alias' exists. replace its tokens? [y/N] " ans
+    read -rp "account '$alias' exists. replace its token? [y/N] " ans
     [ "$ans" = y ] || exit 0
   fi
   umask 077
@@ -45,54 +42,84 @@ account_add() {
     (cd /tmp && CLAUDE_CODE_OAUTH_TOKEN="$tok" ANTHROPIC_API_KEY= claude -p --max-turns 1 "Reply with exactly: ok" </dev/null >/dev/null 2>&1) \
       || die "Claude rejected the token (cut off when pasted?); nothing saved"
   fi
-  read -rsp "GitHub token (fine-grained, empty to skip): " gh; echo
-  # Empty values would reach git as an empty identity and break commits, so default to the host's.
-  read -rp "git user.name [$(git config --global user.name)]: " name
-  read -rp "git user.email [$(git config --global user.email)]: " email
-  name="${name:-$(git config --global user.name)}"; email="${email:-$(git config --global user.email)}"
-  [ -n "$name" ] && [ -n "$email" ] || die "git user.name and user.email are required; nothing saved"
   printf '%s' "$tok" > "$dir/claude.token"
-  printf '%s' "$gh" > "$dir/gh.token"
-  printf 'GIT_AUTHOR_NAME=%s\nGIT_AUTHOR_EMAIL=%s\nGIT_COMMITTER_NAME=%s\nGIT_COMMITTER_EMAIL=%s\n' \
-    "$name" "$email" "$name" "$email" > "$dir/git.env"
-  echo "saved account '$alias'. Running projects pick up new tokens on the next task."
+  echo "saved account '$alias'. New tasks of every project may use it."
+  [ -f "$(github_dir)/gh.token" ] || echo "GitHub token for all projects: proj github set"
 }
 
-account_login() { # proj account login <alias> codex|status (user only)
-  # codex: shortcut for proj helper login codex <the account's helper, else <alias>> + proj helper use.
-  local alias="${1:-}" tool="${2:-status}" h
-  local use="usage: proj account login <alias> codex|status"
-  valid_name "$alias" && [ -d "$(account_dir "$alias")" ] || die "$use (proj account ls)"
-  case "$tool" in
-    status) printf 'codex=%s\n' "$(helper_label "$alias" codex)"; return ;;
-    codex)
-      h="$(helper_link "$alias" "$tool")"; h="${h:-$alias}"
-      helper_login "$tool" "$h"
-      [ "$(helper_link "$alias" "$tool")" = "$h" ] || helper_use "$alias" "$tool" "$h" ;;
-    *) die "$use" ;;
+# --- GitHub ---------------------------------------------------------------------
+# $HUB/github/: gh.token and git.env (commit name), mounted in every project. Written in place: containers mount the file.
+
+github_dir() { printf '%s/github' "$HUB"; }
+
+github_copy() { # github_copy <account folder>: the token and commit name kept there before they were shared
+  ( umask 077; mkdir -p "$(github_dir)"
+    cat "$1/git.env" > "$(github_dir)/git.env" 2>/dev/null || true
+    cat "$1/gh.token" > "$(github_dir)/gh.token" )
+}
+
+github_ready() { # the shared files exist; the first time they come from the accounts, which used to hold one each
+  local d first="" names="" same=1
+  [ ! -f "$(github_dir)/gh.token" ] || return 0
+  for d in "$HUB"/accounts/*/; do
+    [ -s "$d/gh.token" ] || continue
+    names="$names $(basename "$d")"
+    if [ -z "$first" ]; then first="$d"
+    elif ! cmp -s "$first/gh.token" "$d/gh.token" || ! cmp -s "$first/git.env" "$d/git.env"; then same=""; fi
+  done
+  [ -n "$same" ] || die "the accounts have different GitHub tokens or commit names:$names. Pick the one for all projects, in a terminal: proj github use <alias> (proj github shows the names)"
+  if [ -n "$first" ]; then github_copy "$first"; echo "proj: GitHub token and commit name of$names are now shared by all projects" >&2; return; fi
+  ( umask 077; mkdir -p "$(github_dir)"; github_env "$(git config --global user.name || true)" "$(git config --global user.email || true)"
+    : > "$(github_dir)/gh.token" )
+  echo "proj: warning: no GitHub token, so no push and no pull requests: proj github set (in a terminal)" >&2
+}
+
+github_env() { # github_env <name> <email>: writes git.env, keeping other variables the user put there
+  local f; f="$(github_dir)/git.env"
+  { grep -vE '^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)=' "$f" 2>/dev/null || true
+    # An empty value would reach git as an empty identity and break commits.
+    [ -z "$1" ] || printf 'GIT_AUTHOR_NAME=%s\nGIT_COMMITTER_NAME=%s\n' "$1" "$1"
+    [ -z "$2" ] || printf 'GIT_AUTHOR_EMAIL=%s\nGIT_COMMITTER_EMAIL=%s\n' "$2" "$2"; } > "$f.tmp"
+  cat "$f.tmp" > "$f"; rm -f "$f.tmp"
+}
+
+github_who() { sed -n 's/^GIT_AUTHOR_NAME=//p; s/^GIT_AUTHOR_EMAIL=\(.*\)/<\1>/p' "$1/git.env" 2>/dev/null | paste -sd' ' -; }
+
+cmd_github() { # proj github [set | use <alias>]
+  local d tok name email
+  case "${1:-}" in
+    '')
+      if [ -f "$(github_dir)/gh.token" ]; then
+        echo "all projects: token=$([ -s "$(github_dir)/gh.token" ] && echo yes || echo no)  commits as $(github_who "$(github_dir)")"; return
+      fi
+      echo "not set yet: proj github set, or use the one of an account (proj github use <alias>)"
+      for d in "$HUB"/accounts/*/; do [ ! -s "$d/gh.token" ] || printf '  %-12s commits as %s\n' "$(basename "$d")" "$(github_who "$d")"; done ;;
+    use)
+      valid_name "${2:-}" && [ -s "$(account_dir "$2")/gh.token" ] || die "usage: proj github use <alias> (an account that has a GitHub token: proj github)"
+      github_copy "$(account_dir "$2")"
+      echo "all projects use $2's GitHub token from the next task on; its commit name after proj up <name>" ;;
+    set)
+      read -rsp "GitHub token (fine-grained, empty keeps the current one): " tok; echo
+      read -rp "git user.name [$(git config --global user.name)]: " name
+      read -rp "git user.email [$(git config --global user.email)]: " email
+      name="${name:-$(git config --global user.name || true)}"; email="${email:-$(git config --global user.email || true)}"
+      [ -n "$name" ] && [ -n "$email" ] || die "git user.name and user.email are required; nothing saved"
+      ( umask 077; mkdir -p "$(github_dir)"; github_env "$name" "$email"
+        if [ -n "$tok" ] || [ ! -f "$(github_dir)/gh.token" ]; then printf '%s' "$tok" > "$(github_dir)/gh.token"; fi )
+      echo "saved. All projects use the token from the next task on; a new commit name after proj up <name>" ;;
+    *) die "usage: proj github [set | use <alias>]" ;;
   esac
 }
 
 # --- helper accounts (Codex logins) --------------------------------------------
-# A helper account is one ChatGPT (Codex) login: $HUB/helpers/<tool>/<name>/, the CLI's home folder (~/.codex).
-# Listed apart from Claude accounts; each Claude account uses at most one per tool (accounts/<alias>/helpers:
-# codex=<name>), and several Claude accounts may share one. The login is one file that the CLI refreshes in place, so
-# it is shared by mounting the same folder, never by copying it.
+# A helper account is one ChatGPT (Codex) login: $HUB/helpers/<tool>/<name>/, the CLI's home folder. Every project
+# container has all of them at $CTR_CODEX/<name>, and each run picks one (CODEX_HOME). The login is one file that the CLI
+# refreshes in place, so it is shared by mounting the same folder, never by copying it.
 
 HELPER_TOOLS="codex"
 helper_dir() { printf '%s/helpers/%s/%s' "$HUB" "$1" "$2"; }   # helper_dir <tool> <name>
 
 valid_tool() { [ "$1" = codex ]; }
-
-helper_link() { # helper_link <alias> <tool>: the helper account the Claude account uses, empty for none
-  local f; f="$(account_dir "$1")/helpers"
-  [ ! -f "$f" ] || sed -n "s/^$2=//p" "$f" | tail -1
-}
-
-helper_set_link() { # helper_set_link <alias> <tool> <name|"">
-  local f; f="$(account_dir "$1")/helpers"
-  { [ ! -f "$f" ] || grep -v "^$2=" "$f" || true; [ -z "$3" ] || echo "$2=$3"; } > "$f.tmp" && mv "$f.tmp" "$f"
-}
 
 helper_state() { # helper_state <tool> <name>: yes when the CLI's credential file is there
   local d; d="$(helper_dir "$1" "$2")"
@@ -105,38 +132,31 @@ helper_names() { # helper_names <tool>: helper accounts of one tool, one per lin
   return 0
 }
 
-helper_users() { # helper_users <tool> <name>: Claude accounts using it, space-separated
-  local d out=""
-  for d in "$HUB"/accounts/*/; do
-    [ -d "$d" ] || continue
-    [ "$(helper_link "$(basename "$d")" "$1")" != "$2" ] || out="$out${out:+ }$(basename "$d")"
-  done
-  echo "$out"
+helper_ready() { # helper_ready <tool> <name>: dies unless that helper account is logged in
+  valid_name "$2" && [ -d "$(helper_dir "$1" "$2")" ] || die "no $1 account $2 (proj helper ls)"
+  [ "$(helper_state "$1" "$2")" = yes ] || die "$1 account $2 is not logged in: proj helper login $1 $2 (in a terminal)"
 }
 
-helper_label() { # helper_label <alias> <tool>: "<name>", "<name>(no login)" or "-"
-  local h; h="$(helper_link "$1" "$2")"
-  if [ -z "$h" ]; then echo -; elif [ "$(helper_state "$2" "$h")" = yes ]; then echo "$h"; else echo "$h(no login)"; fi
+pick_helper() { # pick_helper <tool> [fresh]: the logged-in helper account used least; nothing when there is none.
+  # fresh: reads limits older than USAGE_STALE first, which takes a few seconds. One account needs no choice.
+  local t="$1" h names="" n=0 f
+  for h in $(helper_names "$t"); do [ "$(helper_state "$t" "$h")" != yes ] || { names="$names $h"; n=$((n + 1)); }; done
+  [ "$n" -gt 1 ] || { echo $names; return; }
+  if [ -n "${2:-}" ]; then
+    for h in $names; do helper_usage_fresh "$t" "$h" || helper_usage_refresh "$t" "$h" >/dev/null 2>&1 & done; wait
+  fi
+  for h in $names; do   # one whose limits could not be read (expired login?) comes last
+    f="$(helper_usage_file "$t" "$h")"
+    printf '%s %s\n' "$(jq -r --argjson now "$(date +%s)" '([.windows[] | select(.resets_at == null or .resets_at > $now) | .used] | max // 0)
+      + (if .error then 10 else 0 end)' "$f" 2>/dev/null || echo 0)" "$h"
+  done | LC_ALL=C sort -k1,1n -k2 | head -1 | cut -d' ' -f2
 }
 
-helper_mount() { # helper_mount <project> <tool>: host folder mounted at the CLI's home in the project's container
-  local h; h="$(helper_link "$(project_var "$1" ACCOUNT)" "$2")"
-  # No helper account: a folder of the project's own, so a login can never come from another account by accident.
-  if [ -n "$h" ]; then helper_dir "$2" "$h"; else printf '%s/helpers/none/%s/%s' "$HUB" "$1" "$2"; fi
-}
-
-helper_ready() { # helper_ready <alias> <tool>: dies unless the Claude account uses a logged-in helper account
-  local h; h="$(helper_link "$1" "$2")"
-  [ -n "$h" ] || die "account $1 has no $2 account: proj helper use $1 $2 <name> (proj helper ls)"
-  [ "$(helper_state "$2" "$h")" = yes ] || die "$2 account $h is not logged in: proj helper login $2 $h (in a terminal)"
-}
-
-helper_need() { # helper_need <project> <tool>: helper_ready for the project's account, and its container has that login
-  local a h; a="$(project_var "$1" ACCOUNT)"; h="$(helper_link "$a" "$2")"
-  helper_ready "$a" "$2"
-  # The login is a mount: after proj account use during running tasks, the container still has the earlier account's.
-  [ "$(helper_link "$(container_account "$1")" "$2")" = "$h" ] || [ -z "$(running_tasks "$1")" ] \
-    || die "$1's container still has the $2 login of account $(container_account "$1"); try again when its running tasks are done"
+need_helper() { # need_helper <tool> [name]: that helper account, or the one used least; dies when it cannot be used
+  local h="${2:-}"
+  [ -n "$h" ] || h="$(pick_helper "$1" fresh)"
+  [ -n "$h" ] || die "no logged-in $1 account: proj helper login $1 <name> (in a terminal)"
+  helper_ready "$1" "$h"; echo "$h"
 }
 
 cmd_helper() {
@@ -146,21 +166,15 @@ cmd_helper() {
     login) valid_tool "${1:-}" && valid_name "${2:-}" || die "usage: proj helper login codex <name>"; helper_login "$1" "$2" ;;
     logout) helper_logout "$@" ;;
     rm) helper_rm "$@" ;;
-    use) helper_use "$@" ;;
-    *) die "usage: proj helper ls | login codex <name> | logout codex <name> | rm codex <name> | use <alias> codex <name>|-" ;;
+    *) die "usage: proj helper ls | login codex <name> | logout codex <name> | rm codex <name>" ;;
   esac
 }
 
 helper_ls() {
-  local t h any
+  local t users; users="$(slot_users)"
   for t in $HELPER_TOOLS; do
-    echo "$t"; any=""
-    for h in $(helper_names "$t"); do
-      any=1
-      printf '  %-12s login=%-3s used by: %-16s %s\n' "$h" "$(helper_state "$t" "$h")" "$(helper_users "$t" "$h" | sed 's/^$/-/')" \
-        "$(helper_usage_line "$t" "$h")"
-    done
-    [ -n "$any" ] || echo "  (none: proj helper login $t <name>)"
+    echo "$t"; helper_lines "$t" "$users"
+    [ -n "$(helper_names "$t")" ] || echo "  (none: proj helper login $t <name>)"
   done
 }
 
@@ -172,10 +186,10 @@ helper_login() { # helper_login <tool> <name>: signs the helper account in, in a
   # Only this login folder is mounted: the login never touches the host's own ~/.codex.
   echo "Open the URL, sign in to ChatGPT for '$h' and enter the code (device code login must be allowed in ChatGPT settings)."
   docker run --rm -it -v "$dir:/home/node/.codex" "$img" codex login --device-auth
-  echo "$t account '$h': login=$(helper_state "$t" "$h"); used by: $(helper_users "$t" "$h" | sed 's/^$/none (proj helper use <alias> '"$t $h"')/')"
+  echo "$t account '$h': login=$(helper_state "$t" "$h")"
 }
 
-helper_logout() { # helper_logout <tool> <name>: removes the login, keeps the account and who uses it
+helper_logout() { # helper_logout <tool> <name>: removes the login, keeps the account
   local t="${1:-}" h="${2:-}" dir
   valid_tool "$t" && valid_name "$h" && [ -d "$(helper_dir "$t" "$h")" ] || die "usage: proj helper logout codex <name> (proj helper ls)"
   dir="$(helper_dir "$t" "$h")"
@@ -184,92 +198,16 @@ helper_logout() { # helper_logout <tool> <name>: removes the login, keeps the ac
     || docker run --rm -v "$dir:/home/node/.codex" agent-hub:base codex logout >/dev/null 2>&1 || true
   rm -f "$dir/auth.json"
   rm -f "$HUB/usage/helpers/$t.$h.jsonl"
-  echo "$t account '$h' logged out (still used by: $(helper_users "$t" "$h" | sed 's/^$/-/')). Sign in again: proj helper login $t $h"
+  echo "$t account '$h' logged out. Sign in again: proj helper login $t $h"
 }
 
-helper_rm() { # helper_rm <tool> <name>: deletes a helper account no Claude account uses
+helper_rm() { # helper_rm <tool> <name>: deletes a helper account that no task runs on
   local t="${1:-}" h="${2:-}" u
   valid_tool "$t" && valid_name "$h" && [ -d "$(helper_dir "$t" "$h")" ] || die "usage: proj helper rm codex <name> (proj helper ls)"
-  u="$(helper_users "$t" "$h")"
-  [ -z "$u" ] || die "$t account $h is used by: $u. First: proj helper use <alias> $t <other>|-"
+  for u in $(running_tasks); do
+    [ "$(run_account "$u")" != "$t:$h" ] || die "$t account $h is used by the running task $(basename "$u")"
+  done
   [ "$(helper_state "$t" "$h")" = no ] || helper_logout "$t" "$h" >/dev/null
   rm -rf "$(helper_dir "$t" "$h")"; rm -f "$HUB/usage/helpers/$t.$h.jsonl"
   echo "removed $t account $h"
-}
-
-helper_use() { # helper_use <alias> <tool> <name>|-: which helper account a Claude account uses; recreates idle projects
-  local a="${1:-}" t="${2:-}" h="${3:-}"
-  local use="usage: proj helper use <alias> codex <name>|-"
-  valid_name "$a" && [ -d "$(account_dir "$a")" ] && valid_tool "$t" && [ -n "$h" ] || die "$use"
-  if [ "$h" = - ]; then h=""; else
-    valid_name "$h" || die "$use"
-    [ -d "$(helper_dir "$t" "$h")" ] || die "no $t account $h: proj helper login $t $h (proj helper ls)"
-  fi
-  helper_set_link "$a" "$t" "$h"
-  echo "account $a: $t=$(helper_label "$a" "$t")"
-  remount_account "$a"
-}
-
-remount_account() { # remount_account <alias>: re-creates the running containers of the account's projects (helper folders
-  # are bind mounts, fixed when a container is created); projects with running tasks are named instead.
-  local f n busy=""
-  for f in "$HUB"/projects/*.env; do
-    [ -f "$f" ] || continue
-    n="$(basename "$f" .env)"
-    [ "$(project_var "$n" ACCOUNT)" = "$1" ] || continue
-    [ "$(docker inspect -f '{{.State.Running}}' "$(container "$n")" 2>/dev/null)" = true ] || continue   # next start mounts it
-    if [ -n "$(running_tasks "$n")" ]; then busy="$busy $n"; else dc "$n" up -d >/dev/null 2>&1 && echo "  $n: re-created"; fi
-  done
-  [ -z "$busy" ] || echo "  running tasks in:$busy — after they finish: proj up <name>"
-}
-
-account_use() { # proj account use <project> <alias>: running tasks keep the account they started with
-  local name="${1:-}" alias="${2:-}" cur
-  require_project "$name"
-  valid_name "$alias" && [ -s "$(account_dir "$alias")/claude.token" ] || die "account '$alias' has no Claude token (proj account ls)"
-  cur="$(container_account "$name")"
-  if [ -n "$(running_tasks "$name")" ]; then
-    [ "$alias" = "$cur" ] || takes_task_account "$name" \
-      || die "$name has running tasks and its container is from before per-task accounts; after they finish: proj build, proj up $name"
-    set_var "$name" CONTAINER_ACCOUNT "$([ "$alias" = "$cur" ] || echo "$cur")"
-    set_var "$name" ACCOUNT "$alias"
-    set_var "$name" ACCOUNT_DIR "$(account_dir "$alias")"
-    echo "$name: new tasks use account $alias ($(usage_line "$alias")); running ones keep theirs"
-    [ "$alias" = "$cur" ] || echo "  GitHub token, commit name and Codex account stay $cur's until a task starts with none running"
-    return
-  fi
-  set_var "$name" CONTAINER_ACCOUNT "$cur"   # cleared once the container has the new secrets
-  set_var "$name" ACCOUNT "$alias"
-  set_var "$name" ACCOUNT_DIR "$(account_dir "$alias")"
-  recreate_for_account "$name"
-  echo "$name now uses account $alias ($(usage_line "$alias"))"
-}
-
-recreate_for_account() { # recreate_for_account <project>: a container with the secrets of the project's account
-  local a; a="$(project_var "$1" ACCOUNT)"
-  # The token is a secret file; compose does not see a changed path as a change, so force it.
-  dc "$1" up -d --force-recreate >/dev/null 2>&1 || die "could not recreate $1's containers (proj up $1)"
-  [ "$(docker exec "$(container "$1")" sha256sum /run/secrets/claude_token | cut -d' ' -f1)" = \
-    "$(shasum -a 256 "$(account_dir "$a")/claude.token" | cut -d' ' -f1)" ] \
-    || die "$1's container does not have $a's token after recreating; check proj up $1"
-  set_var "$1" CONTAINER_ACCOUNT ""
-}
-
-takes_task_account() { # takes_task_account <project>: its running container's image keeps a token given per task (image/profile.sh);
-  # an older one would silently use the container's own account
-  docker exec "$(container "$1")" grep -q AGENT_HUB_TASK_ACCOUNT /etc/profile.d/agent-hub.sh 2>/dev/null
-}
-
-account_ls() {
-  local d a
-  for d in "$HUB"/accounts/*/; do
-    [ -d "$d" ] || continue
-    a="$(basename "$d")"
-    printf '%-12s claude=%s github=%s codex=%s  %s%s\n' "$a" \
-      "$([ -s "$d/claude.token" ] && echo yes || echo no)" \
-      "$([ -s "$d/gh.token" ] && echo yes || echo no)" \
-      "$(helper_label "$a" codex)" \
-      "$(usage_line "$a")" \
-      "$([ "$a" = "$DEFAULT_ACCOUNT" ] && echo '  (default)' || true)"
-  done
 }

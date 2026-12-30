@@ -1,6 +1,6 @@
 #!/bin/bash
 # ask-codex [--write | --confined | --image <out.png> [--ref <image>]...] [--timeout S] [--model M] [--max-bytes N] <prompt...|->
-# One headless Codex CLI run with the project's Codex account (~/.codex; on the host: proj helper ls).
+# One headless Codex CLI run on the Codex account proj chose for this run (CODEX_HOME; on the host: proj helper ls).
 #   (default)  read-only sandbox: exploration, analysis, debugging hypotheses. Prints only the final message.
 #   --confined (proj ask) read-only like the default, enforced by the container instead of Codex's sandbox: the current
 #              directory must be mounted read-only. No web search.
@@ -39,7 +39,7 @@ if [ "${1:-}" = - ] || [ $# = 0 ]; then prompt="$(cat)"; else prompt="$*"; fi
 [ -z "$confined" ] || [ "$mode" = read ] || die 2 "--confined is for read-only runs"
 export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
 [ -s "$CODEX_HOME/auth.json" ] \
-  || die 3 "no logged-in Codex account for this project: on the host, proj helper use <alias> codex <name> / proj helper login codex <name>"
+  || die 3 "no logged-in Codex account: on the host, proj helper login codex <name> (a new task then has it)"
 case "$mode" in
   read) timeout_s="${timeout_s:-${ASK_CODEX_TIMEOUT:-600}}" ;;
   write) timeout_s="${timeout_s:-${ASK_CODEX_WRITE_TIMEOUT:-1200}}" ;;

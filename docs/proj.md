@@ -10,29 +10,30 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `proj task <name> [--repo <folder>] [--worktree] [--from <task\|branch>] [--model <model>] [--account <alias>] [--merge \| --codex] <지시…\|->` | 체크아웃에 기본 브랜치(`--from`이면 그 작업의 브랜치)에서 새 브랜치 `agent/<id>`를 만들고 `claude -p` 백그라운드 실행. `--worktree`는 `.worktrees/<id>`에서 실행(병렬용). 워크스페이스는 `--repo`로 저장소를 고르고, 없으면 루트에서 실행. 그 폴더(또는 프로젝트 폴더)가 없으면 컨테이너를 띄우기 전에 폴더 이름과 남은 저장소 목록으로 거부. `proj status <task>`는 없어진 작업 폴더에 `(gone)` 표시. `-`는 표준입력에서 지시를 읽음. `--merge`는 사용자가 병합을 요청한 작업(PR 병합, 원격 없는 저장소는 기본 브랜치로 로컬 `git merge` 허용). `--codex`는 Claude 대신 Codex가 작업(아래 "Codex 작업"). `--model`은 이 작업과 그 `reply`에만 쓰는 Claude 모델(`opus`·`sonnet`·`haiku` alias 또는 전체 이름, `meta`의 `MODEL`), 없으면 `proj model` 값. `--codex`와 같이 못 씀. 이름은 검증하지 않음. `--account`는 이 작업과 그 `reply`에만 쓰는 Claude 계정(`meta`의 `TASK_ACCOUNT`), 없으면 프로젝트 계정. `--codex`와 같이 못 씀 ([accounts.md](accounts.md) "작업별 계정") |
-| `proj reply <task> [--account <alias>] <지시…\|->` | 같은 세션을 이어서 실행 (`--resume`). `--account`는 이번부터 그 작업의 계정을 바꿈(한도에 걸린 작업을 다른 계정으로 이어 가기). 체크아웃이 다른 브랜치로 옮겨 갔으면 변경이 없을 때 작업 브랜치로 다시 전환. 세션 파일이나 작업 폴더가 없으면 실행하지 않고 `--from`을 안내 |
-| `proj wait <task> [초]` | 작업이 끝날 때까지 기다렸다가 `status` 출력 (기본 1800초, 넘으면 종료 코드 3). 메인 에이전트는 이것으로 기다림 |
+| `proj task <name> [--repo <folder>] [--worktree] [--from <task\|branch>] [--model <model>] [--account <alias>] [--size small\|large] [--queue] [--merge \| --codex] <지시…\|->` | 체크아웃에 기본 브랜치(`--from`이면 그 작업의 브랜치)에서 새 브랜치 `agent/<id>`를 만들고 `claude -p` 백그라운드 실행. `--worktree`는 `.worktrees/<id>`에서 실행(병렬용). 워크스페이스는 `--repo`로 저장소를 고르고, 없으면 루트에서 실행. 그 폴더(또는 프로젝트 폴더)가 없으면 컨테이너를 띄우기 전에 폴더 이름과 남은 저장소 목록으로 거부. `proj status <task>`는 없어진 작업 폴더에 `(gone)` 표시. `-`는 표준입력에서 지시를 읽음. `--merge`는 사용자가 병합을 요청한 작업(PR 병합, 원격 없는 저장소는 기본 브랜치로 로컬 `git merge` 허용). `--codex`는 Claude 대신 Codex가 작업(아래 "Codex 작업"). `--model`은 이 작업과 그 `reply`에만 쓰는 Claude 모델(`opus`·`sonnet`·`haiku` alias 또는 전체 이름, `meta`의 `MODEL`), 없으면 `proj model` 값. `--codex`와 같이 못 씀. 이름은 검증하지 않음. `--account`는 이 작업과 그 `reply`에 쓰는 계정(`--codex`면 Codex 계정), 없으면 `proj`가 가장 여유 있는 계정을 고름 (아래 "계정별 자리와 대기열") |
+| `proj reply <task> [--account <alias>] [--size small\|large] [--queue] <지시…\|->` | 같은 세션을 이어서 실행 (`--resume`). `--account`는 이번부터 그 작업의 계정을 바꿈(한도에 걸린 작업을 다른 계정으로 이어 가기). Codex 작업은 대화가 그 계정에만 있어 못 바꿈. 체크아웃이 다른 브랜치로 옮겨 갔으면 변경이 없을 때 작업 브랜치로 다시 전환. 세션 파일이나 작업 폴더가 없으면 실행하지 않고 `--from`을 안내 |
+| `proj queue [rm <id>]` | 자리를 기다리는 작업 목록 / 하나 빼기 (아래 "계정별 자리와 대기열") |
+| `proj wait <task\|대기 id> [초]` | 작업이 끝날 때까지 기다렸다가 `status` 출력 (기본 1800초, 넘으면 종료 코드 3). 메인 에이전트는 이것으로 기다림 |
 | `proj status [task\|name]` | 첫 줄에 전체 실행 중 작업 수와 한도(`tasks running 1/4 (MAX_TASKS)`), 이어서 작업 목록(작업마다 마지막 실행의 계정과 context 크기, 삭제된 프로젝트 제외) 또는 한 작업의 상태·계정(`account`, 마지막 실행)·모델(`model`, 마지막 실행에서 Claude가 보고한 실제 모델)·context·비용·결과 보고. context는 메인 에이전트의 마지막 답변 때 입력 토큰(`input` + `cache_read` + `cache_creation`, `184k`처럼 표시). `reply`로 이어 갈지 `--from`으로 새로 시작할지 정하는 데 씀. Codex 작업은 `-` |
 | `proj logs <task> [-f]` | 에이전트(Claude 또는 Codex)의 메시지와 도구 호출 요약 (`-f` 실시간, 작업이 끝나면 멈춤) |
 | `proj diff <task>` | 커밋 안 된 변경, base 이후 작업 브랜치 커밋, diffstat, VS Code로 여는 경로 |
 | `proj transcript <task>` | 대화 기록 `transcript.md`를 만들고 경로를 출력 (진행 중이면 그 시점까지). 다른 명령은 만들지 않음. 아래 "대화 기록" |
 | `proj close <task>` | 체크아웃 작업: 아무것도 지우지 않음. 작업 브랜치에 있고 변경이 없으면 기본 브랜치로 돌아감. worktree 작업: worktree 삭제(브랜치 유지), 커밋 안 된 변경이 있으면 거부 |
 | `proj clean [name] [--dry-run]` | merge된 worktree를 지금 모두 정리하고 남긴 것은 이유를 출력. 끝난 지 `LOG_DAYS`일 넘은 작업의 로그 압축·세션 삭제, 큰 `heavy.log` 교체도 함. `--dry-run`은 목록만. 평소에는 자동 (아래 "worktree 정리", "로그 정리") |
-| `proj ask <name> codex [--repo <folder>] [--image <file.png> [--ref <path>]…] [--timeout 초] <지시…\|->` | 질문마다 일회용 컨테이너에서 `ask-codex`를 한 번 실행하고 답을 출력. 프로젝트 폴더와 `/refs`만 읽기 전용으로 보이고 토큰·Docker 접근은 없음(작업 아님, `MAX_TASKS`·Claude 한도와 무관). `--image`는 프로젝트 컨테이너에서 GPT 이미지를 만들어 ask 폴더에 저장(컨테이너에서 `/var/agent-hub/tasks/asks/<id>/`). Codex의 도구 호출은 guard 훅을 거침. 기록 `tasks/<name>/asks/<id>/`, `~/.agent-hub/ask.log` |
-| `proj ask codex --dir <folder> [--timeout 초] <지시…\|->` | 프로젝트로 등록하지 않은 폴더를 같은 방식으로 탐색. `DEFAULT_ACCOUNT`에 연결된 Codex 계정을 씀. `WORKSPACE_ROOT`나 `ASK_DIRS` 안의 폴더만 되고, 홈 전체·홈의 숨김 폴더·`~/.agent-hub`는 거부. 기록 `tasks/_/asks/<id>/` |
+| `proj ask <name> codex [--repo <folder>] [--image <file.png> [--ref <path>]…] [--timeout 초] [--account <이름>] <지시…\|->` | 질문마다 일회용 컨테이너에서 `ask-codex`를 한 번 실행하고 답을 출력. 프로젝트 폴더와 `/refs`만 읽기 전용으로 보이고 토큰·Docker 접근은 없음. Codex 계정은 가장 덜 쓴 것 하나만 들어감(작업 아님, `MAX_TASKS`·Claude 한도와 무관). `--image`는 프로젝트 컨테이너에서 GPT 이미지를 만들어 ask 폴더에 저장(컨테이너에서 `/var/agent-hub/tasks/asks/<id>/`). Codex의 도구 호출은 guard 훅을 거침. 기록 `tasks/<name>/asks/<id>/`, `~/.agent-hub/ask.log` |
+| `proj ask codex --dir <folder> [--timeout 초] [--account <이름>] <지시…\|->` | 프로젝트로 등록하지 않은 폴더를 같은 방식으로 탐색. `WORKSPACE_ROOT`나 `ASK_DIRS` 안의 폴더만 되고, 홈 전체·홈의 숨김 폴더·`~/.agent-hub`는 거부. 기록 `tasks/_/asks/<id>/` |
 
 ### 프로젝트
 
 | 명령 | 하는 일 |
 |---|---|
-| `proj ls` | 프로젝트, 종류(`repo`/`ws`, 폴더가 없으면 `gone`), 새 작업의 기본 계정(`DEFAULT`), 컨테이너 상태, 실행 중 작업 수, 별칭. 그 아래 실행 중 작업마다 `- <task>  <계정>` (Codex 작업은 `codex:<이름>`) |
-| `proj new <name> [--repo URL\|owner/name] [--alias 별칭] [--account A] [--image I] [--mem 6g] [--profile dev\|marketing]` | `$WORKSPACE_ROOT/<name>`을 clone(`owner/name`은 호스트 `gh`로, 비공개 포함)·새로 만들기(빈 초기 커밋)·기존 폴더 등록 후 컨테이너 시작. 이미지를 안 주면 코드로 고름(아래 "이미지"), 마케팅 프로필은 `base`. 프로필 기본 `dev` (아래 "권한·훅 프로필") |
+| `proj ls` | 프로젝트, 종류(`repo`/`ws`, 폴더가 없으면 `gone`), 컨테이너 상태, 실행 중 작업 수, 별칭. 그 아래 실행 중 작업마다 `- <task>  <계정>` (Codex 작업은 `codex:<이름>`) |
+| `proj new <name> [--repo URL\|owner/name] [--alias 별칭] [--image I] [--mem 6g] [--profile dev\|marketing]` | `$WORKSPACE_ROOT/<name>`을 clone(`owner/name`은 호스트 `gh`로, 비공개 포함)·새로 만들기(빈 초기 커밋)·기존 폴더 등록 후 컨테이너 시작. 이미지를 안 주면 코드로 고름(아래 "이미지"), 마케팅 프로필은 `base`. 프로필 기본 `dev` (아래 "권한·훅 프로필") |
 | `proj new <name> --create [--public]` | 위와 같이 새로 만들고, 호스트 `gh`로 GitHub 저장소(기본 비공개)를 만들어 `origin`으로 push |
 | `proj new <name> --workspace` | 여러 저장소를 담는 빈 워크스페이스 폴더 (루트는 git 저장소가 아님) |
 | `proj add <ws> <folder> [--repo URL\|owner/name \| --create [--public]]` | 워크스페이스에 저장소 추가: clone 또는 새로 만들기(+GitHub). 그 저장소에 필요한 이미지로 넓힘(예: rust + 프론트 → `rust-web`, 실행 중 작업이 없을 때) |
 | 이미 있는 저장소 (`--repo`) | 이름이 달라도 `origin` 주소로 찾아, `new`는 그 폴더를 열고(등록이 빠졌으면 등록) `add`는 위치를 알려 줌. 하나 더 둘 때만 `--allow-copy` |
-| `proj up` / `down` / `shell <name>` | 시작 / 중지(컨테이너 삭제, 볼륨 유지. 에이전트가 띄운 컨테이너는 멈추기만) / 컨테이너 셸 |
+| `proj up` / `down` / `shell <name>` | 시작 / 중지(컨테이너 삭제, 볼륨 유지. 에이전트가 띄운 컨테이너는 멈추기만) / 컨테이너 셸(Claude·Codex 계정은 작업처럼 고름, `--account <alias>`로 정함) |
 | `proj rm <name> [--purge] [--yes]` | 컨테이너와 Claude 설정 볼륨, 에이전트가 띄운 컨테이너·네트워크·볼륨(라벨 `agent-hub.project=<name>`, DB 데이터 포함) 삭제, 폴더·작업 기록·플러그인 설정은 남김(같은 이름으로 `proj new` 하면 플러그인과 옵션이 다시 적용되고 목록을 출력). `--purge`는 폴더·플러그인 설정·작업 기록·대화 기록(`sessions/<name>`)까지 삭제하되 커밋 안 된 변경이나 원격에 없는 커밋이 있으면 거부. 확인은 터미널에서 직접 답하거나 `--yes` (파이프로 넣은 `y`는 거부) |
 
 ### 프로젝트 설정
@@ -54,15 +55,13 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `proj usage [--refresh]` | `claude`: Claude 계정별 5시간·7일 한도 사용률과 초기화 시각, 끝에 쓰는 헬퍼 계정 `[codex=…]`. `codex`: 헬퍼 계정별 ChatGPT 플랜 한도(5h·주간). 로그인했지만 아직 안 읽었으면 `not checked yet`, 읽기 실패(오래된 이미지 등)는 `error:`로 표시. `--refresh`는 Claude 계정마다 아주 짧은 요청(Haiku, 약 900토큰), 헬퍼 계정은 모델 호출 없이 한도만 읽음(모든 계정을 동시에)(`agent-usage`를 임시 컨테이너에서, 로그인이 있는 것만). 결과 `~/.agent-hub/usage/helpers/<tool>.<이름>.jsonl` |
-| `proj account add <alias>` / `ls` | 계정 토큰 저장 / 목록 ([accounts.md](accounts.md)). `ls`는 그 계정이 쓰는 Codex 계정(`codex=<이름>`, 로그인 없으면 `(no login)`, 없으면 `-`)도 표시 |
-| `proj account use <name> <alias>` | 프로젝트 계정 바꾸기. 실행 중 작업은 원래 계정으로 끝까지 가고 새 작업부터 적용 ([accounts.md](accounts.md) "작업별 계정") |
-| `proj account login <alias> codex\|status` | `codex`: 줄임 — 그 계정이 쓰는 헬퍼 계정(없으면 `<alias>`)에 `proj helper login` 후 `proj helper use`. `status`: 연결된 Codex 계정. 터미널에서 사용자만 ([cli-auth-setup.md](cli-auth-setup.md)) |
-| `proj helper ls` | Codex(ChatGPT) 계정 목록: 로그인 여부, 쓰는 Claude 계정, 마지막으로 읽은 플랜 한도 |
+| `proj usage [--refresh]` | `claude`: Claude 계정별 5시간·7일 한도 사용률과 초기화 시각, 허브가 쓰는 계정은 `(hub)`. `codex`: 헬퍼 계정별 ChatGPT 플랜 한도(5h·주간). 계정마다 실행 중인 작업을 `- <task>  <프로젝트>  <크기>`로 보여 줌. 로그인했지만 아직 안 읽었으면 `not checked yet`, 읽기 실패(오래된 이미지 등)는 `error:`로 표시. `--refresh`는 Claude 계정마다 아주 짧은 요청(Haiku, 약 900토큰), 헬퍼 계정은 모델 호출 없이 한도만 읽음(모든 계정을 동시에)(`agent-usage`를 임시 컨테이너에서, 로그인이 있는 것만). 결과 `~/.agent-hub/usage/helpers/<tool>.<이름>.jsonl` |
+| `proj account add <alias>` / `ls` | Claude 토큰 저장(터미널에서 사용자만) / 계정별 한도와 실행 중 작업 ([accounts.md](accounts.md)) |
+| `proj github [set \| use <alias>]` | 모든 프로젝트가 함께 쓰는 GitHub 토큰과 커밋 이름 보기(값은 안 보임) / 입력 / 예전에 계정에 넣어 둔 것 중 고르기. `set`·`use`는 터미널에서 사용자만 ([accounts.md](accounts.md) "GitHub 토큰") |
+| `proj helper ls` | Codex(ChatGPT) 계정별 로그인 여부, 마지막으로 읽은 플랜 한도, 실행 중 작업 |
 | `proj helper login codex <이름>` | 헬퍼 계정 로그인(없으면 만듦). 그 폴더만 마운트한 임시 컨테이너에서 device code 로그인 → `~/.agent-hub/helpers/<tool>/<이름>/`. 터미널에서 사용자만 |
-| `proj helper logout codex <이름>` | 로그인 파일 삭제(`codex logout`으로 토큰도 폐기). 계정·연결은 남음. 쓰던 프로젝트는 다음 호출부터 `exit 3` |
-| `proj helper rm codex <이름>` | 헬퍼 계정 삭제. 쓰는 Claude 계정이 있으면 거부 |
-| `proj helper use <alias> codex <이름>\|-` | Claude 계정이 쓸 헬퍼 계정 지정(`-`는 해제). 여러 Claude 계정이 하나를 함께 써도 됨(같은 폴더를 마운트, 복사 안 함). 그 계정의 실행 중 프로젝트는 작업이 없으면 컨테이너를 다시 만들고, 있으면 `proj up` 안내 |
+| `proj helper logout codex <이름>` | 로그인 파일 삭제(`codex logout`으로 토큰도 폐기). 이름은 남음. 다음 실행부터 고르지 않음 |
+| `proj helper rm codex <이름>` | 헬퍼 계정 삭제. 그 계정으로 실행 중인 작업이 있으면 거부 |
 
 ### 이 머신
 
@@ -79,14 +78,14 @@
 | 항목 | 내용 |
 |---|---|
 | 실행 | 프로젝트 컨테이너에서 `ask-codex --task`(`codex exec`, 전체 권한, 컨테이너가 샌드박스). 모든 도구 호출은 guard 훅을 거침 |
-| 계정 | 그 프로젝트의 Claude 계정이 쓰는 Codex 계정(`proj helper use`). 없거나 로그아웃이면 흔적 없이 거부 |
+| 계정 | 로그인된 Codex 계정 중 가장 덜 쓴 것, 또는 `--account <이름>`. 없거나 로그아웃이면 흔적 없이 거부 |
 | 브랜치 | Claude 작업과 같음: `agent/<id>`(또는 `--worktree`, `--from`, `--repo`). Codex가 그 브랜치에 commit. 병합·push·PR은 하지 않음, `--merge`와 같이 못 씀 |
 | 한도 | Claude `USAGE_MAX` 검사 대신 그 Codex 계정의 플랜 한도(30분보다 오래되면 먼저 다시 읽음)가 `USAGE_MAX` 이상이면 거부. `MAX_TASKS`에는 포함 |
 | 기록 | `meta`에 `AGENT=codex`, `HELPER=<Codex 계정>`. `log.jsonl`은 Codex JSON 이벤트, 마지막 답은 `result.md`. `status`는 토큰 수와 답, `logs`는 명령·편집·메시지, `transcript.md`는 지시와 단계 |
 | 이어가기 | `proj reply <task>`가 같은 Codex 스레드를 이어감(`codex exec resume`). 스레드는 그 Codex 계정 폴더에 저장 |
 | 시간 | 기본 3600초(`ASK_CODEX_TASK_TIMEOUT`) |
 
-프로젝트 에이전트(Claude)는 작업 안에서 `ask-codex`(읽기 전용, `--write`, `--image`)로 Codex를 부른다 — 같은 Codex 계정.
+프로젝트 에이전트(Claude)는 작업 안에서 `ask-codex`(읽기 전용, `--write`, `--image`)로 Codex를 부른다. 계정은 작업을 시작할 때 가장 덜 쓴 것으로 정해지고 그 실행 동안 바뀌지 않는다.
 
 ## 프로젝트 종류
 
@@ -141,7 +140,7 @@
 
 | 순서 | 명령 | 비고 |
 |---|---|---|
-| 1 | `~/.agent-hub/config`에 `HUB_ACCOUNT=sosin` | 정식 로그인할 계정 (없으면 `DEFAULT_ACCOUNT`) |
+| 1 | `~/.agent-hub/config`에 `HUB_ACCOUNT=sosin` | 정식 로그인할 계정 |
 | 2 | `proj hub init` | `~/.agent-hub/hub/`에 `CLAUDE.md` 링크 |
 | 3 | `proj hub login` | `~/.claude-<alias>`로 claude 실행 → 폴더 신뢰, `/login` |
 | 4 | `proj hub run` | 처음 한 번은 터미널에서: Remote Control 활성화 확인에 `y` |
@@ -160,6 +159,8 @@
 | 지시 후 (PostToolUse) | 이번 메시지에서 `HUB.md`를 안 고쳤으면 빠진 지침이 없는지 한 번 확인시킴. `relay:` 줄이 있으면 `HUB.md`를 고쳤어도 Relay에 제안할 것이 없는지 확인시킴. 파일이 4 KB를 넘으면 압축시킴 |
 | 답을 마칠 때 (Stop) | 사용자 메시지에 오래 쓸 기준 같은 말(`앞으로`, `항상`, `기준`, `금지` 등)이 있었는데 지시도 제안도 없이 끝나면, Relay에 제안할 것인지 한 번 확인시킴. `relay:` 줄이 있는 프로젝트가 하나도 없으면 아무것도 안 함 |
 | 새 채팅·재개·컨텍스트 압축 (SessionStart) | 본 기록을 지워 다시 보여 줌 |
+
+지침 중 필요할 때만 쓰는 부분은 `hub/guides/`에 있고, 채팅마다 처음 쓸 때 같은 hook이 보여 준다: `relay.md`는 `relay:` 줄이 있는 프로젝트의 첫 명령, `codex.md`는 첫 `proj ask … codex`·`--codex`. Relay 서버의 사용법(`/api/v1/guide`)은 `.relay-cache/guide`에 사본을 두고 한 시간에 한 번 확인해, 바뀌었을 때만 알린다.
 
 막는 것은 "안 보고 지시하기"뿐이다. 기록은 알림이라 허브가 판단한다. 허브 설정은 시작할 때 읽으므로 바꾸면 `proj hub install`로 재시작한다. `proj rm --purge`는 그 프로젝트의 `HUB.md`도 지운다.
 
@@ -202,7 +203,7 @@
 
 ## 이미지 생성
 
-Codex CLI로 만든다(GPT 이미지). 그 프로젝트의 Claude 계정에 Codex 계정이 연결돼 있어야 한다(`proj helper use`).
+Codex CLI로 만든다(GPT 이미지). 로그인된 Codex 계정이 있어야 한다(`proj helper ls`).
 
 | 쓰는 곳 | 명령 |
 |---|---|
@@ -285,7 +286,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | 항목 | 내용 |
 |---|---|
 | clone | `$WORKSPACE_ROOT/refs/<repo>` — 프로젝트 checkout과 따로 둔 전용 clone, 기본 브랜치에 둠. `owner/repo`는 호스트 `gh`, URL은 `git clone`. 같은 이름의 다른 저장소면 거부 |
-| 마운트 | 연결한 프로젝트 컨테이너에만 `/refs/<repo>` 읽기 전용(쓰기는 `Read-only file system`). 목록은 `~/.agent-hub/projects/<name>.env`의 `REFS`, compose 추가 파일 `<name>.refs.yml`은 `proj`가 매번 만듦. 다른 계정 프로젝트에는 안 보임 |
+| 마운트 | 연결한 프로젝트 컨테이너에만 `/refs/<repo>` 읽기 전용(쓰기는 `Read-only file system`). 목록은 `~/.agent-hub/projects/<name>.env`의 `REFS`, compose 추가 파일 `<name>.refs.yml`은 `proj`가 매번 만듦. 다른 프로젝트에는 안 보임 |
 | 갱신 | `proj task`·`proj reply`가 작업을 띄우기 직전에 호스트에서 `git pull --ff-only`. 실패(원격 막힘, 잠금)하면 경고만 하고 작업은 진행. 수동은 `proj ref update [repo]` |
 | 인증 | 호스트의 clone·pull(참고 저장소, 플러그인 소스, `--repo` URL)은 github.com https에 호스트 `gh` 로그인을 인증 도우미로 붙여 실행(`gh auth setup-git` 없이도 비공개 저장소 pull 가능) |
 | 안내 | 작업 지시문에는 넣지 않음. 워크스페이스 CLAUDE.md의 "참고 저장소" 절에 적음(`harness:workspace-claude-md`). `proj ref add`가 넣을 한 줄을 출력 |
@@ -322,7 +323,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 
 | 훅 (`image/hooks/`, 이미지 `/usr/local/lib/agent-hub/hooks/`) | 동작 |
 |---|---|
-| `guard` (PreToolUse) | ① 경로·명령에 `.env` 이름이 있으면 거부, `.env.example`만 허용 ② 파일 도구(Write·Edit) 쓰기는 프로젝트 폴더, `/tmp`, Claude 프로젝트 메모리만 ③ `.claude/settings.json`·`settings.local.json` 쓰기 거부(파일 도구와 셸 쓰기 모두) ④ `git commit` 전 커밋될 내용에서 토큰(`sk-ant-`, `ghp_`, `github_pat_`, AWS·Slack·Google 키)·개인키 블록을 찾으면 거부(값은 안 보여 줌) ④-2 `docker build`·`compose build`: 비밀 이름의 `--build-arg`, Dockerfile의 비밀 이름 `ENV`에 변수 대입·`.netrc`·`.git-credentials`·`*.token`·`/run/secrets` `COPY`/`ADD`·토큰 값이 있으면 거부(줄 번호만 보여 줌) ⑤ `gh pr merge`, `pulls/<n>/merge` API, 기본 브랜치(main·origin HEAD)에서의 commit·`git merge`(원격 없는 저장소의 병합 경로), 그쪽으로의 push·`--all`은 `AGENT_HUB_ALLOW_MERGE=1`(`proj task --merge`)일 때만 ⑧ conflict marker(`<<<<<<<`·`>>>>>>>`)가 남은 채로 `git commit`·`--continue` 거부 |
+| `guard` (PreToolUse) | ① 경로·명령에 `.env` 이름이 있으면 거부, `.env.example`만 허용 ①-2 Codex 로그인 폴더(`/var/agent-hub/codex`, `$CODEX_HOME`) 접근 거부 ② 파일 도구(Write·Edit) 쓰기는 프로젝트 폴더, `/tmp`, Claude 프로젝트 메모리만 ③ `.claude/settings.json`·`settings.local.json` 쓰기 거부(파일 도구와 셸 쓰기 모두) ④ `git commit` 전 커밋될 내용에서 토큰(`sk-ant-`, `ghp_`, `github_pat_`, AWS·Slack·Google 키)·개인키 블록을 찾으면 거부(값은 안 보여 줌) ④-2 `docker build`·`compose build`: 비밀 이름의 `--build-arg`, Dockerfile의 비밀 이름 `ENV`에 변수 대입·`.netrc`·`.git-credentials`·`*.token`·`/run/secrets` `COPY`/`ADD`·토큰 값이 있으면 거부(줄 번호만 보여 줌) ⑤ `gh pr merge`, `pulls/<n>/merge` API, 기본 브랜치(main·origin HEAD)에서의 commit·`git merge`(원격 없는 저장소의 병합 경로), 그쪽으로의 push·`--all`은 `AGENT_HUB_ALLOW_MERGE=1`(`proj task --merge`)일 때만 ⑧ conflict marker(`<<<<<<<`·`>>>>>>>`)가 남은 채로 `git commit`·`--continue` 거부 |
 | `guard` → `secrets check` | 환경변수 전체나 토큰을 출력하는 명령 거부(Bash·Monitor, Codex는 `cli-guard` 경유). 아래 "비밀값 가리기" |
 | `secrets redact` (PostToolUse, 모든 도구) | 도구 출력의 비밀값을 모델이 보기 전에 `[REDACTED]`로 바꿈. 바꿀 것이 없으면 아무것도 반환하지 않음 |
 | `pr-check` (dev) 동작 조건 | 지시문에 issue(`#N`, `owner/repo#N`, issue URL)가 있는 작업만. `proj`가 `prompts.log`에서 찾아 `AGENT_HUB_TASK_ISSUES`로 넘기고, 훅이 `gh`로 확인해 PR 번호는 뺀다. `PR #N`이라고 쓴 번호는 처음부터 세지 않고, merge 작업의 `#N`은 앞에 `issue`·`이슈`가 있을 때만 issue로 본다. issue 없는 작업과 `proj shell`에서는 PR을 막지 않고 종료도 붙잡지 않음 |
@@ -358,7 +359,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | 모델, 메인 에이전트 | 가림 | 가림(managed 훅만 실패한 호출도 받음) |
 | 모델, 서브에이전트 | 가림 | **못 가림**: 훅이 호출되지 않음 |
 | `log.jsonl` | 가림 | 가림: `proj`가 파일에 쓰기 전에 `secrets stream`으로 거름(Codex 작업도) |
-| `transcript.md` | 가림 | 가림: 만들 때 계정·프로젝트의 비밀값과 형식으로 다시 거름 |
+| `transcript.md` | 가림 | 가림: 만들 때 GitHub·작업 계정·프로젝트의 비밀값과 형식으로 다시 거름 |
 | 세션 파일(`~/.agent-hub/sessions/`) | 가림(30,000자 넘는 출력의 `tool-results/` 파일 포함) | 서브에이전트 것은 원문이 남음 |
 
 - 못 막는 것: base64·URL 인코딩·일부만 자른 값, 12자 미만, 명령 안에서 새로 만든 비밀(훅이 값을 모름, 형식이 맞으면 가림), Monitor 이벤트로 온 출력(모델과 세션 파일. `log.jsonl`·`transcript.md`는 가림), 모델이 파일에 쓰거나 네트워크로 보낸 값, `stderr.log`, Codex의 `result.md`와 `proj ask`의 `answer.md`.
@@ -386,8 +387,38 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 |---|---|
 | `running` | 컨테이너 안에서 실행 중 |
 | `done` | 정상 종료 |
+| `paused` | context 한도 안내(150k, 200k)를 받고 남은 일을 계획에 적은 뒤 멈춤. `proj status <id>`가 남은 일과 이어 갈 `--from` 명령을 보여 줌 (아래 "context 한도") |
 | `failed` | 오류 종료. `proj status <id>`의 결과와 stderr 확인 (`Not logged in`이면 토큰 문제) |
 | `lost` | 종료 기록 없이 끝남 (컨테이너 재시작 등). `proj reply`로 이어서 실행 |
+
+## context 한도
+
+긴 세션은 호출마다 전체 context를 다시 보내서 비용이 가장 크다. 훅 `context-stop`(PostToolUse, 공통 프로필)이 150k와 200k에 한 번씩, 하던 부분만 끝내 커밋하고 남은 일을 `docs/plans/<topic>.md`에 적은 뒤 멈추라고 알린다.
+
+| 항목 | 내용 |
+|---|---|
+| 크기 | 훅 입력에는 창 크기만 있어서 대화 기록(`transcript_path`) 끝의 마지막 응답 `usage`로 계산 (`proj status`와 같음). 한 호출 늦을 수 있음 |
+| 알리지 않는 때 | subagent, `--merge` 작업, merge·rebase 도중(끝난 뒤 첫 호출에서 알림), `proj shell`, Codex 작업 |
+| 기록 | `tasks/<name>/<id>/context`에 `<단계> <토큰>`. 실행마다 새로 시작 |
+| 보고 | 마지막 줄 `Left: <계획>, <다음 단계>` 또는 `Left: nothing`. 남은 일이 있거나 줄이 없으면 `paused` |
+
+## 계정별 자리와 대기열
+
+허브 채팅끼리는 서로 모르므로 `proj`가 모든 프로젝트와 채팅을 합쳐 센다 (`lib/slots.sh`).
+
+| 항목 | 내용 |
+|---|---|
+| 크기 | `--size small\|large`. 기본은 `opus`면 `large`, 아니면 `small`. `reply`는 작업의 크기를 유지 |
+| 큰 작업 | 계정마다 동시에 `LARGE_SLOTS`개 |
+| 한도 | 현재 사용률 + 실행 중 작업이 더 쓸 양 + 새 작업의 예상량이 `USAGE_PLAN_MAX`를 넘으면 거부 (5시간, 7일 각각) |
+| 예상량 | 같은 크기의 끝난 작업 최근 30개의 중앙값. 그 계정에서 혼자 돈 작업만 세고, 5개가 안 되면 모든 계정에서, 그래도 모자라면 0. `~/.agent-hub/usage/history.tsv`에 작업마다 한 번 기록 |
+| 예외 | 실행 중 작업이 없고 사용률이 20% 미만인 계정은 예상량과 상관없이 시작 (기다려도 자리가 더 나지 않음) |
+| 동시 시작 | 잠금 하나 아래에서 확인하고 자리를 잡으므로 두 채팅이 같은 자리를 얻지 못함 |
+| 계정 고르기 | `--account`가 없으면 자리가 있는 계정 중 이 작업까지 더한 예상 사용률(5시간과 7일 중 큰 쪽)이 가장 낮은 것. 고른 계정의 한도 값이 30분(`USAGE_STALE`)보다 오래됐으면 그 계정만 다시 읽고 한 번 더 고름. 읽히지 않는 계정(토큰 만료 등)은 맨 나중 |
+| 유지 | `reply`는 그 작업의 계정 그대로 (`--account`로만 바꿈). `--from`은 새로 고름 |
+| 거부 | 정한 계정에 자리가 없으면 자리를 쓰는 작업, 사용률, 비어 있는 계정을 보여 줌. 모든 계정에 자리가 없으면 계정마다 이유를 보여 줌 (종료 코드 75) |
+| `--queue` | 자리가 없으면 `~/.agent-hub/queue/<id>/`에 두고 자리가 나면 스스로 시작. 계정마다 넣은 순서대로(계정을 정하지 않은 작업이 자리를 기다리면 그 뒤도 기다림). 작업 폴더가 사용 중이거나 `reply`할 작업이 실행 중일 때도 기다림. 그 밖의 오류는 `failed`로 남고 `proj status`가 하루 동안 보여 줌 |
+| 실행 | 호스트의 백그라운드 프로세스 하나(`queue/run.log`). 재부팅 등으로 끊기면 `proj wait <대기 id>`나 `proj idle`(30분마다)이 다시 띄움 |
 
 ## 설정과 파일
 
@@ -395,10 +426,12 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 |---|---|---|
 | `WORKSPACE_ROOT` | `~/workspace` | `~/.agent-hub/config` 또는 환경변수 |
 | `HARNESS_DIR` | `$WORKSPACE_ROOT/harness` | 〃 |
-| `DEFAULT_ACCOUNT` | 없음 | 〃 |
 | `MAX_TASKS` | `2` (전체 동시 실행. 넘으면 거부. `proj`가 실행마다 config를 읽으므로 재시작 없이 바로 반영, `proj status` 첫 줄에 표시) | 〃 |
 | `HEAVY_SLOTS` | `2` (동시에 돌 빌드·테스트 수. "빌드·테스트 순서") | 〃 |
-| `USAGE_MAX` | `0.95` (계정의 5시간·7일 한도 중 하나라도 넘으면 새 작업 거부) | 〃 |
+| `USAGE_MAX` | `0.95` (Claude·Codex 계정의 한도 중 하나라도 넘으면 새 작업 거부) | 〃 |
+| `USAGE_PLAN_MAX` | `0.90` (Claude 계정의 현재 사용률 + 작업들이 더 쓸 예상량이 넘으면 새 작업 거부) | 〃 |
+| `LARGE_SLOTS` | `1` (계정마다 동시에 돌 큰 작업 수. 계정별로는 `"1 sosin=2"`) | 〃 |
+| `QUEUE_POLL` | `60` (대기 중인 작업을 다시 시도하는 간격, 초) | 〃 |
 | `IDLE_HOURS` | `3` (`proj idle` 기본값) | 〃 |
 | `ASK_DIRS` | 없음 (`proj ask codex --dir`가 `WORKSPACE_ROOT` 말고도 읽을 수 있는 폴더. 여러 개는 `:`로 구분) | 〃 |
 | `CLEAN_HOURS` | `24` (이 시간 동안 쓰지 않은 merge된 worktree를 `proj idle`이 정리. `0`이면 자동 정리 끔) | 〃 |
@@ -445,7 +478,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | `lib/plugins.sh` | `plugin` `profile` |
 | `lib/refs.sh` | `ref` (작업 전 harness pull 포함) |
 | `lib/relay.sh` | `relay` |
-| `lib/accounts.sh` | `account` `helper` |
+| `lib/accounts.sh` | `account` `helper` `github` |
 | `lib/usage.sh` | `usage` `model` `idle` |
 | `lib/hub.sh` | `hub` |
 | `lib/codex.sh` | `ask` (테스트는 `tests/ask.test.sh`) |

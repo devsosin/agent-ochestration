@@ -52,9 +52,11 @@
     "deny": [
       "Read(~/.agent-hub/accounts/**)",
       "Read(~/.agent-hub/helpers/**)",
+      "Read(~/.agent-hub/github/**)",
       "Read(~/.agent-hub/projects/*.token)",
       "Bash(proj account add*)",
-      "Bash(proj account login*)",
+      "Bash(proj github set*)",
+      "Bash(proj github use*)",
       "Bash(proj helper login*)",
       "Bash(proj helper logout*)",
       "Bash(proj helper rm*)",

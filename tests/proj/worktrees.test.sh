@@ -45,7 +45,7 @@ check "clean: branches stay" 2 "$(git -C "$r" branch --list feat/merged agent/sq
 check "clean: a renamed branch is remembered" feat/merged "$(meta "$HUB/tasks/cl/merged" BRANCH)"
 check "close refuses a folder holding another worktree" yes "$(d="$HUB/tasks/cl/outer"; mkdir -p "$d"; printf 'PROJECT=cl\nBRANCH=outer\nWORKDIR=%s\n' "$r/.worktrees/outer" > "$d/meta"; echo 0 > "$d/exit"; o="$( (cmd_close outer) 2>&1 || true)"; case "$o" in (*"another worktree is inside"*) echo yes ;; (*) echo no ;; esac)"
 d="$HUB/tasks/cl/merged"; echo PROJECT=cl >> "$d/meta"; echo 0 > "$d/exit"; echo '{"type":"system","subtype":"init","session_id":"s-9"}' > "$d/log.jsonl"; mkdir -p "$HUB/sessions/cl"; : > "$HUB/sessions/cl/s-9.jsonl"
-( launch() { :; }; cmd_reply merged more )
+( launch() { :; }; can_launch() { :; }; cmd_reply merged more )
 check "reply brings a removed worktree back" feat/merged "$(git -C "$r/.worktrees/merged" rev-parse --abbrev-ref HEAD)"
 rm -rf "$c" "$(env_file cl)" "$HUB/tasks/cl" "$HUB/sessions/cl"
 
@@ -80,7 +80,7 @@ echo "the full one" > "$HUB/tasks/demo/old2/transcript.md"; cmd_transcript old2 
 check "logs: an earlier full transcript stays" "the full one" "$(cat "$HUB/tasks/demo/old2/transcript.md")"
 check "logs: reply points to --from" "--from old1" "$( (cmd_reply old1 more) 2>&1 | grep -o -- '--from old1' || true)"
 mk cx s-cx 40 "$ok"; printf 'AGENT=codex\nWORKDIR=%s\n' "$HUB" >> "$HUB/tasks/demo/cx/meta"; cmd_clean demo >/dev/null
-( launch() { :; }; cmd_reply cx more )
+( launch() { :; }; can_launch() { :; }; cmd_reply cx more )
 check "logs: a Codex task's reply unpacks the log" "cx/log.jsonl" "$(cd "$HUB/tasks/demo" && ls cx/log.jsonl*)"
 echo x > "$HUB/tasks/demo/heavy.log"; cmd_clean demo >/dev/null
 check "heavy.log: a small one stays" x "$(cat "$HUB/tasks/demo/heavy.log")"

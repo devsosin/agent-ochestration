@@ -51,7 +51,7 @@ gh auth login                                          # 호스트용: 저장소
 git clone https://github.com/devsosin/agent-ochestration ~/workspace/mac-agent
 git clone https://github.com/devsosin/harness ~/workspace/harness
 echo 'export PATH="$HOME/workspace/mac-agent/bin:$PATH"' >> ~/.zshrc && exec zsh
-git config --global user.name  "<이름>"                # 계정 등록 때 기본값으로 쓰임
+git config --global user.name  "<이름>"                # proj github set의 기본값
 git config --global user.email "<이메일>"
 ```
 
@@ -66,15 +66,15 @@ git config --global user.email "<이메일>"
 
 ```bash
 proj build                                             # 수 분. base 약 1.1GB, rust 약 2.2GB ✅
-mkdir -p ~/.agent-hub && printf 'DEFAULT_ACCOUNT=sosin\nHUB_ACCOUNT=sosin\n' >> ~/.agent-hub/config   # 경로를 바꿨으면 WORKSPACE_ROOT=… 도
+mkdir -p ~/.agent-hub && printf 'HUB_ACCOUNT=sosin\n' >> ~/.agent-hub/config   # 경로를 바꿨으면 WORKSPACE_ROOT=… 도
 ```
 
 계정마다 반복 (sosin, fins). 브라우저에서 **그 계정으로 로그인된 상태**여야 한다:
 
 1. `claude setup-token` → 브라우저 승인 → 토큰이 **두 줄로** 출력된다. 두 줄을 함께 드래그해서 Cmd+C. ✅
 2. `proj account add sosin` → 토큰 입력란에서 **붙여 넣지 말고 Enter** (클립보드에서 한 줄로 읽음) → 짧은 요청으로 인증 확인 후 저장. ✅
-3. GitHub 토큰 입력란: fine-grained 토큰(All repositories, Contents·Pull requests·Issues 읽기·쓰기, Administration 없음 — [accounts.md](accounts.md)). ✅
-4. git 이름·이메일은 Enter면 4단계의 전역 설정을 쓴다. ✅
+
+GitHub는 한 번만: `proj github set` → fine-grained 토큰(All repositories, Contents·Pull requests·Issues 읽기·쓰기, Administration 없음 — [accounts.md](accounts.md)), git 이름·이메일은 Enter면 4단계의 전역 설정.
 
 확인: `proj account ls`, `proj usage --refresh`, `bash <저장소>/tests/proj.test.sh`.
 

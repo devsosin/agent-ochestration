@@ -1,8 +1,8 @@
 #!/bin/sh
-# Runs claude with the account token from /run/secrets. Arguments go to claude unchanged.
+# Runs claude on the account whose token proj put into the environment. Arguments go to claude unchanged.
 . /etc/profile.d/agent-hub.sh
 if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-  echo "agent-run: /run/secrets/claude_token is missing or empty (proj account add <alias>)" >&2
+  echo "agent-run: no Claude token: start it with proj task or proj shell" >&2
   exit 2
 fi
 # Harness and the plugins turned on with proj plugin load from their checkouts (/opt/harness, /opt/plugins) on every

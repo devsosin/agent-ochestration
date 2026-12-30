@@ -1,8 +1,5 @@
-# Exports the account tokens that compose mounts as secrets. Sourced by agent-run and bash shells.
-# A task on another Claude account than the container's gets its token from proj, with AGENT_HUB_TASK_ACCOUNT set: keep it.
-if [ -z "${AGENT_HUB_TASK_ACCOUNT:-}" ] && [ -s /run/secrets/claude_token ]; then
-  CLAUDE_CODE_OAUTH_TOKEN="$(cat /run/secrets/claude_token)"; export CLAUDE_CODE_OAUTH_TOKEN
-fi
+# Exports the GitHub token that compose mounts as a secret. Sourced by agent-run and bash shells. The Claude token and the
+# Codex login (CODEX_HOME) are in the environment already: proj gives them to each task and shell.
 if [ -s /run/secrets/gh_token ]; then
   GH_TOKEN="$(cat /run/secrets/gh_token)"; export GH_TOKEN
 fi

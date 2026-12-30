@@ -40,11 +40,14 @@ dc() { # dc <name> <compose args...>
   ensure_settings "$name"; mkdir -p "$PLUGINS_DIR"   # missing bind sources would become empty directories
   # Claude Code's session files (bind-mounted ~/.claude/projects) for transcript.md; made here so Docker does not create it.
   export SESSIONS_DIR="$HUB/sessions/$name"; mkdir -p "$SESSIONS_DIR"
-  # The Codex helper account the project's Claude account uses (proj helper), bind-mounted writable at ~/.codex;
-  # made here so Docker does not.
-  export CODEX_DIR; CODEX_DIR="$(helper_mount "$name" codex)"
-  ( umask 077; mkdir -p "$CODEX_DIR" )
+  # All Codex logins (proj helper) and the GitHub token are the same in every project.
+  export CODEX_LOGINS_DIR="$HUB/helpers/codex" GITHUB_DIR; GITHUB_DIR="$(github_dir)"
+  ( umask 077; mkdir -p "$CODEX_LOGINS_DIR" )
   case " $* " in *" up "*)
+    github_ready
+    if grep -qE '^(CONTAINER_)?ACCOUNT(_DIR)?=' "$(env_file "$name")"; then   # from when a project had an account
+      grep -vE '^(CONTAINER_)?ACCOUNT(_DIR)?=' "$(env_file "$name")" > "$(env_file "$name").tmp"; mv "$(env_file "$name").tmp" "$(env_file "$name")"
+    fi
     shared_volume "$SLOTS_VOLUME" "$(project_var "$name" IMAGE)" "builds and tests will not wait for each other"
     shared_volume "$BROWSERS_VOLUME" "$(project_var "$name" IMAGE)" "repos cannot keep their Playwright browsers" ;;
   esac
@@ -73,14 +76,17 @@ rm_started() { # rm_started <name>: deletes everything carrying the project labe
   ids="$(docker volume ls -q --filter "$f")"; [ -z "$ids" ] || docker volume rm $ids >/dev/null
 }
 
-# The Claude account whose secrets the container was created with. It differs from ACCOUNT after proj account use
-# while tasks were running (CONTAINER_ACCOUNT), until the container is re-created.
-container_account() { local a; a="$(project_var "$1" CONTAINER_ACCOUNT)"; echo "${a:-$(project_var "$1" ACCOUNT)}"; }
+# A container from when a project had an account of its own: one Codex login at ~/.codex, that account's tokens.
+container_old() { docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' "$(container "$1")" 2>/dev/null | grep -x /home/node/.codex >/dev/null; }
+
+container_ready() { # refuses (exit 75) when the container must be re-created first but tasks run in it
+  ! container_old "$1" || [ -z "$(running_tasks "$1")" ] \
+    || busy "$1's container is from before accounts were chosen per task; it is re-created once its running tasks have ended (proj status $1)"
+}
 
 ensure_up() {
-  # An account switch made while tasks were running reaches the container once none is left.
-  if [ -n "$(project_var "$1" CONTAINER_ACCOUNT)" ] && [ -z "$(running_tasks "$1")" ]; then recreate_for_account "$1"; return; fi
-  [ "$(docker inspect -f '{{.State.Running}}' "$(container "$1")" 2>/dev/null)" = true ] || dc "$1" up -d --quiet-pull >/dev/null
+  container_ready "$1"
+  ! container_old "$1" && [ "$(docker inspect -f '{{.State.Running}}' "$(container "$1")" 2>/dev/null)" = true ] || dc "$1" up -d --quiet-pull >/dev/null
 }
 
 is_repo() { # true only for the top of a git checkout (not a folder inside one); false for a missing folder
