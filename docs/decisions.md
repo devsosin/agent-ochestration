@@ -88,3 +88,4 @@
 | 2026-12-29 | `proj status`에 context 크기 표시. 허브는 150k를 넘거나 작은 수정이 아니면 `reply` 대신 `--from` | 300k를 넘은 작업이 수로는 13%, 비용으로는 63% (사용자 결정) |
 | 2026-12-29 | 끝난 지 30일 넘은 작업의 로그는 압축하고 세션 파일은 지움(`LOG_DAYS`). `heavy.log`와 대기 시간 파일은 크기로 자름. `transcript.md`는 `proj transcript`로만 만듦. 2026-11-19의 "대화 기록은 작업마다 `transcript.md`로 남긴다"를 바꿈 | 로그가 끝없이 늘어남 (사용자 결정) |
 | 2026-12-29 | `proj build` 끝에 태그가 없어진 agent-hub 이미지(label로 한정)를 지우고 build cache를 20 GB로 제한. 볼륨은 건드리지 않음. 허브는 `proj transcript`를 승인 창 없이 실행(`hub/settings.json`의 allow 한 줄) | 이미지와 cache를 지우는 것이 없어 계속 늘어남. `transcript.md`를 `proj transcript`만 만들게 됨 (사용자 결정) |
+| 2026-12-30 | 허브 hook은 그 채팅이 직접 고친 `HUB.md` 내용으로는 지시를 다시 막지 않음(다른 채팅이 바꾼 줄은 그대로 보여 줌). Relay 검색 단어는 지시문에서만 뽑고, `< 파일`로 보낸 지시문은 파일을 읽음 | 이미 아는 내용으로 한 턴을 더 씀. 옵션과 경로의 단어(`account`, `private`)로 검색해 작업과 상관없는 항목이 나옴 (사용자 결정) |

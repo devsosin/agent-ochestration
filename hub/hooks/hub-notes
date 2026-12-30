@@ -3,7 +3,7 @@
 # <hub home>/hub/projects/<name>/HUB.md so that no chat, compacted context or other account forgets them.
 #   hub-notes prompt <hub home>  UserPromptSubmit: asks to update the file before acting on a new instruction.
 #   hub-notes pre <hub home>     PreToolUse (Bash): `proj task|reply|ask` for a project whose HUB.md this chat has not been
-#                                shown is blocked once, with the file in the message; later only its changed lines.
+#                                shown is blocked once, with the file in the message; later only lines changed by others.
 #   hub-notes post <hub home>    PostToolUse (Bash|Edit|Write): after delegating without an update in this turn, asks whether
 #                                something is missing; after editing HUB.md, asks to compact a file over the limit.
 #   hub-notes stop <hub home>    Stop: a message that sounds like a lasting rule, answered without delegating and without a
@@ -58,6 +58,24 @@ relay_docs() { # documents a HUB.md names, one per line; several per line may be
 relay_id() { printf '%s' "$1" | sed 's#/#%2F#'; }
 recent() { [ -n "$(find "$1" -mmin "-$2" 2>/dev/null)" ]; }
 chars() { jq -Rrs --argjson n "$1" 'if length > $n then .[:$n] + "…" else . end' 2>/dev/null; }   # characters, not bytes
+current() { # current <project>: its HUB.md, with a pointer to one in the project folder
+  cat "$(notes "$1")" 2>/dev/null
+  o="$(sed -n 's/^PROJECT_DIR=//p' "$hub/projects/$1.env" 2>/dev/null | tail -1)/HUB.md"
+  [ ! -f "$o" ] || echo "(The project folder has its own $o: read it too, and bring what still holds into $(notes "$1"), without history or decision records.)"
+}
+own_edit() { # own_edit <project>: this chat's Edit or Write of HUB.md is nothing new to it, so `pre` need not show it.
+  # Made on what the chat has seen, not on the file: lines another chat changed meanwhile still differ and are shown.
+  seen="$state/$1.seen"; [ -f "$seen" ] || return 0
+  if printf '%s' "$in" | jq -e '.tool_input | has("content")' >/dev/null 2>&1; then
+    [ "$(printf '%s' "$in" | jq -r '.tool_input.content')" = "$(cat "$(notes "$1")")" ] || return 0
+    new="$(current "$1")"
+  else
+    new="$(printf '%s' "$in" | jq -r --rawfile s "$seen" '.tool_input | .new_string as $n | (.old_string // "") as $o | .replace_all as $all
+      | if $o == "" then $s else ($s | split($o)) as $p
+        | if ($p | length) < 2 then $s elif $all then $p | join($n) else $p[0] + $n + ($p[1:] | join($o)) end end' 2>/dev/null)" || return 0
+  fi
+  [ -z "$new" ] || printf '%s\n' "$new" > "$seen"
+}
 relay_get() { # relay_get <answer file> <path> [curl options]: prints the status; the caller reads curl's exit code
   # -q: a ~/.curlrc must not turn on tracing or redirects. Error answers are dropped, never shown.
   o="$1"; u="$RELAY_URL/api/v1/$2"; shift 2
@@ -91,9 +109,22 @@ relay_fetch() { # refresh the copy of one document, unless the server was asked 
   rm -f "$tmp" "$tmp.new"
   [ -z "$why" ] || printf '%s\n' "$why" > "$c.failed"
 }
-words() { # up to 8 words of the command to search for, the most repeated first, Korean particles removed
-  printf '%s' "$in" | jq -r --arg names " $names " '.tool_input.command // ""
-    | [scan("[\\p{L}\\p{N}][\\p{L}\\p{N}_-]+") | ascii_downcase | sub("[_-]+$"; "")
+prompt_text() { # the prompt being sent, without what only belongs to the command (options and their values, paths):
+  # the command itself, plus the file it is read from (`proj task <name> - < file`; $variables are not known here).
+  cmd="$(printf '%s' "$in" | jq -r '.tool_input.command // "" | gsub("\\\\\n"; " ")' 2>/dev/null)"
+  cwd="$(printf '%s' "$in" | jq -r '.cwd // empty' 2>/dev/null)"
+  printf '%s\n' "$cmd" | jq -Rrs 'gsub("(^|\\s)--(account|repo|model|from|image|ref|dir)[\\s=]+[^\\s]+"; " ") | gsub("(^|\\s)--?[a-z][a-z-]*"; " ")
+    | gsub("(^|[\\s\"\u0027<])([$~.][A-Za-z_{}.]*)?/[^\\s\"\u0027]*"; " ")' 2>/dev/null
+  printf '%s\n' "$cmd" | grep -oE "proj[[:space:]]+(task|ask|reply)[[:space:]][^;&|<]*<[[:space:]]*(\"[^\"]+\"|'[^']+'|[^[:space:]<;&|]+)" \
+    | sed -E "s/^[^<]*<[[:space:]]*//; s/^[\"']//; s/[\"']\$//" | while IFS= read -r p; do
+        case "$p" in "~/"*) p="$HOME/${p#??}" ;; /*) ;; *) p="$cwd/$p" ;; esac
+        # Its words go to the Relay server: never from the hub's secrets.
+        case "$p" in */../*|"$hub"/accounts/*|"$hub"/helpers/*|"$hub"/projects/*|"$RELAY_AUTH_FILE") continue ;; esac
+        [ ! -f "$p" ] || { head -c 20000 "$p" 2>/dev/null; echo; }
+      done
+}
+words() { # up to 8 words of the prompt to search for, the most repeated first, Korean particles removed
+  prompt_text | jq -Rrs --arg names " $names " '[scan("[\\p{L}\\p{N}][\\p{L}\\p{N}_-]+") | ascii_downcase | sub("[_-]+$"; "")
        | if test("\\p{Hangul}{3}") then sub("(?<=\\p{Hangul}{2})(으로|에서|에게|까지|부터|처럼|하고|이랑|은|는|이|가|을|를|의|에|도|로|와|과|만)$"; "") else . end
        | select(length > 1 and (test("^[0-9_-]+$") | not)) | . as $w | select($names | ascii_downcase | contains(" \($w) ") | not)
        | select(IN("proj","task","reply","ask","codex","worktree","repo","model","opus","sonnet","haiku","from","merge","eof","cat","cd","the","and","for","with","this","that","not","of","to","in","is","it","on","or","pr","issue","commit","push","main","develop","harness",
@@ -184,7 +215,7 @@ case "$mode" in
 "
       [ -z "$unread" ] || warn="${warn}Could not be read, and there is no copy: $unread ($why). Their rules are unknown to you: tell the user.
 "
-      now="$(cat "$f" 2>/dev/null; [ -z "$old" ] || echo "(The project folder has its own $old: read it too, and bring what still holds into $f, without history or decision records.)")"
+      now="$(current "$name")"
       if [ ! -f "$state/$name.seen" ]; then hold=1; text="$(printf '%s\n' "$now" | head -c "$SHOW_BYTES")"
       else text="$(printf '%s\n' "$now" | diff "$state/$name.seen" - | sed -n 's/^> /+ /p; s/^< /- /p')"; [ -z "$text" ] || { hold=1; text="Changed lines (+ now, - before):
 $text"; }; fi
@@ -221,6 +252,7 @@ $news$hits"
     f="$(printf '%s' "$in" | jq -r '.tool_input.file_path // empty' 2>/dev/null)"
     case "$f" in
       "$hub"/hub/projects/*/HUB.md)
+        own_edit "$(basename "$(dirname "$f")")"
         size="$(wc -c < "$f" 2>/dev/null | tr -d ' ')"
         keep="Keep what the user stressed and still holds."
         [ -z "$(relay_docs "$f")" ] || keep="Keep the relay: lines and the red lines. Lasting rules and knowledge belong in Relay: propose them there, and delete them here only once the user has approved them."

@@ -45,6 +45,22 @@ check "failed delegation: silent" "" "$(post 'proj task smoke "y"' '"Error: Exit
 check "project without a file is asked too" yes "$(post 'proj task new "y"' | grep -q 'projects/new/HUB.md' && echo yes || echo no)"
 edit() { jq -nc --arg f "$1" '{session_id: "s1", tool_name: "Edit", tool_input: {file_path: $f}, tool_response: {}}' | "$N" post "$T"; }
 check "small file: silent" "" "$(edit "$notes")"
+# The chat's own edits of HUB.md are not shown back to it; what another chat changed is.
+own() { # own <tool input without file_path>: a PostToolUse of Edit or Write; the test changes the file itself
+  jq -nc --arg f "$notes" --argjson i "$1" '{session_id: "s1", tool_input: ($i + {file_path: $f}), tool_response: {}}' | "$N" post "$T"; }
+printf -- '- 하나\n- 둘\n- 둘\n' > "$notes"; pre 'proj task smoke "y"' >/dev/null
+printf -- '- 하나\n- 셋 $& \\n\n- 둘\n' > "$notes"; own '{"old_string": "- 둘\n- 둘", "new_string": "- 셋 $& \\n\n- 둘"}'
+check "own Edit: not held back" "[allow]" "$(pre 'proj task smoke "y"')"
+printf -- '- 하나\n- 넷\n- 남이 씀\n' > "$notes"; own '{"old_string": "- 셋 $& \\n\n- 둘", "new_string": "- 넷"}'; r="$(pre 'proj task smoke "y"')"
+check "own Edit next to another chat's: only the other is shown" "yes no [deny]" "$(printf '%s' "$r" | grep -q '^+ - 남이 씀' && echo yes || echo no) $(printf '%s' "$r" | grep -q '넷' && echo yes || echo no) $(ends "$r")"
+printf -- '- 새로\n- 씀\n' > "$notes"; own '{"content": "- 새로\n- 씀\n"}'
+check "own Write: not held back" "[allow]" "$(pre 'proj task smoke "y"')"
+check "another chat still sees it" "[deny]" "$(ends "$(SID=s3 pre 'proj task smoke "y"')")"
+printf -- '- 다시\n- 다시\n' > "$notes"; own '{"content": "- 다시\n- 다시\n"}'
+printf -- '- 끝\n- 끝\n' > "$notes"; own '{"old_string": "다시", "new_string": "끝", "replace_all": true}'
+check "own Edit with replace_all: not held back" "[allow]" "$(pre 'proj task smoke "y"')"
+jq -nc '{session_id: "s1"}' | "$N" forget "$T"; own '{"old_string": "x", "new_string": "끝"}'
+check "own Edit before the file was shown: still shown" "[deny]" "$(ends "$(pre 'proj task smoke "y"')")"
 head -c 5000 /dev/zero | tr '\0' x >> "$notes"
 check "large file: compact it" yes "$(edit "$notes" | grep -q 'Compact it now' && echo yes || echo no)"
 check "other files: silent" "" "$(edit /x/a.md)"
@@ -97,6 +113,19 @@ check "names of the documents, not their text" "yes yes no no [deny]" "$(has "$r
 check "a section that fits the prompt, particle removed, other spaces left out" "yes yes no" "$(has "$r" '* space/rules#joint (규칙 > 합동 스킬)') $(has "$r" '메테오는 셋이 쓴다') $(has "$r" '남의 공간')"
 check "the item address is encoded" yes "$(has "$(cat "$FAKE/calls")" 'https://relay.test/api/v1/items/space%2Frules')"
 check "the key goes to curl as a file" "yes no" "$(has "$(cat "$FAKE/calls")" "-H @$T/key") $(has "$(cat "$FAKE/calls")" SECRETKEY)"
+# The words come from the prompt, not from options and paths; a prompt in a file is read.
+mkdir -p "$T/private/claude"; printf '메테오를 고쳐줘\n' > "$T/private/claude/world1.txt"
+asked() { : > "$FAKE/calls"; forget; r="$(pre "$1")"; grep -oE ' q=[^ ]+' "$FAKE/calls" | sort -u | tr -d '\n' || true; }
+sent="proj task rel --account tready --repo story --worktree --model fable - <"
+check "prompt in a file: only its words are searched" " q=메테오" "$(asked "$sent $T/private/claude/world1.txt")"
+check "quoted path, line break before it" " q=메테오" "$(asked "$sent \\
+  \"$T/private/claude/world1.txt\"")"
+check "heredoc: its words, no options" " q=메테오" "$(asked "$sent<'EOF'
+메테오를 고쳐줘
+EOF")"
+check "missing file: nothing to search" "" "$(asked "$sent $T/private/claude/none.txt")"
+mkdir -p "$T/accounts/a"; echo SECRETKEY > "$T/accounts/a/gh.token"
+check "a secret of the hub is never searched for" "" "$(asked "$sent $T/accounts/a/gh.token")$(asked "$sent $T/key")"
 n="$(calls)"
 check "then passes without asking the server" "[allow] $n" "$(go) $(calls)"
 expire
