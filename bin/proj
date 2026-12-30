@@ -19,6 +19,7 @@ ASK_DIRS="${ASK_DIRS:-}"                 # folders outside WORKSPACE_ROOT that p
 CLEAN_HOURS="${CLEAN_HOURS:-24}"         # proj idle removes merged worktrees unused for this long; 0 = never
 LOG_DAYS="${LOG_DAYS:-30}"               # proj idle compresses logs and deletes sessions of tasks ended this long ago; 0 = never
 BROWSER_DAYS="${BROWSER_DAYS:-30}"       # proj idle removes Playwright browsers unused for this long; 0 = never
+BUILD_DAYS="${BUILD_DAYS:-3}"            # proj idle removes build folders (proj build-dir) unused for this long; 0 = never
 USAGE_MAX="${USAGE_MAX:-0.95}"
 USAGE_PLAN_MAX="${USAGE_PLAN_MAX:-0.90}"  # Claude accounts: usage now plus what tasks are still likely to use (lib/slots.sh); one account: "0.90 sosin=0.98"
 OVER_LIMIT=""                             # proj task --over-limit
@@ -42,7 +43,7 @@ usage_text() { # the "#?" lines of lib/, by section
   for s in "Tasks" "Projects" "Project settings" "Accounts and usage" "This machine"; do
     printf '\n%s\n' "$s"
     awk -v s="$s" '/^#\? [^ ]/ { on = substr($0, 4) == s; next } /^#\? / && on { print substr($0, 4) }' \
-      "$l/tasks.sh" "$l/slots.sh" "$l/worktrees.sh" "$l/codex.sh" "$l/projects.sh" "$l/usage.sh" "$l/plugins.sh" "$l/refs.sh" "$l/relay.sh" "$l/actions.sh" "$l/accounts.sh" "$l/hub.sh"
+      "$l/tasks.sh" "$l/slots.sh" "$l/worktrees.sh" "$l/codex.sh" "$l/projects.sh" "$l/builddirs.sh" "$l/usage.sh" "$l/plugins.sh" "$l/refs.sh" "$l/relay.sh" "$l/actions.sh" "$l/accounts.sh" "$l/hub.sh"
   done
 }
 

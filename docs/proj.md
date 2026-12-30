@@ -43,6 +43,7 @@
 |---|---|
 | `proj alias <name> <별칭>` | 메인 에이전트가 알아듣는 이름 지정 (예: `스모크`). `proj new --alias`로도 지정 |
 | `proj image <name> <image>` | 이미지 바꾸고 컨테이너 재생성 (실행 중 작업이 있으면 거부). rust 계열이면 rust-analyzer LSP 플러그인을 켜고, 아니면 끔 |
+| `proj build-dir <name> [<folder>…\|off]` | Rust 프로젝트가 프로젝트 폴더 밖 `/usr/local/cargo/<folder>`에 두는 빌드 결과를 프로젝트 전용 볼륨(`proj-<name>_build-<folder>`)에 유지. 컨테이너를 다시 만들어도 남음 (아래 "빌드 폴더"). 이름만 주면 목록 |
 | `proj model <name> [model\|-]` | 그 프로젝트 작업에 쓸 모델 (`-`는 기본값). 다음 작업부터 적용, 재시작 없음. 한 작업만 바꾸려면 `proj task --model` |
 | `proj profile <name> [dev\|marketing]` | 권한·훅 프로필 보기 / 바꾸기 (다음 작업부터) |
 | `proj plugin source add <owner/repo\|URL>` / `update [marketplace]` / `ls` | 플러그인 마켓플레이스 저장소를 `~/.agent-hub/plugins/<marketplace.json의 name>/`에 clone / `git pull --ff-only` / 목록 (아래 "플러그인") |
@@ -121,6 +122,17 @@
 | 남기는 것 | 커밋 안 된 변경(merge됐으면 `proj clean`이 바뀐 파일을 10개까지 보여 줌. 자동으로 지우지 않으니 확인하고 커밋하거나 버린 뒤 다시 실행), merge 안 됨, 실행 중 작업의 폴더, 잠긴 worktree, 안에 다른 worktree가 있는 폴더 |
 | 사라지는 것 | 폴더와 그 안의 git이 무시하는 파일(`target/`, `node_modules`, 폴더에 따로 둔 `.env`). 브랜치와 작업 기록은 남음 |
 | 되돌리기 | 지운 작업에 `proj reply`를 하면 브랜치에서 폴더를 다시 만들어 이어 감 |
+
+### 빌드 폴더
+
+`target/`은 프로젝트 폴더(호스트)에 있어서 원래 남는다. cargo `build.build-dir`로 폴더 밖에 빌드하는 프로젝트만 `proj build-dir`로 볼륨에 둔다.
+
+| 항목 | 내용 |
+|---|---|
+| 켤 때 | 컨테이너를 한 번 다시 만듦(실행 중 작업이 있으면 거부). 그때까지의 빌드 결과는 옮기지 않음 |
+| 폴더 | 체크아웃과 worktree마다 하나씩(`{workspace-path-hash}`), 각각 수 GB. 새 worktree는 처음부터 빌드하므로 이어 가는 작업은 `--from <작업> --worktree` |
+| 정리 | `proj idle`이 하루 한 번, `BUILD_DAYS`(기본 3)일 동안 읽거나 쓰지 않은 `<16진수 2자>/<14자>` 폴더만 지움. 다른 파일은 그대로 (기록은 `idle.log`) |
+| 삭제 | `proj rm`이 볼륨까지 지움. `off`나 목록에서 빼면 볼륨은 남고 지우는 명령을 알려 줌 |
 
 ### 로그 정리
 
@@ -441,6 +453,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | `CLEAN_HOURS` | `24` (이 시간 동안 쓰지 않은 merge된 worktree를 `proj idle`이 정리. `0`이면 자동 정리 끔) | 〃 |
 | `LOG_DAYS` | `30` (끝난 지 이만큼 지난 작업의 로그를 압축하고 세션 파일을 삭제. `0`이면 끔. "로그 정리") | 〃 |
 | `BROWSER_DAYS` | `30` (이 기간 쓰지 않은 Playwright 브라우저를 `proj idle`이 정리. `0`이면 끔) | 〃 |
+| `BUILD_DAYS` | `3` (이 기간 쓰지 않은 빌드 폴더를 `proj idle`이 정리. `0`이면 끔) | 〃 |
 | `USAGE_STALE` | `1800` (작업 시작 시 사용량 값이 이보다 오래됐으면 먼저 짧은 요청으로 갱신, 초) | 〃 |
 | `RELAY_URL`, `RELAY_AUTH_FILE` | 없음 (Relay 주소, 인증 헤더 파일 경로. "Relay 문서") | `~/.agent-hub/config` |
 | `AGENT_HUB_HOME` | `~/.agent-hub` | 환경변수 (계정 토큰이 있으므로 동기화 폴더에 두지 않는다) |
