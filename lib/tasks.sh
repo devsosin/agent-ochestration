@@ -9,10 +9,11 @@
 #?       --model <model>          opus|sonnet|haiku or a full name, for this task and its replies
 #?       --account <alias>        account of this task and its replies (default: the one with the most room)
 #?       --size small|large       how much of the account's limits it needs (default: large for opus, else small)
+#?       --over-limit             this task may take the account up to 98%, not only to USAGE_PLAN_MAX: only when the owner asks
 #?       --queue                  no room now: wait and start by itself (proj queue)
 #?       --merge                  the user asked to merge: lifts the merge guard
-#?       --codex                  Codex does the task, not Claude (not with --merge, --model, --size, --queue)
-#?   proj reply <task> [--account <alias>] [--size small|large] [--queue] <prompt...|->   continue the task's session (from now on with that account)
+#?       --codex                  Codex does the task, not Claude (not with --merge, --model, --size, --over-limit, --queue)
+#?   proj reply <task> [--account <alias>] [--size small|large] [--over-limit] [--queue] <prompt...|->   continue the task's session (from now on with that account)
 #?   proj wait <task|queue id> [secs]                     wait until it ends (default 1800 s), then show its status
 #?   proj status [name] [--all]                  running count, running and waiting tasks, the last 10 that ended (--all: every one)
 #?   proj status <task> [<task>...]              one task: state, model, context, cost, result; several: one line each
@@ -362,6 +363,7 @@ cmd_task() {
         valid_name "${2:-}" || die "--account takes an account (proj usage)"
         account="$2"; shift 2 ;;
       --size) valid_size "${2:-}"; size="$2"; shift 2 ;;
+      --over-limit) OVER_LIMIT=1; shift ;;
       --queue) queue=1; shift ;;
       --merge) merge=1; shift ;;   # the user asked to merge: lifts the guard hook's merge gate for this task
       --*) die "unknown option: $1" ;;   # not silently part of the prompt
@@ -369,10 +371,10 @@ cmd_task() {
     esac
   done
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
-  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--account <alias>] [--size small|large] [--queue] [--merge | --codex] <prompt...|->"
+  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--account <alias>] [--size small|large] [--over-limit] [--queue] [--merge | --codex] <prompt...|->"
   [ "$agent" = claude ] || [ -z "$merge" ] || die "--merge tasks run Claude only"
   [ "$agent" = claude ] || [ -z "$model" ] || die "--model picks a Claude model; it does not go with --codex"
-  [ "$agent" = claude ] || [ -z "$size$queue" ] || die "--size and --queue are for Claude accounts; they do not go with --codex"
+  [ "$agent" = claude ] || [ -z "$size$queue$OVER_LIMIT" ] || die "--size, --over-limit and --queue are for Claude accounts; they do not go with --codex"
   if [ -n "$queue" ]; then
     set -- "$name"
     [ -z "$sub" ] || set -- "$@" --repo "$sub"
@@ -380,6 +382,7 @@ cmd_task() {
     [ -z "$from" ] || set -- "$@" --from "$from"
     [ -z "$model" ] || set -- "$@" --model "$model"
     [ -z "$size" ] || set -- "$@" --size "$size"
+    [ -z "$OVER_LIMIT" ] || set -- "$@" --over-limit
     [ -z "$merge" ] || set -- "$@" --merge
     [ -z "$account" ] || set -- "$@" --account "$account"
     queue_add "${account:-any}" "$prompt" task "$@"; return
@@ -418,22 +421,23 @@ cmd_task() {
 
 cmd_reply() {
   local id="${1:-}" d sid prompt w b t account="" size="" queue=""
-  [ -n "$id" ] || die "usage: proj reply <task> [--account <alias>] [--size small|large] [--queue] <prompt...|->"
+  [ -n "$id" ] || die "usage: proj reply <task> [--account <alias>] [--size small|large] [--over-limit] [--queue] <prompt...|->"
   d="$(task_dir "$id")"; shift
   while :; do
     case "${1:-}" in
       --account) valid_name "${2:-}" || die "--account takes a Claude account (proj account ls)"; account="$2"; shift 2 ;;
       --size) valid_size "${2:-}"; size="$2"; shift 2 ;;
+      --over-limit) OVER_LIMIT=1; shift ;;
       --queue) queue=1; shift ;;
       *) break ;;
     esac
   done
-  [ -z "$account$size$queue" ] || [ "$(meta "$d" AGENT)" != codex ] || die "$id is a Codex task: it stays on its account, and --size and --queue are for Claude"
+  [ -z "$account$size$queue$OVER_LIMIT" ] || [ "$(meta "$d" AGENT)" != codex ] || die "$id is a Codex task: it stays on its account, and --size, --over-limit and --queue are for Claude"
   [ -n "$queue" ] || [ "$(task_state "$d")" != running ] || busy "$id is still running"
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
   [ -n "$prompt" ] || die "empty prompt"
   if [ -n "$queue" ]; then
-    set -- "$id"; [ -z "$size" ] || set -- "$@" --size "$size"
+    set -- "$id"; [ -z "$size" ] || set -- "$@" --size "$size"; [ -z "$OVER_LIMIT" ] || set -- "$@" --over-limit
     account="${account:-$(task_account "$d")}"
     queue_add "$account" "$prompt" reply "$@" --account "$account"; return
   fi

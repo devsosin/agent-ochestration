@@ -10,8 +10,8 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `proj task <name> [--repo <folder>] [--worktree] [--from <task\|branch>] [--model <model>] [--account <alias>] [--size small\|large] [--queue] [--merge \| --codex] <지시…\|->` | 체크아웃에 기본 브랜치(`--from`이면 그 작업의 브랜치)에서 새 브랜치 `agent/<id>`를 만들고 `claude -p` 백그라운드 실행. `--worktree`는 `.worktrees/<id>`에서 실행(병렬용). 워크스페이스는 `--repo`로 저장소를 고르고, 없으면 루트에서 실행. 그 폴더(또는 프로젝트 폴더)가 없으면 컨테이너를 띄우기 전에 폴더 이름과 남은 저장소 목록으로 거부. `proj status <task>`는 없어진 작업 폴더에 `(gone)` 표시. `-`는 표준입력에서 지시를 읽음. `--merge`는 사용자가 병합을 요청한 작업(PR 병합, 원격 없는 저장소는 기본 브랜치로 로컬 `git merge` 허용). `--codex`는 Claude 대신 Codex가 작업(아래 "Codex 작업"). `--model`은 이 작업과 그 `reply`에만 쓰는 Claude 모델(`opus`·`sonnet`·`haiku` alias 또는 전체 이름, `meta`의 `MODEL`), 없으면 `proj model` 값. `--codex`와 같이 못 씀. 이름은 검증하지 않음. `--account`는 이 작업과 그 `reply`에 쓰는 계정(`--codex`면 Codex 계정), 없으면 `proj`가 가장 여유 있는 계정을 고름 (아래 "계정별 자리와 대기열") |
-| `proj reply <task> [--account <alias>] [--size small\|large] [--queue] <지시…\|->` | 같은 세션을 이어서 실행 (`--resume`). `--account`는 이번부터 그 작업의 계정을 바꿈(한도에 걸린 작업을 다른 계정으로 이어 가기). Codex 작업은 대화가 그 계정에만 있어 못 바꿈. 체크아웃이 다른 브랜치로 옮겨 갔으면 변경이 없을 때 작업 브랜치로 다시 전환. 세션 파일이나 작업 폴더가 없으면 실행하지 않고 `--from`을 안내 |
+| `proj task <name> [--repo <folder>] [--worktree] [--from <task\|branch>] [--model <model>] [--account <alias>] [--size small\|large] [--over-limit] [--queue] [--merge \| --codex] <지시…\|->` | 체크아웃에 기본 브랜치(`--from`이면 그 작업의 브랜치)에서 새 브랜치 `agent/<id>`를 만들고 `claude -p` 백그라운드 실행. `--worktree`는 `.worktrees/<id>`에서 실행(병렬용). 워크스페이스는 `--repo`로 저장소를 고르고, 없으면 루트에서 실행. 그 폴더(또는 프로젝트 폴더)가 없으면 컨테이너를 띄우기 전에 폴더 이름과 남은 저장소 목록으로 거부. `proj status <task>`는 없어진 작업 폴더에 `(gone)` 표시. `-`는 표준입력에서 지시를 읽음. `--merge`는 사용자가 병합을 요청한 작업(PR 병합, 원격 없는 저장소는 기본 브랜치로 로컬 `git merge` 허용). `--codex`는 Claude 대신 Codex가 작업(아래 "Codex 작업"). `--model`은 이 작업과 그 `reply`에만 쓰는 Claude 모델(`opus`·`sonnet`·`haiku` alias 또는 전체 이름, `meta`의 `MODEL`), 없으면 `proj model` 값. `--codex`와 같이 못 씀. 이름은 검증하지 않음. `--account`는 이 작업과 그 `reply`에 쓰는 계정(`--codex`면 Codex 계정), 없으면 `proj`가 가장 여유 있는 계정을 고름 (아래 "계정별 자리와 대기열") |
+| `proj reply <task> [--account <alias>] [--size small\|large] [--over-limit] [--queue] <지시…\|->` | 같은 세션을 이어서 실행 (`--resume`). `--account`는 이번부터 그 작업의 계정을 바꿈(한도에 걸린 작업을 다른 계정으로 이어 가기). Codex 작업은 대화가 그 계정에만 있어 못 바꿈. 체크아웃이 다른 브랜치로 옮겨 갔으면 변경이 없을 때 작업 브랜치로 다시 전환. 세션 파일이나 작업 폴더가 없으면 실행하지 않고 `--from`을 안내 |
 | `proj queue [rm <id>]` | 자리를 기다리는 작업 목록 / 하나 빼기 (아래 "계정별 자리와 대기열") |
 | `proj wait <task\|대기 id> [초]` | 작업이 끝날 때까지 기다렸다가 `status` 출력 (기본 1800초, 넘으면 종료 코드 3). 메인 에이전트는 이것으로 기다림 |
 | `proj status [name] [--all]` | 첫 줄에 전체 실행 중 작업 수와 한도(`tasks running 1/4 (MAX_TASKS)`), 이어서 실행 중 작업, 마지막에 끝난 10개(끝난 순서), 대기 중 작업. 한 줄에 상태·마지막 실행의 계정·context·크기·모델·비용·지시 첫 줄. 이름을 주면 그 프로젝트만, `--all`은 끝난 작업 전부. 삭제된 프로젝트는 제외 |
@@ -411,7 +411,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 |---|---|
 | 크기 | `--size small\|large`. 기본은 `opus`면 `large`, 아니면 `small`. `reply`는 작업의 크기를 유지 |
 | 큰 작업 | 계정마다 동시에 `LARGE_SLOTS`개 |
-| 한도 | 현재 사용률 + 실행 중 작업이 더 쓸 양 + 새 작업의 예상량이 `USAGE_PLAN_MAX`를 넘으면 거부 (5시간, 7일 각각) |
+| 한도 | 현재 사용률 + 실행 중 작업이 더 쓸 양 + 새 작업의 예상량이 `USAGE_PLAN_MAX`를 넘으면 거부 (5시간, 7일 각각). 계정별 값이나 `--over-limit`(작업 하나, 사용자가 요청할 때만)로 98%까지. 90%를 넘는 구간에서는 예상량을 중앙값이 아니라 상위 10% 값으로 셈하고, 기록이 5개가 안 되면 올리지 않음. 예상이라 실제 사용이 더 클 수 있음 |
 | 예상량 | 같은 크기의 끝난 작업 최근 30개의 중앙값. 그 계정에서 혼자 돈 작업만 세고, 5개가 안 되면 모든 계정에서, 그래도 모자라면 0. `~/.agent-hub/usage/history.tsv`에 작업마다 한 번 기록 |
 | 예외 | 실행 중 작업이 없고 사용률이 20% 미만인 계정은 예상량과 상관없이 시작 (기다려도 자리가 더 나지 않음) |
 | 동시 시작 | 잠금 하나 아래에서 확인하고 자리를 잡으므로 두 채팅이 같은 자리를 얻지 못함 |
@@ -430,7 +430,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | `MAX_TASKS` | `2` (전체 동시 실행. 넘으면 거부. `proj`가 실행마다 config를 읽으므로 재시작 없이 바로 반영, `proj status` 첫 줄에 표시) | 〃 |
 | `HEAVY_SLOTS` | `2` (동시에 돌 빌드·테스트 수. "빌드·테스트 순서") | 〃 |
 | `USAGE_MAX` | `0.95` (Claude·Codex 계정의 한도 중 하나라도 넘으면 새 작업 거부) | 〃 |
-| `USAGE_PLAN_MAX` | `0.90` (Claude 계정의 현재 사용률 + 작업들이 더 쓸 예상량이 넘으면 새 작업 거부) | 〃 |
+| `USAGE_PLAN_MAX` | `0.90` (Claude 계정의 현재 사용률 + 작업들이 더 쓸 예상량이 넘으면 새 작업 거부). 계정 하나만 다르게: `"0.90 sosin=0.98"`(최대 0.98) | 〃 |
 | `LARGE_SLOTS` | `1` (계정마다 동시에 돌 큰 작업 수. 계정별로는 `"1 sosin=2"`) | 〃 |
 | `QUEUE_POLL` | `60` (대기 중인 작업을 다시 시도하는 간격, 초) | 〃 |
 | `IDLE_HOURS` | `3` (`proj idle` 기본값) | 〃 |

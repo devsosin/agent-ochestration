@@ -55,6 +55,19 @@ check "at the limit already" yes "$(says "$(room three small "")" 'its 5-hour li
 at two 0.05 0.05
 check "an idle, hardly used account always takes a task" "" "$(USAGE_PLAN_MAX=0.2 room two large "")"
 
+# A ceiling of its own for one account, and for one task.
+check "ceiling: default, own, at most 98%, one task" "0.90 0.90 0.98 0.98 0.98" "$(plan_max two) $(USAGE_PLAN_MAX="0.90 one=0.98" plan_max two) $(USAGE_PLAN_MAX="0.90 one=0.98" plan_max one) $(USAGE_PLAN_MAX="0.9 one=1" plan_max one) $(OVER_LIMIT=1 plan_max two)"
+hist="$(cat "$HUB/usage/history.tsv")"
+for i in 1 2 3 4 5 6 7 8 9 10; do printf 'h%s\ttwo\tsmall\t2501%02d000000\t2501%02d000001\t0.01\t%s\n' $i $i $i "$([ $i -lt 9 ] && echo 0.005 || echo 0.03)"; done > "$HUB/usage/history.tsv"
+at two 0.10 0.93
+check "ceiling: 93% is refused by default, allowed with its own or --over-limit" "yes||" "$(says "$(room two small "")" 'limit 90%')|$(USAGE_PLAN_MAX="0.90 two=0.98" room two small "")|$(OVER_LIMIT=1 room two small "")"
+at two 0.10 0.96
+check "ceiling: above the default it counts with what tasks need at most: 96 + 3" yes "$(says "$(OVER_LIMIT=1 room two small "")" 'about 99% (limit 98%)')"
+at two 0.10 0.98; check "ceiling: never at 98%" yes "$(says "$(USAGE_MAX=1 OVER_LIMIT=1 room two small "")" 'its 7-day limit is at 98%')"
+at two 0.10 0.93; : > "$HUB/usage/history.tsv"
+check "ceiling: without figures the default stays" yes "$(says "$(OVER_LIMIT=1 room two small "")" 'limit 90%')"
+printf '%s\n' "$hist" > "$HUB/usage/history.tsv"; at two 0.05 0.05
+
 # take_place: the refusal helps to go on; places of starting projs count.
 running_tasks() { echo "$T/r1"; }
 MAX_TASKS=9; at one 0.10 0.10
@@ -169,6 +182,8 @@ check "queue rm takes only queue ids" "usage" "$(P queue rm ../tasks 2>&1 | grep
 o="$(P task demo --repo nope --queue x 2>&1)" && rc=0 || rc=$?
 check "--queue: a wrong command fails at once" "1 yes 1" "$rc $(says "$o" 'no folder nope') $(ls -d "$HUB"/queue/q* | grep -c .)"
 check "--size and --queue do not go with --codex" "yes yes" "$(says "$(P task demo --codex --size small x 2>&1 || true)" 'do not go with --codex') $(says "$(P task demo --size big x 2>&1 || true)" '--size takes')"
+o="$(P task demo --size large --over-limit --queue four 2>&1)"; q="$(printf '%s\n' "$o" | sed -n 's/^queued as \(q[0-9-]*\):.*/\1/p')"
+check "--over-limit stays with a queued task" 1 "$(grep -c '^--over-limit$' "$HUB/queue/$q/args")"; P queue rm "$q" >/dev/null
 kill "$(cat "$T/$third/pid")" 2>/dev/null || true
 
 finish

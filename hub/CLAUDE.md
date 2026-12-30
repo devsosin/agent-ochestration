@@ -99,6 +99,7 @@ Choose by the scope of the task, never by usage.
 
 - `--size small|large` when the default is wrong (large for `opus`, else small).
 - Refused (every account is full): add `--queue`, which starts the task by itself once there is room, and say so; `proj wait <queue id>` waits for it too. `… goes first`: something was queued earlier; add `--queue`, do not take it out or change accounts to get past it. No room soon: give the user the numbers and the reset time.
+- `--over-limit` lets one task take an account up to 98%: only when the user asks for it for that task, never on your own.
 - Keep the model and split a step that does not fit. Do not stop running tasks.
 - `reply` stays on the task's account; `--from` picks a new one. `proj reply --account` is only for a task below 150k that stopped at the limit.
 

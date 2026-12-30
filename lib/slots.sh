@@ -30,6 +30,14 @@ large_slots() { # large_slots <account>: LARGE_SLOTS is a number for every accou
   echo "$n"
 }
 
+PLAN_TOP=0.98   # no setting and no --over-limit goes above: tasks may use more than expected, and the hub needs an account too
+plan_max() { # plan_max <account>: USAGE_PLAN_MAX is the ceiling for every account, <alias>=<n> for one: "0.90 sosin=0.98"
+  local w n=0.90 own=""
+  for w in $USAGE_PLAN_MAX; do case "$w" in "$1="*) own="${w#*=}" ;; *=*) ;; *) n="$w" ;; esac; done
+  [ -z "${1:-}" ] || [ -z "${OVER_LIMIT:-}" ] || own="$PLAN_TOP"   # proj task --over-limit
+  printf '%s %s\n' "${own:-$n}" "$n" | awk -v top="$PLAN_TOP" '{ m = ($1 ~ /^[0-9.]+$/ && $1 > 0) ? $1 : 0.90; if ($1 != $2 && m > top) m = top; print m }'
+}
+
 accounts_ready() { local d; for d in "$HUB"/accounts/*/; do [ ! -s "$d/claude.token" ] || basename "$d"; done; }
 
 # --- what tasks use --------------------------------------------------------------
@@ -61,11 +69,12 @@ usage_history() { # usage_history <max>: adds finished tasks not in the history 
   done
 }
 
-typical_use() { # typical_use <account> <size>: "<5h> <7d>", medians of the last 30 tasks of that size that ran alone on
+typical_use() { # typical_use <account> <size> [high]: "<5h> <7d>", medians (high: 90th percentiles) of the last 30 tasks of that size that ran alone on
   # their account (the limit's rise is then theirs). From this account, else from all; fewer than 5: nothing.
   [ -s "$HUB/usage/history.tsv" ] || return 0
-  sort -r "$HUB/usage/history.tsv" | awk -F '\t' -v a="$1" -v s="$2" '
+  sort -r "$HUB/usage/history.tsv" | awk -F '\t' -v a="$1" -v s="$2" -v high="${3:-}" '
     function median(v, n,   i, j, t) { for (i = 2; i <= n; i++) { t = v[i]; for (j = i - 1; j && v[j] > t; j--) v[j + 1] = v[j]; v[j + 1] = t }
+      if (high != "") return v[int(n * 0.9 + 0.999)]
       return n % 2 ? v[(n + 1) / 2] : (v[n / 2] + v[n / 2 + 1]) / 2 }
     NR <= 2000 { n++; acc[n] = $2; size[n] = $3; from[n] = $4; to[n] = $5; h[n] = $6; w[n] = $7 }
     END {
@@ -121,19 +130,19 @@ slot_users() { # slot_users: "<account> <size> <project> <task|->" of every runn
 
 short_usage() { usage_line "$1" | sed 's/  *$//'; }
 
-expected() { # expected <account> <size> <slot_users output>: "<window> <used now> <used with the running tasks and this one> <reset> <status>"
+expected() { # expected <account> <size> <slot_users output> [high]: "<window> <used now> <used with the running tasks and this one> <reset> <status>"
   local a="$1" size="$2" mine need="" id s use got w u r st n
   mine="$(printf '%s\n' "$3" | awk -v a="$1" '$1 == a')"
   while read -r _ s _ id; do   # what the running ones are still likely to use
     [ -n "$id" ] || continue
-    use="$(typical_use "$a" "$s")"; [ -n "$use" ] || continue
+    use="$(typical_use "$a" "$s" "${4:-}")"; [ -n "$use" ] || continue
     got=""; [ "$id" = - ] || got="$(log_usage "$(task_dir "$id")")"
     need="$need$use ${got:-0 0}
 "
   done <<EOF
 $mine
 EOF
-  use="$(typical_use "$a" "$size")"; [ -z "$use" ] || need="$need$use 0 0
+  use="$(typical_use "$a" "$size" "${4:-}")"; [ -z "$use" ] || need="$need$use 0 0
 "
   while read -r w u r st; do
     case "$w" in '') continue ;; five_hour) n=1 ;; seven_day) n=2 ;; *) n=0 ;; esac
@@ -145,7 +154,7 @@ EOF
 }
 
 room() { # room <account> <size> <slot_users output>: why the account cannot take the task now; nothing when it can
-  local a="$1" size="$2" users="$3" held n w u t r st max
+  local a="$1" size="$2" users="$3" held n w u t r st max plan hard h high=""
   held="$(printf '%s\n' "$users" | awk -v a="$a" '$1 == a && $2 == "large" {print $4 " (" $3 ")"}')"
   n="$(printf '%s' "$held" | grep -c . || true)"
   if [ "$size" = large ] && [ "$n" -ge "$(large_slots "$a")" ]; then
@@ -154,17 +163,22 @@ room() { # room <account> <size> <slot_users output>: why the account cannot tak
   # An account that nothing runs on and that is hardly used has no more room later: never wait for it.
   if [ -z "$(printf '%s\n' "$users" | awk -v a="$a" '$1 == a')" ] \
     && [ -z "$(usage_windows "$a" | awk '$4 == "rejected" || $2 >= 0.2')" ]; then return; fi
+  # Above the usual ceiling: with what a task needs at most rather than on average, and only once that is known.
+  plan="$(plan_max "$a")"; hard="$USAGE_MAX"
+  if awk -v p="$plan" -v d="$(plan_max '')" 'BEGIN { exit !(p > d) }'; then
+    if [ -n "$(typical_use "$a" "$size")" ]; then high=high; hard="$plan"; else plan="$(plan_max '')"; fi
+  fi
   while read -r w u t r st; do
     [ -n "$w" ] || continue
     # Other windows (one model's weekly limit) are not planned with. allowed_warning (sent from ~75%) still works.
-    case "$w" in five_hour) w=5-hour max="$USAGE_PLAN_MAX" ;; seven_day) w=7-day max="$USAGE_PLAN_MAX" ;; *) max="$USAGE_MAX" ;; esac
-    if [ "$st" = rejected ] || awk -v u="$u" -v t="$t" -v m="$max" -v h="$USAGE_MAX" 'BEGIN { exit !(t > m + 1e-9 || u >= h) }'; then
+    h="$hard"; case "$w" in five_hour) w=5-hour max="$plan" ;; seven_day) w=7-day max="$plan" ;; *) max="$USAGE_MAX" h="$USAGE_MAX" ;; esac
+    if [ "$st" = rejected ] || awk -v u="$u" -v t="$t" -v m="$max" -v h="$h" 'BEGIN { exit !(t > m + 1e-9 || u >= h) }'; then
       awk -v w="$w" -v u="$u" -v t="$t" -v m="$max" -v r="$(date -r "$r" '+%m/%d %H:%M')" \
         'BEGIN { printf "its %s limit is at %.0f%%, with the tasks about %.0f%% (limit %.0f%%), reset %s\n", w, u * 100, t * 100, m * 100, r }'
       return
     fi
   done <<EOF
-$(expected "$a" "$size" "$users")
+$(expected "$a" "$size" "$users" "$high")
 EOF
 }
 

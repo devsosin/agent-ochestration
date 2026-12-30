@@ -20,7 +20,8 @@ CLEAN_HOURS="${CLEAN_HOURS:-24}"         # proj idle removes merged worktrees un
 LOG_DAYS="${LOG_DAYS:-30}"               # proj idle compresses logs and deletes sessions of tasks ended this long ago; 0 = never
 BROWSER_DAYS="${BROWSER_DAYS:-30}"       # proj idle removes Playwright browsers unused for this long; 0 = never
 USAGE_MAX="${USAGE_MAX:-0.95}"
-USAGE_PLAN_MAX="${USAGE_PLAN_MAX:-0.90}"  # Claude accounts: usage now plus what tasks are still likely to use (lib/slots.sh)
+USAGE_PLAN_MAX="${USAGE_PLAN_MAX:-0.90}"  # Claude accounts: usage now plus what tasks are still likely to use (lib/slots.sh); one account: "0.90 sosin=0.98"
+OVER_LIMIT=""                             # proj task --over-limit
 LARGE_SLOTS="${LARGE_SLOTS:-1}"          # large tasks at a time per Claude account; one account: "1 sosin=2"
 QUEUE_POLL="${QUEUE_POLL:-60}"           # seconds between two tries of a queued task
 USAGE_STALE="${USAGE_STALE:-1800}"
