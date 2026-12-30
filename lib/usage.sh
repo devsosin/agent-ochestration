@@ -142,7 +142,7 @@ account_lines() { # account_lines <slot_users output>: Claude accounts, their li
     a="$(basename "$d")"
     printf '  %-12s %s%s\n' "$a" "$(if [ -s "$d/claude.token" ]; then short_usage "$a"; else echo "no token (proj account add $a)"; fi)" \
       "$([ "$a" != "${HUB_ACCOUNT:-}" ] || echo '  (hub)')"
-    printf '%s\n' "$1" | awk -v a="$a" '$1 == a { printf "    - %s  %s  %s\n", $4 == "-" ? "starting" : $4, $3, $2 }'
+    printf '%s\n' "$1" | awk -v a="$a" '$1 == a { printf "    - %s  %s  %s\n", ($4 == "-" ? "starting" : $4), $3, $2 }'
   done
 }
 
@@ -151,7 +151,7 @@ helper_lines() { # helper_lines <tool> <slot_users output>: the same for helper 
   for h in $(helper_names "$1"); do
     printf '  %-12s %s%s\n' "$h" "$(helper_usage_line "$1" "$h")" \
       "$([ "$(helper_state "$1" "$h")" = yes ] || echo "not logged in (proj helper login $1 $h)")"
-    printf '%s\n' "$2" | awk -v a="$1:$h" '$1 == a { printf "    - %s  %s\n", $4 == "-" ? "starting" : $4, $3 }'
+    printf '%s\n' "$2" | awk -v a="$1:$h" '$1 == a { printf "    - %s  %s\n", ($4 == "-" ? "starting" : $4), $3 }'
   done
 }
 

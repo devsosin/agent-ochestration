@@ -479,7 +479,7 @@ rm "$G/fail"; check "pr: other commands are silent" "" "$(prp 'gh pr view 8')"
 C="$T/ctx"; mkdir -p "$C/tasks/t1" "$C/repo"; git init -q "$C/repo"
 used() { printf '{"type":"assistant","isSidechain":%s,"message":{"usage":{"input_tokens":5,"cache_read_input_tokens":%s,"cache_creation_input_tokens":1000}}}\n' "${2:-false}" "$1" >> "$C/log"; }
 ctx() { # ctx [more input]: the level told, "-" for nothing
-  o="$(jq -nc --arg t "$C/log" --arg c "$C/repo" --argjson m "${1:-{\}}" '{transcript_path: $t, cwd: $c} + $m' \
+  local none='{}'; o="$(jq -nc --arg t "$C/log" --arg c "$C/repo" --argjson m "${1:-$none}" '{transcript_path: $t, cwd: $c} + $m' \
     | AGENT_HUB_TASKS_DIR="$C/tasks" AGENT_HUB_TASK_ID="${ID-t1}" "$H/context-stop" | jq -r .hookSpecificOutput.additionalContext)"
   case "$o" in '') echo - ;; *'Left: nothing'*) printf '%s\n' "$o" | grep -oE '[0-9]+k' ;; *) echo "? $o" ;; esac
 }
