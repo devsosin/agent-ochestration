@@ -1,0 +1,35 @@
+#!/bin/sh
+# Not a hook: proj runs it in the container after a task that context-stop told to stop (launch in lib/tasks.sh), so that no
+# commit of a paused task exists on this machine only.
+#   pause-push <task record> <working dir>
+# Commits what is changed in tracked files (the agent should have) and pushes the current branch under its own name. Never
+# forces, never touches the default branch, and asks ./guard about both commands like any command of the agent. New files that
+# were not added stay as they are and are named. The outcome is one line in <task record>/pushed (proj status).
+# Nothing when the report says "Left: nothing": then the task has ended as it was asked to.
+t="$1"; w="$2"; here="$(dirname "$0")"
+say() { printf '%s\n' "$*" > "$t/pushed"; exit 0; }
+[ -s "$t/context" ] && [ "${AGENT_HUB_ALLOW_MERGE:-}" != 1 ] || exit 0
+! tail -c 1048576 "$t/log.jsonl" 2>/dev/null | jq -Rr 'fromjson? | select(.type == "result") | .result // empty' 2>/dev/null \
+  | sed -nE 's/^[^A-Za-z]*Left:[*]*[[:space:]]*//p' | tail -1 | grep -qi '^nothing' || exit 0
+[ ! -f /etc/profile.d/agent-hub.sh ] || . /etc/profile.d/agent-hub.sh
+g="$(cd "$w" 2>/dev/null && git rev-parse --absolute-git-dir 2>/dev/null)" || say "not pushed: no repository in the working directory"
+cd "$(cd "$w" && git rev-parse --show-toplevel)" || exit 0
+for x in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do [ ! -e "$g/$x" ] || say "not pushed: a merge or rebase is not finished"; done
+b="$(git symbolic-ref -q --short HEAD)" || say "not pushed: no branch is checked out"
+case "$b" in main|master|develop|deploy|"$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')") say "not pushed: $b is not a task branch" ;; esac
+allowed() { why="$(jq -nc --arg c "$1" --arg d "$PWD" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' | "$here/guard" 2>&1 >/dev/null)"; }
+run() { timeout 900 "$@" >> "$t/stderr.log" 2>&1 </dev/null; }
+
+note=""
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  git add -u 2>/dev/null
+  if ! allowed "git commit -m wip"; then git reset -q; note=", uncommitted changes stay here: $why"
+  elif run git commit -q -m "wip: stopped at the context limit"; then note=", with a wip commit of the uncommitted changes"
+  else git reset -q; note=", uncommitted changes stay here: git commit failed (stderr.log)"; fi
+fi
+new="$(git ls-files --others --exclude-standard | wc -l | tr -d ' ')"
+[ "$new" = 0 ] || note="$note, $new new file(s) not in git stay here"
+git remote get-url origin >/dev/null 2>&1 || say "not pushed: no remote$note"
+allowed "git push origin $b" || say "not pushed: $why$note"
+if run git push -q origin "HEAD:refs/heads/$b"; then say "pushed $b ($(git rev-parse --short HEAD))$note"; fi
+say "not pushed: git push failed (stderr.log)$note"

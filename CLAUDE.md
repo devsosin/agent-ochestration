@@ -13,7 +13,7 @@ mac-agent/
 ├── image/                   # Agent image: Dockerfile (targets base, web, rust, rust-web) + files copied into it
 │   ├── managed-settings.json  # default managed settings; bin/proj copies it per project (harness switch AGENT_HUB_HARNESS)
 │   ├── settings/            # permission + hook profiles: common.json + one team file (dev, marketing), merged per project
-│   ├── hooks/               # guard (.env, Codex logins, folder, settings, secrets, merge gate), secrets (denies printing tokens, redacts tool output and log.jsonl), pr-check (dev, tasks given an issue: link in the PR, issue updated before the end), cli-guard (Codex calls → guard), context-stop (tells a task at 150k/200k context to commit, note what is left in the plan and stop), worklog → /usr/local/lib/agent-hub/hooks
+│   ├── hooks/               # guard (.env, Codex logins, folder, settings, secrets, merge gate), secrets (denies printing tokens, redacts tool output and log.jsonl), pr-check (dev, tasks given an issue: link in the PR, issue updated before the end), cli-guard (Codex calls → guard), context-stop (tells a task at 150k/200k context to commit, note what is left in the plan and stop), pause-push (then pushes that task's branch), worklog → /usr/local/lib/agent-hub/hooks
 │   ├── agent-run            # loads the GitHub token, then execs claude (web images: with mcp.json)
 │   ├── ask-codex            # headless Codex CLI (read-only analysis, --write, --image; --task runs proj task --codex)
 │   ├── heavy, shim          # machine-wide queue for builds and tests; shim = cargo and pnpm on PATH

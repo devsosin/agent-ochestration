@@ -225,7 +225,7 @@ launch() { # launch <task dir> [session id to resume]
   sys="$sys Helper on your PATH, for work you can hand off (see --help): ask-codex (read-only analysis; --write for one scoped change; --image <file> for a GPT image). --write runs do not commit: review its diff and commit yourself. Give them a narrow scope and ask for a short structured answer; never use them to review whole diffs."
   sys="$sys$(relay_note "$project")"
   sys="$sys Do not push or open pull requests unless the task asks. End with a short report: what changed, how you verified it, open questions. In the report, give file paths relative to the working directory, never absolute."
-  rm -f "$d/exit" "$d/pid" "$d/context"
+  rm -f "$d/exit" "$d/pid" "$d/context" "$d/pushed"
   prev="$(meta "$d" ACCOUNT)"
   [ -z "$prev" ] || [ "$prev" = "$acct" ] || usage_switch "$d" "$prev" "$acct"
   echo "ACCOUNT=$acct" >> "$d/meta"   # usage is tracked per account
@@ -240,6 +240,7 @@ launch() { # launch <task dir> [session id to resume]
     '"$LOG_FILTER_SH"'
     { agent-run -p --output-format stream-json --verbose --permission-mode bypassPermissions \
       --append-system-prompt "$s" "$@" < "$t/prompt.txt" 2>> "$t/stderr.log"; echo $? > "$t/rc"; } | log_filter >> "$t/log.jsonl"
+    f=/usr/local/lib/agent-hub/hooks/pause-push; [ ! -s "$t/context" ] || [ ! -x "$f" ] || "$f" "$t" "$w"
     mv "$t/rc" "$t/exit" || echo 1 > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" "$sys" ${model:+--model "$model"} ${resume:+--resume "$resume"}
   unset CLAUDE_CODE_OAUTH_TOKEN
   place_started "$id"
@@ -524,6 +525,7 @@ cmd_status() {
   printf 'task     %s\nproject  %s\nstate    %s\nbranch   %s\nworkdir  %s\ncreated  %s\n' \
     "$1" "$(meta "$d" PROJECT)" "$state" "$(meta "$d" BRANCH)" \
     "$(tilde "$(meta "$d" WORKDIR)")$([ -d "$(meta "$d" WORKDIR)" ] || echo ' (gone)')" "$(meta "$d" CREATED)"
+  [ ! -s "$d/pushed" ] || printf 'pushed   %s\n' "$(cat "$d/pushed")"
   if [ "$state" = paused ]; then
     printf 'paused   at %sk tokens of context. left: %s\n         go on in a fresh session: proj task %s --from %s …\n' "$(tail -1 "$d/context" | awk '{print int($2 / 1000)}')" \
       "$(task_left "$d" | grep . || echo 'the report has no "Left:" line, check it')" "$(meta "$d" PROJECT)" "$1"
