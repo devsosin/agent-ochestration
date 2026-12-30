@@ -399,6 +399,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | 항목 | 내용 |
 |---|---|
 | 크기 | 훅 입력에는 창 크기만 있어서 대화 기록(`transcript_path`) 끝의 마지막 응답 `usage`로 계산 (`proj status`와 같음). 한 호출 늦을 수 있음 |
+| 한 번에 늘어나는 양 | 도구 출력 하나를 제한 (`agent-run`): Bash 1만 자(넘으면 파일로 저장하고 2 KB 미리보기), Read 약 2만 자(`CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=5000`). 250개 작업 실측: 2~3만 자 출력 여러 개를 한 단계에 나란히 실행해 최대 114k 토큰이 늘었음. 출력이 여러 개면 여전히 한도를 넘어설 수 있음 |
 | 알리지 않는 때 | subagent, `--merge` 작업, merge·rebase 도중(끝난 뒤 첫 호출에서 알림), `proj shell`, Codex 작업 |
 | 기록 | `tasks/<name>/<id>/context`에 `<단계> <토큰>`. 실행마다 새로 시작 |
 | push | 멈춘 뒤 `pause-push`가 추적 중인 파일의 남은 변경을 `wip:` 커밋으로 묶고 작업 브랜치를 push (guard 검사 그대로, force 없음, 기본 브랜치 제외). git에 넣지 않은 새 파일은 커밋하지 않고 개수만 알림. 결과는 `proj status <id>`의 `pushed` 줄. `Left: nothing`이면 하지 않음 |
