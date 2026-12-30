@@ -1,7 +1,7 @@
 # Projects: register, start, stop, remove; the images they run.
 #
 #? Projects
-#?   proj ls                                     projects, container state, running tasks with their account
+#?   proj ls                                     projects, container state, tasks in progress and in queue, their account and size
 #?   proj new <name> [options]                   register a folder, clone a repo or create one
 #?       --repo <URL|owner/name> | --create [--public] | --workspace
 #?       --alias <별칭>  --image <image>  --mem 6g  --profile dev|marketing
@@ -290,10 +290,11 @@ cmd_image() { # proj image <name> <image>
 }
 
 cmd_ls() {
-  local f name state states dir kind tasks t
+  local f name state states dir kind tasks t waiting
   # One docker call for every container; a task can only run in a running one, so the others are not asked.
   states="$(docker ps -a --format '{{.Names}} {{.State}}' 2>/dev/null)" || states=""
-  # A running task has a line of its own: accounts belong to tasks, not to projects.
+  waiting="$(queue_tasks)"
+  # A running or waiting task has a line of its own: accounts belong to tasks, not to projects.
   # ALIAS goes last: printf pads by bytes, so Korean aliases would misalign later columns.
   printf '%-24s %-5s %-10s %-6s %s\n' PROJECT KIND STATE TASKS ALIAS
   for f in "$HUB"/projects/*.env; do
@@ -305,7 +306,10 @@ cmd_ls() {
     if [ ! -d "$dir" ]; then kind=gone; elif is_repo "$dir"; then kind=repo; else kind=ws; fi
     printf '%-24s %-5s %-10s %-6s %s\n' "$name" "$kind" "${state:-absent}" \
       "$(printf '%s' "$tasks" | grep -c . || true)" "$(project_var "$name" ALIAS)"
-    for t in $tasks; do printf '  - %s  %s\n' "${t##*/}" "$(run_account "$t")"; done
+    for t in $tasks; do
+      printf '  - %-19s  in progress  %s%s\n' "${t##*/}" "$(run_account "$t")" "$([ "$(meta "$t" AGENT)" = codex ] || echo "  $(task_size "$t")")"
+    done
+    printf '%s\n' "$waiting" | awk -v p="$name" '$1 == p { printf "  - %-19s  in queue     %s  %s\n", $2, $3, $4 }'
   done
 }
 

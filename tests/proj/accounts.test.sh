@@ -39,6 +39,6 @@ check "codex: old limits are read again first" c1 "$( (helper_usage_refresh() { 
 check "codex: a named one must be logged in" "is not logged in" "$( (need_helper codex out) 2>&1 | grep -o 'is not logged in')"
 mkdir -p "$HUB/tasks/demo/x1"; printf 'PROJECT=demo\nAGENT=codex\nHELPER=c1\n' > "$HUB/tasks/demo/x1/meta"
 check "helper rm refuses while a task runs on it" "running task x1" "$( (running_tasks() { echo "$HUB/tasks/demo/x1"; }; helper_rm codex c1) 2>&1 | grep -o 'running task x1')"
-check "helper ls: login, limits, running task" "    - x1  demo" "$(running_tasks() { echo "$HUB/tasks/demo/x1"; }; helper_ls | grep -A1 '^  c1 .*(plus)' | tail -1)"
+check "helper ls: login, limits" 1 "$(helper_ls | grep -c '^  c1 .*(plus)')"
 
 finish

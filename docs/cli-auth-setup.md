@@ -26,7 +26,7 @@ Codex의 모든 도구 호출은 Claude 에이전트와 같은 guard 훅을 거�
 
 ```bash
 proj helper login codex main          # URL 열고 ChatGPT 로그인 → 코드 입력 (device code)
-proj helper ls                        # Codex 계정, 로그인, 한도, 실행 중 작업
+proj helper ls                        # Codex 계정, 로그인, 한도
 ```
 
 - 빼기: `proj helper logout codex <이름>`(로그인 삭제, 이름 유지), `proj helper rm codex <이름>`(실행 중 작업이 없을 때 삭제).

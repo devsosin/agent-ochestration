@@ -57,7 +57,7 @@ proj account ls                    # 값은 보여주지 않음
 | `proj reply <task> --account <alias> …` | 이번 실행부터 그 작업. 세션·브랜치는 그대로 |
 | `proj task <name> …` | `proj`가 고른 계정으로 그 작업과 그 `reply` |
 
-- 고르는 기준: [proj.md](proj.md) "계정별 자리와 대기열". 시작할 때 출력과 `proj status`·`proj ls`·`proj usage`에 계정이 나온다.
+- 고르는 기준: [proj.md](proj.md) "계정별 자리와 대기열". 시작할 때 출력과 `proj status`·`proj ls`에 계정이 나온다.
 - 프로젝트당 컨테이너는 하나다. Claude 토큰과 Codex 계정(`CODEX_HOME`)은 컨테이너가 아니라 실행마다 환경변수로 넘긴다. 실행 중 작업은 시작할 때 받은 것을 계속 쓴다.
 - `proj shell <name> [--account <alias>]`도 같은 방식으로 계정을 받는다.
 - 프로젝트에 계정이 있던 때의 컨테이너는 다음 작업이나 `proj up`에서 자동으로 다시 만든다. 그 안에서 작업이 돌고 있으면 끝날 때까지 새 작업을 거부한다(`--queue`면 기다림).

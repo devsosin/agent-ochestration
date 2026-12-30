@@ -288,6 +288,19 @@ queue_run() { # the runner: tries the waiting tasks in order until none is left.
   done
 }
 
+queue_tasks() { # "<project> <id> <account|any> <size>" of every waiting task
+  local id q name d size model
+  for id in $(queue_waiting); do
+    q="$HUB/queue/$id"; name="$(sed -n 2p "$q/args")"
+    size="$(sed -n '/^--size$/{n;p;q;}' "$q/args")"; model="$(sed -n '/^--model$/{n;p;q;}' "$q/args")"
+    if [ "$(sed -n 1p "$q/args")" = reply ]; then
+      d="$(ls -d "$HUB"/tasks/*/"$name" 2>/dev/null | head -1)"; [ -n "$d" ] || continue
+      name="$(basename "$(dirname "$d")")"; [ -n "$size" ] || size="$(task_size "$d")"
+    fi
+    [ -n "$size" ] || size="$(model_size "${model:-$(project_var "$name" MODEL 2>/dev/null || true)}")"
+    echo "$name $id $(cat "$q/account") $size"
+  done
+}
 queue_lines() { # what waits, one line each, and what failed to start in the last day
   local q s
   for q in "$HUB"/queue/q*/; do

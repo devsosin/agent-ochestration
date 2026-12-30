@@ -101,9 +101,6 @@ check "eight at once: one gets the place" 1 "$(for _ in 1 2 3 4 5 6 7 8; do /bin
 rm -rf "$T"/r1
 
 # proj usage lists what runs on each account.
-mkdir -p "$T/r2"; printf 'PROJECT=demo\nACCOUNT=two\nSIZE=large\n' > "$T/r2/meta"
-check "proj usage: running tasks, project, size" "    - r2  demo  large" "$(running_tasks() { echo "$T/r2"; }; cmd_usage | grep -A1 '^  two' | tail -1)"
-rm -r "$T/r2"
 
 # The whole way through bin/proj with a fake docker: a task holds the account, the queued one starts after it.
 mkdir "$HUB/bin" "$HUB/work"; unset -f running_tasks
@@ -133,6 +130,7 @@ check "a second large one is refused, nothing left behind" "75 yes 1" "$rc $(say
 o="$(P task demo --model opus --queue - <<< 'second
 prompt' 2>&1)"; q="$(printf '%s\n' "$o" | sed -n 's/^queued as \(q[0-9-]*\):.*/\1/p')"
 check "--queue: kept, listed by queue and status" "yes yes" "$(says "$(P queue)" "$q  queued  task demo  account any  second") $(says "$(P status)" "$q  queued")"
+check "ls: a waiting task" "in queue any large" "$(P ls | sed -nE 's/^  - [^ ]+ +(in [a-z]+) +/\1 /p' | tr -s ' ' | paste -sd'|' -)"
 check "wait on a queued task: times out with the reason" "yes 3" "$(o="$(P wait "$q" 1)" && rc=0 || rc=$?; echo "$(says "$o" "still waits after 1s") $rc")"
 kill "$(cat "$T/$first/pid")"; echo 0 > "$T/$first/exit"
 i=0; while [ "$(queue_state "$q")" = queued ] && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
@@ -146,6 +144,7 @@ third="$(P task demo --size large --queue three | sed -n '1s/ .*//p')"
 check "--queue with room: starts at once, no entry" "yes 1" "$([ -f "$T/$third/pid" ] && echo yes || echo no) $(ls -d "$HUB"/queue/q* | grep -c .)"
 at one 0.1 0.1; o="$(P reply "$third" --queue more)"; q="$(printf '%s\n' "$o" | sed -n 's/^queued as \(q[0-9-]*\):.*/\1/p')"
 check "a reply waits for the running task; its prompt is untouched" "yes three" "$(says "$o" "$third is still running") $(cat "$T/$third/prompt.txt")"
+check "ls: a waiting reply" "in queue one large" "$(P ls | grep -F -- "- $q " | sed -E 's/^  - [^ ]+ +//' | tr -s ' ')"
 check "queue rm" "$q taken out|nothing waits" "$(P queue rm "$q")|$(P queue)"
 check "queue rm takes only queue ids" "usage" "$(P queue rm ../tasks 2>&1 | grep -o usage || true)"
 o="$(P task demo --repo nope --queue x 2>&1)" && rc=0 || rc=$?

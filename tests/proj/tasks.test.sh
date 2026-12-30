@@ -27,7 +27,7 @@ check "finished tasks are not running" "" "$(running_tasks)"
     printf 'PROJECT_DIR=/nonexistent\nACCOUNT=a\n' > "$(env_file "$p")"
     for i in 1 2 3 4; do
       t="$AGENT_HUB_HOME/tasks/$p/$i"; mkdir -p "$t"; printf 'PROJECT=%s\nACCOUNT=a\n' "$p" > "$t/meta"
-      [ "$i" != 2 ] || echo ACCOUNT=b >> "$t/meta"
+      [ "$i" != 2 ] || printf 'ACCOUNT=b\nSIZE=large\n' >> "$t/meta"
       case "$i" in 1|2) echo $$ ;; 3) echo 99999999 ;; 4) : ;; esac > "$t/pid"   # 3: lost, 4: no pid yet
     done
   done
@@ -44,7 +44,7 @@ check "status: state of every unfinished task" "running running lost lost " "$(a
 check "status: count and prompt's first line" "tasks running 2/$MAX_TASKS (MAX_TASKS)|first line" "$(sed -n 1p "$AGENT_HUB_HOME/status.out")|$(sed -n 's/^1 .* running  *a  *-  *//p' "$AGENT_HUB_HOME/status.out")"
 check "status calls docker once per project with unfinished tasks" "exec exec " "$(tr '\n' ' ' < "$AGENT_HUB_HOME/docker-status.log")"
 check "ls counts running tasks" "running 2" "$(awk '$1 == "many" {print $3, $4}' "$AGENT_HUB_HOME/ls.out")"
-check "ls: each running task with its account" "  - 1  a|  - 2  b|" "$(grep '^  - ' "$AGENT_HUB_HOME/ls.out" | tr '\n' '|')"
+check "ls: each running task with its account and size" "  - 1 in progress a small|  - 2 in progress b large|" "$(sed -n '/^  - /{s/   */ /g;s/^ /  /;p;}' "$AGENT_HUB_HOME/ls.out" | tr '\n' '|')"
 check "status: account of every task" "a b a a " "$(awk '$2 == "many" {print $4}' "$AGENT_HUB_HOME/status.out" | tr '\n' ' ')"
 printf 'ACCOUNT=a\nHELPER=main\nAGENT=codex\n' > "$AGENT_HUB_HOME/tasks/many/4/meta"
 check "a codex task shows its Codex account" codex:main "$(run_account "$AGENT_HUB_HOME/tasks/many/4")"
