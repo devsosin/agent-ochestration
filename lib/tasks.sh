@@ -347,7 +347,7 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
 }
 
 cmd_task() {
-  local name="${1:-}" wt=0 sub="" from="" merge="" model="" account="" size="" queue="" agent=claude id dir d prompt WORKDIR BRANCH BASE
+  local name="${1:-}" wt=0 sub="" from="" merge="" model="" account="" size="" queue="" agent=claude id dir d t prompt WORKDIR BRANCH BASE
   require_project "$name"; shift
   while :; do
     case "${1:-}" in
@@ -395,6 +395,9 @@ cmd_task() {
     [ -d "$dir/$sub" ] || die "no folder $sub in $name ($(tilde "$dir/$sub") is gone); repos: $(ws_repos "$dir")"
     is_repo "$dir/$sub" || die "$sub is not a git repository in $name (proj add $name $sub …); repos: $(ws_repos "$dir")"
     dir="$dir/$sub"
+  fi
+  if [ "$wt" = 0 ]; then
+    t="$(queue_folder "$name" "$sub")"; [ -z "$t" ] || queue_first "$t" "the checkout $(tilde "$dir")"
   fi
   can_launch "$name" "$agent" "$account" "$size"; account="$PLACE_ACCOUNT"
   id="$(new_task_id "$name")"

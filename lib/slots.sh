@@ -168,9 +168,10 @@ $(expected "$a" "$size" "$users")
 EOF
 }
 
-best_account() { # best_account <size> <slot_users output> [accounts to take last]: the one with room that is used least after this task
+best_account() { # best_account <size> <slot_users output> [accounts to take last] [accounts to leave out]: the one with room that is used least after this task
   local a x
   for a in $(accounts_ready); do
+    case " ${4:-} " in *" $a "*) continue ;; esac
     [ -z "$(room "$a" "$1" "$2")" ] || continue
     x=0; case " ${3:-} " in *" $a "*) x=10 ;; esac   # not inside $(…): bash 3.2 cannot parse case there
     printf '%s %s %s\n' "$(expected "$a" "$1" "$2" | awk -v x="$x" \
@@ -188,10 +189,36 @@ free_accounts() { # free_accounts <not this one> <size> <slot_users output>: the
 }
 
 PLACE_ACCOUNT=""   # set by take_place
+queue_before() { # ids of the waiting tasks that were queued before this start: all of them, unless it comes from the queue itself
+  local id
+  # The runner of an older proj (still running after a git pull) does not say which one it starts.
+  [ -n "${AGENT_HUB_QUEUE_ID:-}" ] || [ "$(readlink "$HUB/queue/runner" 2>/dev/null || true)" != "$PPID" ] || return 0
+  for id in $(queue_waiting); do
+    [ -n "${AGENT_HUB_QUEUE_ID:-}" ] && ! [[ "$id" < "$AGENT_HUB_QUEUE_ID" ]] || echo "$id"
+  done
+}
+queue_ahead() { # "<account|any|all> <id>": the ones before this start that wait for room there, by their last refusal ("all": MAX_TASKS)
+  local id out
+  for id in $(queue_before); do
+    out="$HUB/queue/$id/out"
+    if grep -qE '^proj: (MAX_TASKS=|q[0-9-]+ goes first: all )' "$out" 2>/dev/null; then echo "all $id"
+    elif grep -qE '^proj: (no room|q[0-9-]+ goes first: room )' "$out" 2>/dev/null; then echo "$(cat "$HUB/queue/$id/account") $id"; fi
+  done
+}
+queue_first() { # queue_first <id> <what it waits for>: refuses this start, since that one was queued earlier
+  queue_kick   # the runner may be gone: then nobody would ever start it
+  busy "$1 goes first: $2 is what it has been waiting for (proj queue). It starts by itself; add --queue to wait behind it, or take it out: proj queue rm $1"
+}
+
 take_place() { # take_place <account|codex:<name>|""> <size> <project>: takes a place for the task about to start, or says why not
   # (exit 75). Without an account: on the one with the most room. launch asks again for the same start: the place is there.
-  local want="$1" size="$2" a="" users why="" asked=" " last=""
+  local want="$1" size="$2" a="" users why="" asked=" " last="" ahead held first
   if [ -n "$want" ] && [ "$(cat "$HUB/slots/r.$$" 2>/dev/null || true)" = "$want $size $3" ]; then PLACE_ACCOUNT="$want"; return; fi
+  ahead="$(queue_ahead)"
+  first="$(printf '%s\n' "$ahead" | awk '$1 == "all" { print $2; exit }')"; [ -z "$first" ] || queue_first "$first" "all $MAX_TASKS places (MAX_TASKS)"
+  first="$(printf '%s\n' "$ahead" | awk -v a="$want" 'a !~ /^codex:/ && ($1 == "any" || $1 == a) { print $2; exit }')"
+  [ -z "$first" ] || queue_first "$first" "room on ${want:-any account}"
+  held="$(printf '%s\n' "$ahead" | awk '{ print $1 }' | tr '\n' ' ')"
   case "$want" in '') [ -n "$(accounts_ready)" ] || die "no Claude account: proj account add <alias> (in a terminal)" ;;
     codex:*) ;; *) usage_fresh "$want" || usage_probe "$want" ;; esac
   while :; do
@@ -201,7 +228,7 @@ take_place() { # take_place <account|codex:<name>|""> <size> <project>: takes a 
       slot_unlock; busy "MAX_TASKS=$MAX_TASKS tasks already running (proj status); or add --queue"
     fi
     case "$want" in
-      '') a="$(best_account "$size" "$users" "$last")" ;;
+      '') a="$(best_account "$size" "$users" "$last" "$held")" ;;
       codex:*) a="$want" ;;
       *) a="$want"; why="$(room "$a" "$size" "$users")" ;;
     esac
@@ -217,7 +244,7 @@ take_place() { # take_place <account|codex:<name>|""> <size> <project>: takes a 
   [ -z "$a" ] || [ -n "$why" ] || { printf '%s %s %s\n' "$a" "$size" "$3" > "$HUB/slots/r.$$"; PLACE_ACCOUNT="$a"; }
   slot_unlock
   [ -n "$a" ] || busy "no room for a $size task on any account:
-$(for a in $(accounts_ready); do printf '  %s  %s\n' "$a" "$(room "$a" "$size" "$users")"; done)
+$(for a in $(accounts_ready); do why="$(room "$a" "$size" "$users")"; printf '  %s  %s\n' "$a" "${why:-kept for a task that waits longer (proj queue)}"; done)
 Add --queue: it starts by itself once there is room"
   [ -n "$why" ] || return 0
   busy "no room for a $size task on account $a: $why
@@ -238,7 +265,9 @@ queue_try() { # queue_try <id>: runs the command as given, without --queue. 0 st
   local q="$HUB/queue/$1" a rc=0
   set --
   while IFS= read -r a; do set -- "$@" "$a"; done < "$q/args"
-  "$REPO_DIR/bin/proj" "$@" - < "$q/prompt" > "$q/out" 2>&1 || rc=$?
+  # out is replaced at once: other starts read it to see what this one waits for.
+  AGENT_HUB_QUEUE_ID="${q##*/}" "$REPO_DIR/bin/proj" "$@" - < "$q/prompt" > "$q/out.new" 2>&1 || rc=$?
+  mv -f "$q/out.new" "$q/out"
   case "$rc" in
     0) echo "started $(sed -nE 's/^([0-9]{6}-[0-9]{6}-[0-9]{4}) started .*/\1/p' "$q/out" | tail -1)" > "$q/state" ;;
     75) ;;
@@ -271,23 +300,27 @@ queue_kick() { # starts the runner when something waits and none runs. A restart
 }
 
 queue_run() { # the runner: tries the waiting tasks in order until none is left. Costs no tokens except usage_probe (USAGE_STALE)
-  local l="$HUB/queue/runner" p id acct held
+  local l="$HUB/queue/runner" p id
   p="$(readlink "$l" 2>/dev/null || true)"; [ -z "$p" ] || kill -0 "$p" 2>/dev/null || rm -f "$l"
   ln -s "$$" "$l" 2>/dev/null || return 0
   trap '[ "$(readlink "$HUB/queue/runner")" != "$$" ] || rm -f "$HUB/queue/runner"' EXIT
   while [ -n "$(queue_waiting)" ]; do
-    held=" "
     for id in $(queue_waiting); do
-      # In order per account: a later one must not take the room an earlier one waits for.
-      # One that waits for something else (its folder, its running task) holds nobody up.
-      acct="$(cat "$HUB/queue/$id/account")"; case "$held" in *" $acct "*|*" any "*) continue ;; esac
-      queue_try "$id" || ! grep -q '^proj: no room' "$HUB/queue/$id/out" || held="$held$acct "
+      queue_try "$id" || true   # the order is kept by take_place and cmd_task (queue_ahead), for these and for direct starts
       [ "$(queue_state "$id")" = queued ] || echo "$(date '+%F %T') $id $(queue_state "$id")"
     done
     [ -z "$(queue_waiting)" ] || sleep "$QUEUE_POLL"
   done
 }
 
+queue_folder() { # queue_folder <project> <repo folder|"">: the first one before this start that waits for that checkout
+  local id q
+  for id in $(queue_before); do
+    q="$HUB/queue/$id"
+    [ "$(sed -n 1,2p "$q/args" | paste -sd' ' -)" = "task $1" ] && [ "$(sed -n '/^--repo$/{n;p;q;}' "$q/args")" = "$2" ] || continue
+    ! grep -qE '^proj: (task .* is already working in|q[0-9-]+ goes first: the checkout )' "$q/out" 2>/dev/null || { echo "$id"; return; }
+  done
+}
 queue_tasks() { # "<project> <id> <account|any> <size>" of every waiting task
   local id q name d size model
   for id in $(queue_waiting); do
