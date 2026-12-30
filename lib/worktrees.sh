@@ -184,11 +184,12 @@ cmd_close() {
     *)
       # Checkout task: deletes nothing; leaves the checkout alone unless it is clean and still on the task branch.
       if [ -n "$b" ] && [ "$(git -C "$w" rev-parse --abbrev-ref HEAD 2>/dev/null)" = "$b" ]; then
-        if [ -z "$(git -C "$w" status --porcelain)" ]; then
+        in="$(switch_blocked "$w" "$(meta "$d" BASE)")"
+        if [ -z "$in" ]; then
           git -C "$w" switch -q "$(meta "$d" BASE)"
           echo "$(tilde "$w") back on $(meta "$d" BASE) (branch $b kept)"
         else
-          echo "$(tilde "$w") has uncommitted changes; staying on $b"
+          echo "$(tilde "$w") has $in; staying on $b"
         fi
       fi ;;
   esac

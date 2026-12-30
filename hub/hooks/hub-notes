@@ -16,7 +16,7 @@
 # The parts of the hub's guide that only some work needs (hub/guides/relay.md, codex.md) are shown by `pre` once per chat, at
 # the first command that needs them. The Relay server's own guide is kept as <hub home>/hub/.relay-cache/guide.
 # Everything fails open: a broken hook never stops the hub.
-# Outside the project checkout on purpose: an uncommitted file there makes `proj task` refuse, and a committed one goes
+# Outside the project checkout on purpose: an edited, committed file there makes `proj task` refuse, and it goes
 # back in time on every branch switch.
 mode="${1:-}"; hub="${2:-$HOME/.agent-hub}"
 MAX_BYTES=4000

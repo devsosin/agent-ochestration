@@ -19,7 +19,7 @@
 | `proj logs <task> [--all\|-f]` | 에이전트(Claude 또는 Codex)의 메시지와 도구 호출 중 마지막 40개 (`--all` 전부, `-f` 실시간, 작업이 끝나면 멈춤) |
 | `proj diff <task>` | 커밋 안 된 변경, base 이후 작업 브랜치 커밋, diffstat, VS Code로 여는 경로 |
 | `proj transcript <task>` | 대화 기록 `transcript.md`를 만들고 경로를 출력 (진행 중이면 그 시점까지). 다른 명령은 만들지 않음. 아래 "대화 기록" |
-| `proj close <task>` | 체크아웃 작업: 아무것도 지우지 않음. 작업 브랜치에 있고 변경이 없으면 기본 브랜치로 돌아감. worktree 작업: worktree 삭제(브랜치 유지), 커밋 안 된 변경이 있으면 거부 |
+| `proj close <task>` | 체크아웃 작업: 아무것도 지우지 않음. 작업 브랜치에 있고 변경이 없으면(추적하지 않는 파일만 있는 것은 괜찮음) 기본 브랜치로 돌아감. worktree 작업: worktree 삭제(브랜치 유지), 커밋 안 된 변경이 있으면 거부 |
 | `proj clean [name] [--dry-run]` | merge된 worktree를 지금 모두 정리하고 남긴 것은 이유를 출력. 끝난 지 `LOG_DAYS`일 넘은 작업의 로그 압축·세션 삭제, 큰 `heavy.log` 교체도 함. `--dry-run`은 목록만. 평소에는 자동 (아래 "worktree 정리", "로그 정리") |
 | `proj ask <name> codex [--repo <folder>] [--image <file.png> [--ref <path>]…] [--timeout 초] [--account <이름>] <지시…\|->` | 질문마다 일회용 컨테이너에서 `ask-codex`를 한 번 실행하고 답을 출력. 프로젝트 폴더와 `/refs`만 읽기 전용으로 보이고 토큰·Docker 접근은 없음. Codex 계정은 가장 덜 쓴 것 하나만 들어감(작업 아님, `MAX_TASKS`·Claude 한도와 무관). `--image`는 프로젝트 컨테이너에서 GPT 이미지를 만들어 ask 폴더에 저장(컨테이너에서 `/var/agent-hub/tasks/asks/<id>/`). Codex의 도구 호출은 guard 훅을 거침. 기록 `tasks/<name>/asks/<id>/`, `~/.agent-hub/ask.log` |
 | `proj ask codex --dir <folder> [--timeout 초] [--account <이름>] <지시…\|->` | 프로젝트로 등록하지 않은 폴더를 같은 방식으로 탐색. `WORKSPACE_ROOT`나 `ASK_DIRS` 안의 폴더만 되고, 홈 전체·홈의 숨김 폴더·`~/.agent-hub`는 거부. 기록 `tasks/_/asks/<id>/` |
@@ -96,7 +96,7 @@
 | `ws` 워크스페이스 | `proj new <name> --workspace` + `proj add …` | `--repo <folder>`: `<ws>/<folder>` (루트·저장소 CLAUDE.md 모두 읽힘) | 저장소마다 하나씩. `--worktree`면 가능 |
 | | | `--repo` 없이: 워크스페이스 루트 (여러 저장소·루트 문서) | 같은 폴더에서 하나씩 |
 
-프로젝트 하나에 에이전트 하나라서, worktree 없이 폴더를 직접 고치는 작업은 같은 폴더(또는 그 상위·하위 폴더)에서 실행 중인 작업이 있거나 체크아웃에 커밋 안 된 변경이 있으면 거부합니다. 병렬이 꼭 필요하면 `--worktree`. `proj rm --purge`는 워크스페이스의 각 저장소를 검사하고, 저장소 밖 루트 파일(CLAUDE.md, docs 등)이 있으면 거부합니다.
+프로젝트 하나에 에이전트 하나라서, worktree 없이 폴더를 직접 고치는 작업은 같은 폴더(또는 그 상위·하위 폴더)에서 실행 중인 작업이 있거나 체크아웃에 수정했거나 staged인 파일이 있으면 거부합니다. 추적하지 않는 파일만 있으면 시작하고, 그중 새 브랜치가 덮어쓸 파일(`.gitignore`된 것 포함)이 있을 때만 거부합니다. 병렬이 꼭 필요하면 `--worktree`. `proj rm --purge`는 워크스페이스의 각 저장소를 검사하고, 저장소 밖 루트 파일(CLAUDE.md, docs 등)이 있으면 거부합니다.
 
 ## 작업 흐름
 

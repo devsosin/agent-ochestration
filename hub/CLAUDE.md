@@ -60,7 +60,7 @@ Before the first task in a project in this conversation, read its `HUB.md` (belo
    - Commit and continue in a fresh session with `proj task <name> --from <task>` instead of `reply` when the task's context (`proj status`) is above 150k (tasks above 300k were 83% of the cost), it is `paused` (stopped at its context limit), the follow-up is more than a small fix or the next step, or `reply` says the session is gone. Say so in the report.
    - Separate work while another task runs: ask once whether to run it in parallel; yes → `--worktree`. Once both PRs exist, check the second one's diff against the first.
    - Workspace: `--repo <folder>` for one repo; no `--repo` for cross-repo work and root docs.
-   - Uncommitted changes in the checkout: tell the user what they are and wait for their call; do not use `--worktree` to get around them.
+   - Uncommitted changes in the checkout (untracked files alone do not block): tell the user what they are and wait for their call; do not use `--worktree` to get around them.
 3. **Size**: judge it first. One session takes at most 3–4 closely related issues (or 3 PRs).
    - Small (one clear change, fits one session below 150k): delegate it directly, no plan.
    - Large (several modules or PRs, unknown cause, many items to read): look for a plan in the repo. None: first a task that writes only the plan, `docs/plans/<topic>.md`: goal, decisions, steps that each fit one session, and per step the files to read, acceptance check, model and status. Show it to the user only when there is something to decide.

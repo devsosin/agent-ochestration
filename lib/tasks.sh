@@ -205,6 +205,8 @@ launch() { # launch <task dir> [session id to resume]
   if [ -n "$(meta "$d" BRANCH)" ]; then
     sys="$sys on branch $(meta "$d" BRANCH) (from $(meta "$d" BASE)). Commit your changes on this branch with clear messages; do not switch branches."
     sys="$sys$(earlier_note "$d")"
+    [ -z "$(git -C "$workdir" ls-files --others --exclude-standard 2>/dev/null | grep -m1 . || true)" ] || [ -n "$resume" ] \
+      || sys="$sys Untracked files that are here at the start are not yours: do not commit, change or delete them unless the task says so."
     sys="$sys If you split work across parallel subagents that edit files, give each one its own worktree (Agent tool isolation: \"worktree\") and merge their results into this branch."
   else
     sys="$sys on the checked-out branch. Do not commit unless the task asks."
@@ -331,8 +333,19 @@ reuse_worktree() { # reuse_worktree <repo> <earlier task's dir>: prints its work
   echo "proj: new worktree, $(tilde "$w") is not reused: $why" >&2
 }
 
+switch_blocked() { # switch_blocked <checkout> [commit to switch to]: why not; untracked files only block when that commit has them
+  local top f n
+  if ! top="$(git -C "$1" rev-parse --show-toplevel)" || ! n="$(git -C "$1" status --porcelain --untracked-files=no)" || [ -n "$n" ]; then
+    echo "uncommitted changes ($(git -C "$1" rev-parse --abbrev-ref HEAD))"; return; fi
+  [ -n "${2:-}" ] || return 0
+  # Ignored files too: git switch would overwrite those without a word.
+  n="$(git -C "$top" -c core.quotePath=false diff --no-renames --diff-filter=A --name-only HEAD "$2" -- | while IFS= read -r f; do
+    if [ -e "$top/$f" ] || [ -L "$top/$f" ]; then printf '%s ' "$f"; fi
+  done)"
+  [ -z "$n" ] || echo "files outside git that $2 would overwrite: ${n% }"
+}
 task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks, then sets WORKDIR BRANCH BASE (git changes only after all checks)
-  local dir="$1" id="$2" wt="$3" t tw start
+  local dir="$1" id="$2" wt="$3" t tw start why
   WORKDIR="$dir"; BRANCH=""; BASE=""
   if [ "$wt" = 0 ]; then
     # One agent per checkout: refuse when a running task works in this folder, inside it, or above it.
@@ -353,8 +366,8 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
   for t in /.worktrees/ /.claude/worktrees/ /.pnpm-store/; do   # worktrees and pnpm's store stay out of git status
     grep -qxF "$t" "$dir/.git/info/exclude" 2>/dev/null || echo "$t" >> "$dir/.git/info/exclude"
   done
-  [ "$wt" = 1 ] || [ -z "$(git -C "$dir" status --porcelain)" ] \
-    || die "$(tilde "$dir") has uncommitted changes ($(git -C "$dir" rev-parse --abbrev-ref HEAD)); commit or discard them first, or use --worktree"
+  why=""; [ "$wt" = 1 ] || why="$(switch_blocked "$dir")"
+  [ -z "$why" ] || die "$(tilde "$dir") has $why; commit or discard them first, or use --worktree"
   # New work starts from the remote's current default branch; --from continues a local branch as it is.
   if [ -n "${4:-}" ]; then
     BASE="$4"; start="$4"
@@ -363,6 +376,8 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
     git -C "$dir" rev-parse -q --verify "refs/heads/$BASE" >/dev/null || die "no default branch in $(tilde "$dir") (HEAD is detached)"
     start="$(base_start "$dir" "$BASE")"
   fi
+  [ "$wt" = 1 ] || why="$(switch_blocked "$dir" "$start")"
+  [ -z "$why" ] || die "$(tilde "$dir") has $why; move them away first, or use --worktree"
   if [ "$wt" = 1 ]; then
     WORKDIR="$dir/.worktrees/$id"
     git -C "$dir" worktree add -q --no-track -b "$BRANCH" "$WORKDIR" "$start"
@@ -483,7 +498,7 @@ cmd_reply() {
   if [ -n "$b" ]; then t="$(folder_users "$w" "$d" | head -1)"; [ -z "$t" ] || busy "task $t is working in $(tilde "$w"); wait for it"; fi
   if [ -n "$b" ] && [ -d "$w" ] && [ "$(git -C "$w" rev-parse --abbrev-ref HEAD)" != "$b" ]; then
     # Checkout task whose checkout moved on (proj close or a later task): resume on its own branch.
-    [ -z "$(git -C "$w" status --porcelain)" ] || die "$(tilde "$w") has uncommitted changes; commit or discard them first"
+    t="$(switch_blocked "$w" "$b")"; [ -z "$t" ] || die "$(tilde "$w") has $t; commit, move or discard them first"
     git -C "$w" switch -q "$b"
   fi
   # Before anything changes: a refused reply leaves the task as it was.

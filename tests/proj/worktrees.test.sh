@@ -11,10 +11,10 @@ task_workdir "$r" c1 0; td="$HUB/tasks/demo/c1"; mkdir -p "$td"
 printf 'PROJECT=demo\nWORKDIR=%s\nBRANCH=agent/c1\nBASE=main\n' "$r" > "$td/meta"; echo 0 > "$td/exit"
 g commit -q --allow-empty -m "task work"
 check "diff lists the task branch commits" 1 "$(cmd_diff c1 | grep -c 'task work')"
-echo x > "$r/f.txt"
+echo x > "$r/f.txt"; git -C "$r" add f.txt
 check "close keeps a dirty checkout on the branch" "agent/c1" "$(cmd_close c1 >/dev/null; git -C "$r" rev-parse --abbrev-ref HEAD)"
-rm "$r/f.txt"; cmd_close c1 >/dev/null
-check "close switches a clean checkout back to main" "main" "$(git -C "$r" rev-parse --abbrev-ref HEAD)"
+git -C "$r" rm -q --cached f.txt; cmd_close c1 >/dev/null
+check "close switches a checkout with only untracked files back to main" "main x" "$(git -C "$r" rev-parse --abbrev-ref HEAD) $(cat "$r/f.txt")"
 check "close keeps the task branch" yes "$(git -C "$r" rev-parse -q --verify agent/c1 >/dev/null && echo yes || echo no)"
 check "diff still shows the branch after close" 1 "$(cmd_diff c1 | grep -c 'task work')"
 
