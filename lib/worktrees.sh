@@ -72,8 +72,11 @@ clean_repo() { # clean_repo <project> <repo> <unused hours> <1 = only show> <1 =
     if [ "$locked" = locked ]; then keep "locked"; continue; fi
     if in_use "$w" "$busy"; then keep "a task is running"; continue; fi
     if [ $(( $(date +%s) - $(worktree_used "$w" "$project") )) -lt $(( hours * 3600 )) ]; then keep "used in the last ${hours}h"; continue; fi
-    if ! st="$(git -C "$w" status --porcelain 2>/dev/null)" || [ -n "$st" ]; then keep "uncommitted changes"; continue; fi
-    if [ -z "$dry" ] && [ -n "$(inner_worktree "$repo" "$w")" ]; then keep "holds another worktree"; continue; fi
+    if ! st="$(git -C "$w" status --porcelain 2>/dev/null)" || [ -n "$st" ]; then
+      # Never removed. Asked whether it is merged only to list it: nobody else would look at those changes again.
+      if [ -z "$why" ] || [ -z "$st" ]; then keep "uncommitted changes"; continue; fi
+    fi
+    if [ -z "$st" ] && [ -z "$dry" ] && [ -n "$(inner_worktree "$repo" "$w")" ]; then keep "holds another worktree"; continue; fi
     head="$(git -C "$w" rev-parse HEAD)"
     if [ -z "$main" ]; then   # the network only when something may go
       sync_origin "$repo" >/dev/null 2>&1 || true
@@ -81,7 +84,12 @@ clean_repo() { # clean_repo <project> <repo> <unused hours> <1 = only show> <1 =
       heads="$(cd "$repo" && GH_PROMPT_DISABLED=1 gh pr list --state merged --limit 300 --json headRefOid --jq '.[].headRefOid' 2>/dev/null </dev/null || true)"
     fi
     git -C "$repo" merge-base --is-ancestor "$head" "$main" 2>/dev/null \
-      || printf '%s\n' "$heads" | grep -qxF "$head" || { keep "not merged"; continue; }
+      || printf '%s\n' "$heads" | grep -qxF "$head" || { keep "$([ -n "$st" ] && echo "uncommitted changes" || echo "not merged")"; continue; }
+    if [ -n "$st" ]; then
+      keep "merged, but with uncommitted changes"
+      printf '%s\n' "$st" | awk 'NR <= 10 { print "           " $0 } END { if (NR > 10) print "           and " NR - 10 " more" }'
+      continue
+    fi
     if [ -n "$dry" ]; then echo "would remove $(tilde "$w")"; continue; fi
     b="$(git -C "$w" symbolic-ref -q --short HEAD || true)"
     git -C "$repo" worktree remove "$w" 2>/dev/null </dev/null || { keep "git refused"; continue; }

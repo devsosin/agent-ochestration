@@ -39,8 +39,9 @@ wt .worktrees outer outer; git -C "$r" worktree add -q -b inner "$r/.worktrees/o
 check "clean: dry run removes nothing" "4 6" "$(tr '\n' ' ' < "$c/dry" | sed 's/ $//')"
 check "clean: automatic run leaves fresh ones" "" "$(cat "$c/auto")"
 check "clean: merged, squash-merged and subagent worktrees go" "merged squash sub" "$(sed -n 's/^removed  .*worktrees\/\([a-z]*\) .*/\1/p' "$c/out" | sort | tr '\n' ' ' | sed 's/ $//')"
-check "clean: the rest stays, with the reason" "busy:a task is running dirty:uncommitted changes inner:uncommitted changes lock:locked open:not merged outer:holds another worktree" \
+check "clean: the rest stays, with the reason" "busy:a task is running dirty:merged, but with uncommitted changes inner:merged, but with uncommitted changes lock:locked open:not merged outer:holds another worktree" \
   "$(sed -n 's/^kept .*worktrees\/\([a-z]*\): /\1:/p' "$c/out" | sort | tr '\n' ' ' | sed 's/ $//')"
+check "clean: merged ones with changes are listed with them, and stay" "?? x x" "$(sed -n '/dirty: merged/{n;s/^ *//p;}' "$c/out") $(cat "$r/.worktrees/dirty/x")"
 check "clean: branches stay" 2 "$(git -C "$r" branch --list feat/merged agent/squash | wc -l | tr -d ' ')"
 check "clean: a renamed branch is remembered" feat/merged "$(meta "$HUB/tasks/cl/merged" BRANCH)"
 check "close refuses a folder holding another worktree" yes "$(d="$HUB/tasks/cl/outer"; mkdir -p "$d"; printf 'PROJECT=cl\nBRANCH=outer\nWORKDIR=%s\n' "$r/.worktrees/outer" > "$d/meta"; echo 0 > "$d/exit"; o="$( (cmd_close outer) 2>&1 || true)"; case "$o" in (*"another worktree is inside"*) echo yes ;; (*) echo no ;; esac)"
