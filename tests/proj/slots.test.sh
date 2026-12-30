@@ -130,6 +130,7 @@ check "a second large one is refused, nothing left behind" "75 yes 1" "$rc $(say
 o="$(P task demo --model opus --queue - <<< 'second
 prompt' 2>&1)"; q="$(printf '%s\n' "$o" | sed -n 's/^queued as \(q[0-9-]*\):.*/\1/p')"
 check "--queue: kept, listed by queue and status" "yes yes" "$(says "$(P queue)" "$q  queued  task demo  account any  second") $(says "$(P status)" "$q  queued")"
+check "status of a project and of the id: waiting tasks too" "yes yes" "$(says "$(P status demo)" "$q  queued") $(says "$(P status "$q" nope)" "$q  queued")"
 check "ls: a waiting task" "in queue any large" "$(P ls | sed -nE 's/^  - [^ ]+ +(in [a-z]+) +/\1 /p' | tr -s ' ' | paste -sd'|' -)"
 check "wait on a queued task: times out with the reason" "yes 3" "$(o="$(P wait "$q" 1)" && rc=0 || rc=$?; echo "$(says "$o" "still waits after 1s") $rc")"
 kill "$(cat "$T/$first/pid")"; echo 0 > "$T/$first/exit"

@@ -41,7 +41,7 @@ check "finished tasks are not running" "" "$(running_tasks)"
   docker() { return 1; }; cmd_ls > "$AGENT_HUB_HOME/ls-down.out" )
 check "running tasks: live pids only" "many/1 many/2 " "$(sed "s|^$AGENT_HUB_HOME/tasks/||" "$AGENT_HUB_HOME/running.out" | tr '\n' ' ')"
 check "status: state of every unfinished task" "running running lost lost " "$(awk '$2 == "many" {print $3}' "$AGENT_HUB_HOME/status.out" | tr '\n' ' ')"
-check "status: count and prompt's first line" "tasks running 2/$MAX_TASKS (MAX_TASKS)|first line" "$(sed -n 1p "$AGENT_HUB_HOME/status.out")|$(sed -n 's/^1 .* running  *a  *-  *//p' "$AGENT_HUB_HOME/status.out")"
+check "status: count and prompt's first line" "tasks running 2/$MAX_TASKS (MAX_TASKS)|first line" "$(sed -n 1p "$AGENT_HUB_HOME/status.out")|$(sed -n 's/^1 .* running  *a  *-  *small  *-  *-  *//p' "$AGENT_HUB_HOME/status.out")"
 check "status calls docker once per project with unfinished tasks" "exec exec " "$(tr '\n' ' ' < "$AGENT_HUB_HOME/docker-status.log")"
 check "ls counts running tasks" "running 2" "$(awk '$1 == "many" {print $3, $4}' "$AGENT_HUB_HOME/ls.out")"
 check "ls: each running task with its account and size" "  - 1 in progress a small|  - 2 in progress b large|" "$(sed -n '/^  - /{s/   */ /g;s/^ /  /;p;}' "$AGENT_HUB_HOME/ls.out" | tr '\n' '|')"
@@ -52,6 +52,20 @@ check "ls: a stopped container runs nothing" "exited 0" "$(awk '$1 == "off" {pri
 check "ls calls docker once, plus once per running project" "ps exec " "$(tr '\n' ' ' < "$AGENT_HUB_HOME/docker.log")"
 check "ls without docker shows absent" "absent 0" "$(awk '$1 == "many" {print $3, $4}' "$AGENT_HUB_HOME/ls-down.out")"
 rm -rf "$AGENT_HUB_HOME/tasks/many" "$AGENT_HUB_HOME/tasks/off" "$(env_file many)" "$(env_file off)"
+# proj status: the last 10 that ended, by their end; several ids in one call. proj logs: the last 40.
+printf 'PROJECT_NAME=li\n' > "$(env_file li)"
+for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
+  t="$HUB/tasks/li/e$i"; mkdir -p "$t"; printf 'PROJECT=li\nACCOUNT=a\nSIZE=large\n' > "$t/meta"; echo 0 > "$t/exit"; touch -t "2601$i""0000" "$t/exit"; done
+touch -t 202602010000 "$HUB/tasks/li/e01/exit"   # a reply made the oldest one end last
+printf '%s\n' '{"type":"assistant","message":{"model":"claude-opus-9","usage":{"input_tokens":42000}}}' '{"type":"result","is_error":false,"total_cost_usd":1.234}' > "$HUB/tasks/li/e01/log.jsonl"
+o="$(cmd_status li)"
+check "status: the last 10 that ended, and how to see the rest" "e01 e12 e11 e10 e09 e08 e07 e06 e05 e04|(2 older: proj status li --all)" "$(printf '%s\n' "$o" | awk '$2 == "li" {print $1}' | paste -sd' ' -)|$(printf '%s\n' "$o" | tail -1)"
+check "status --all: every task" "12 12 0" "$(cmd_status li --all | grep -c '^e') $(cmd_status --all li | grep -c '^e') $(cmd_status li --all | grep -c older || true)"
+check "status: size, model, cost in the list" "42k large opus-9 \$1.23" "$(printf '%s\n' "$o" | awk '$1 == "e01" {print $5, $6, $7, $8}')"
+check "status with several ids: one line each" "e02 done|e03 done|nope unknown" "$(cmd_status e02 e03 nope | awk 'NR > 1 {print $1, ($2 == "li" ? $3 : $2)}' | paste -sd'|' -)"
+i=0; while [ $i -lt 45 ]; do i=$((i + 1)); printf '{"type":"assistant","message":{"content":[{"type":"text","text":"m%s\\nx"}]}}\n' $i; done > "$HUB/tasks/li/e02/log.jsonl"
+check "logs: the last 40 messages, --all every one" "(5 earlier: proj logs e02 --all) m6 40 45" "$(echo $(cmd_logs e02 | sed -n 1,2p)) $(cmd_logs e02 | grep -c '^m') $(cmd_logs e02 --all | grep -c '^m')"
+rm -rf "$HUB/tasks/li" "$(env_file li)"
 check "wait returns at once for a finished task" 0 "$(wait_task "$d" 5 >/dev/null; echo $?)"
 
 # Removed projects' tasks are hidden from the list.
