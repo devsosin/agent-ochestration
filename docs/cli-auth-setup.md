@@ -1,6 +1,6 @@
 # Codex CLI (헬퍼)
 
-프로젝트 컨테이너에서 headless로 부르는 보조 CLI. 용도: 폴더 구조 조사 보고, 버그·파일 하나에 대한 읽기 전용 검토, GPT 이미지 생성, Claude 작업 중 범위가 좁은 구현 위임, 작은 작업 통째로(`proj task --codex`). 사용 규칙은 [hub/CLAUDE.md](../hub/CLAUDE.md) "Codex helper".
+프로젝트 컨테이너에서 headless로 부르는 보조 CLI. 용도: 폴더 구조 조사 보고, 버그·파일 하나에 대한 읽기 전용 검토, GPT 이미지 생성, Claude 작업 중 범위가 좁은 구현 위임, 작은 작업 통째로(`proj task --codex`). 사용 규칙은 [hub/guides/codex.md](../hub/guides/codex.md).
 
 ## 구성
 

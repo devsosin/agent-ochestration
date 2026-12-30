@@ -10,9 +10,10 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `proj task <name> [--repo <folder>] [--worktree] [--from <task\|branch>] [--model <model>] [--account <alias>] [--merge \| --codex] <지시…\|->` | 체크아웃에 기본 브랜치(`--from`이면 그 작업의 브랜치)에서 새 브랜치 `agent/<id>`를 만들고 `claude -p` 백그라운드 실행. `--worktree`는 `.worktrees/<id>`에서 실행(병렬용). 워크스페이스는 `--repo`로 저장소를 고르고, 없으면 루트에서 실행. 그 폴더(또는 프로젝트 폴더)가 없으면 컨테이너를 띄우기 전에 폴더 이름과 남은 저장소 목록으로 거부. `proj status <task>`는 없어진 작업 폴더에 `(gone)` 표시. `-`는 표준입력에서 지시를 읽음. `--merge`는 사용자가 병합을 요청한 작업(PR 병합, 원격 없는 저장소는 기본 브랜치로 로컬 `git merge` 허용). `--codex`는 Claude 대신 Codex가 작업(아래 "Codex 작업"). `--model`은 이 작업과 그 `reply`에만 쓰는 Claude 모델(`opus`·`sonnet`·`haiku` alias 또는 전체 이름, `meta`의 `MODEL`), 없으면 `proj model` 값. `--codex`와 같이 못 씀. 이름은 검증하지 않음. `--account`는 이 작업과 그 `reply`에만 쓰는 Claude 계정(`meta`의 `TASK_ACCOUNT`), 없으면 프로젝트 계정. `--codex`와 같이 못 씀 ([accounts.md](accounts.md) "작업별 계정") |
-| `proj reply <task> [--account <alias>] <지시…\|->` | 같은 세션을 이어서 실행 (`--resume`). `--account`는 이번부터 그 작업의 계정을 바꿈(한도에 걸린 작업을 다른 계정으로 이어 가기). 체크아웃이 다른 브랜치로 옮겨 갔으면 변경이 없을 때 작업 브랜치로 다시 전환. 세션 파일이나 작업 폴더가 없으면 실행하지 않고 `--from`을 안내 |
-| `proj wait <task> [초]` | 작업이 끝날 때까지 기다렸다가 `status` 출력 (기본 1800초, 넘으면 종료 코드 3). 메인 에이전트는 이것으로 기다림 |
+| `proj task <name> [--repo <folder>] [--worktree] [--from <task\|branch>] [--model <model>] [--account <alias>] [--size small\|large] [--queue] [--merge \| --codex] <지시…\|->` | 체크아웃에 기본 브랜치(`--from`이면 그 작업의 브랜치)에서 새 브랜치 `agent/<id>`를 만들고 `claude -p` 백그라운드 실행. `--worktree`는 `.worktrees/<id>`에서 실행(병렬용). 워크스페이스는 `--repo`로 저장소를 고르고, 없으면 루트에서 실행. 그 폴더(또는 프로젝트 폴더)가 없으면 컨테이너를 띄우기 전에 폴더 이름과 남은 저장소 목록으로 거부. `proj status <task>`는 없어진 작업 폴더에 `(gone)` 표시. `-`는 표준입력에서 지시를 읽음. `--merge`는 사용자가 병합을 요청한 작업(PR 병합, 원격 없는 저장소는 기본 브랜치로 로컬 `git merge` 허용). `--codex`는 Claude 대신 Codex가 작업(아래 "Codex 작업"). `--model`은 이 작업과 그 `reply`에만 쓰는 Claude 모델(`opus`·`sonnet`·`haiku` alias 또는 전체 이름, `meta`의 `MODEL`), 없으면 `proj model` 값. `--codex`와 같이 못 씀. 이름은 검증하지 않음. `--account`는 이 작업과 그 `reply`에만 쓰는 Claude 계정(`meta`의 `TASK_ACCOUNT`), 없으면 프로젝트 계정. `--codex`와 같이 못 씀 ([accounts.md](accounts.md) "작업별 계정") |
+| `proj reply <task> [--account <alias>] [--size small\|large] [--queue] <지시…\|->` | 같은 세션을 이어서 실행 (`--resume`). `--account`는 이번부터 그 작업의 계정을 바꿈(한도에 걸린 작업을 다른 계정으로 이어 가기). 체크아웃이 다른 브랜치로 옮겨 갔으면 변경이 없을 때 작업 브랜치로 다시 전환. 세션 파일이나 작업 폴더가 없으면 실행하지 않고 `--from`을 안내 |
+| `proj queue [rm <id>]` | 자리를 기다리는 작업 목록 / 하나 빼기 (아래 "계정별 자리와 대기열") |
+| `proj wait <task\|대기 id> [초]` | 작업이 끝날 때까지 기다렸다가 `status` 출력 (기본 1800초, 넘으면 종료 코드 3). 메인 에이전트는 이것으로 기다림 |
 | `proj status [task\|name]` | 첫 줄에 전체 실행 중 작업 수와 한도(`tasks running 1/4 (MAX_TASKS)`), 이어서 작업 목록(작업마다 마지막 실행의 계정과 context 크기, 삭제된 프로젝트 제외) 또는 한 작업의 상태·계정(`account`, 마지막 실행)·모델(`model`, 마지막 실행에서 Claude가 보고한 실제 모델)·context·비용·결과 보고. context는 메인 에이전트의 마지막 답변 때 입력 토큰(`input` + `cache_read` + `cache_creation`, `184k`처럼 표시). `reply`로 이어 갈지 `--from`으로 새로 시작할지 정하는 데 씀. Codex 작업은 `-` |
 | `proj logs <task> [-f]` | 에이전트(Claude 또는 Codex)의 메시지와 도구 호출 요약 (`-f` 실시간, 작업이 끝나면 멈춤) |
 | `proj diff <task>` | 커밋 안 된 변경, base 이후 작업 브랜치 커밋, diffstat, VS Code로 여는 경로 |
@@ -160,6 +161,8 @@
 | 지시 후 (PostToolUse) | 이번 메시지에서 `HUB.md`를 안 고쳤으면 빠진 지침이 없는지 한 번 확인시킴. `relay:` 줄이 있으면 `HUB.md`를 고쳤어도 Relay에 제안할 것이 없는지 확인시킴. 파일이 4 KB를 넘으면 압축시킴 |
 | 답을 마칠 때 (Stop) | 사용자 메시지에 오래 쓸 기준 같은 말(`앞으로`, `항상`, `기준`, `금지` 등)이 있었는데 지시도 제안도 없이 끝나면, Relay에 제안할 것인지 한 번 확인시킴. `relay:` 줄이 있는 프로젝트가 하나도 없으면 아무것도 안 함 |
 | 새 채팅·재개·컨텍스트 압축 (SessionStart) | 본 기록을 지워 다시 보여 줌 |
+
+지침 중 필요할 때만 쓰는 부분은 `hub/guides/`에 있고, 채팅마다 처음 쓸 때 같은 hook이 보여 준다: `relay.md`는 `relay:` 줄이 있는 프로젝트의 첫 명령, `codex.md`는 첫 `proj ask … codex`·`--codex`. Relay 서버의 사용법(`/api/v1/guide`)은 `.relay-cache/guide`에 사본을 두고 한 시간에 한 번 확인해, 바뀌었을 때만 알린다.
 
 막는 것은 "안 보고 지시하기"뿐이다. 기록은 알림이라 허브가 판단한다. 허브 설정은 시작할 때 읽으므로 바꾸면 `proj hub install`로 재시작한다. `proj rm --purge`는 그 프로젝트의 `HUB.md`도 지운다.
 
@@ -386,8 +389,38 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 |---|---|
 | `running` | 컨테이너 안에서 실행 중 |
 | `done` | 정상 종료 |
+| `paused` | context 한도 안내(150k, 200k)를 받고 남은 일을 계획에 적은 뒤 멈춤. `proj status <id>`가 남은 일과 이어 갈 `--from` 명령을 보여 줌 (아래 "context 한도") |
 | `failed` | 오류 종료. `proj status <id>`의 결과와 stderr 확인 (`Not logged in`이면 토큰 문제) |
 | `lost` | 종료 기록 없이 끝남 (컨테이너 재시작 등). `proj reply`로 이어서 실행 |
+
+## context 한도
+
+긴 세션은 호출마다 전체 context를 다시 보내서 비용이 가장 크다. 훅 `context-stop`(PostToolUse, 공통 프로필)이 150k와 200k에 한 번씩, 하던 부분만 끝내 커밋하고 남은 일을 `docs/plans/<topic>.md`에 적은 뒤 멈추라고 알린다.
+
+| 항목 | 내용 |
+|---|---|
+| 크기 | 훅 입력에는 창 크기만 있어서 대화 기록(`transcript_path`) 끝의 마지막 응답 `usage`로 계산 (`proj status`와 같음). 한 호출 늦을 수 있음 |
+| 알리지 않는 때 | subagent, `--merge` 작업, merge·rebase 도중(끝난 뒤 첫 호출에서 알림), `proj shell`, Codex 작업 |
+| 기록 | `tasks/<name>/<id>/context`에 `<단계> <토큰>`. 실행마다 새로 시작 |
+| 보고 | 마지막 줄 `Left: <계획>, <다음 단계>` 또는 `Left: nothing`. 남은 일이 있거나 줄이 없으면 `paused` |
+
+## 계정별 자리와 대기열
+
+허브 채팅끼리는 서로 모르므로 `proj`가 모든 프로젝트와 채팅을 합쳐 센다 (`lib/slots.sh`).
+
+| 항목 | 내용 |
+|---|---|
+| 크기 | `--size small\|large`. 기본은 `opus`면 `large`, 아니면 `small`. `reply`는 작업의 크기를 유지 |
+| 큰 작업 | 계정마다 동시에 `LARGE_SLOTS`개 |
+| 한도 | 현재 사용률 + 실행 중 작업이 더 쓸 양 + 새 작업의 예상량이 `USAGE_PLAN_MAX`를 넘으면 거부 (5시간, 7일 각각) |
+| 예상량 | 같은 크기의 끝난 작업 최근 30개의 중앙값. 그 계정에서 혼자 돈 작업만 세고, 5개가 안 되면 모든 계정에서, 그래도 모자라면 0. `~/.agent-hub/usage/history.tsv`에 작업마다 한 번 기록 |
+| 예외 | 실행 중 작업이 없고 사용률이 20% 미만인 계정은 예상량과 상관없이 시작 (기다려도 자리가 더 나지 않음) |
+| 동시 시작 | 잠금 하나 아래에서 확인하고 자리를 잡으므로 두 채팅이 같은 자리를 얻지 못함 |
+| 거부 | 자리를 쓰는 작업, 계정 사용률, 비어 있는 계정을 보여 줌 (종료 코드 75). 계정은 `proj`가 바꾸지 않고 허브가 `--account`로 고름 |
+| `--queue` | 자리가 없으면 `~/.agent-hub/queue/<id>/`에 두고 자리가 나면 스스로 시작. 계정마다 넣은 순서대로. 작업 폴더가 사용 중이거나 `reply`할 작업이 실행 중일 때도 기다림. 그 밖의 오류는 `failed`로 남고 `proj status`가 하루 동안 보여 줌 |
+| 실행 | 호스트의 백그라운드 프로세스 하나(`queue/run.log`). 재부팅 등으로 끊기면 `proj wait <대기 id>`나 `proj idle`(30분마다)이 다시 띄움 |
+
+`proj usage`는 계정마다 실행 중인 작업의 프로젝트와 크기를 함께 보여 준다.
 
 ## 설정과 파일
 
@@ -399,6 +432,9 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | `MAX_TASKS` | `2` (전체 동시 실행. 넘으면 거부. `proj`가 실행마다 config를 읽으므로 재시작 없이 바로 반영, `proj status` 첫 줄에 표시) | 〃 |
 | `HEAVY_SLOTS` | `2` (동시에 돌 빌드·테스트 수. "빌드·테스트 순서") | 〃 |
 | `USAGE_MAX` | `0.95` (계정의 5시간·7일 한도 중 하나라도 넘으면 새 작업 거부) | 〃 |
+| `USAGE_PLAN_MAX` | `0.90` (Claude 계정의 현재 사용률 + 작업들이 더 쓸 예상량이 넘으면 새 작업 거부) | 〃 |
+| `LARGE_SLOTS` | `1` (계정마다 동시에 돌 큰 작업 수. 계정별로는 `"1 sosin=2"`) | 〃 |
+| `QUEUE_POLL` | `60` (대기 중인 작업을 다시 시도하는 간격, 초) | 〃 |
 | `IDLE_HOURS` | `3` (`proj idle` 기본값) | 〃 |
 | `ASK_DIRS` | 없음 (`proj ask codex --dir`가 `WORKSPACE_ROOT` 말고도 읽을 수 있는 폴더. 여러 개는 `:`로 구분) | 〃 |
 | `CLEAN_HOURS` | `24` (이 시간 동안 쓰지 않은 merge된 worktree를 `proj idle`이 정리. `0`이면 자동 정리 끔) | 〃 |

@@ -8,10 +8,12 @@
 #?       --from <task|branch>     new session on top of that branch
 #?       --model <model>          opus|sonnet|haiku or a full name, for this task and its replies
 #?       --account <alias>        Claude account of this task and its replies, instead of the project's
+#?       --size small|large       how much of the account's limits it needs (default: large for opus, else small)
+#?       --queue                  no room now: wait and start by itself (proj queue)
 #?       --merge                  the user asked to merge: lifts the merge guard
 #?       --codex                  Codex does the task, on the project's Codex account (not with --merge, --model, --account)
-#?   proj reply <task> [--account <alias>] <prompt...|->   continue the task's session (from now on with that account)
-#?   proj wait <task> [secs]                     wait until it ends (default 1800 s), then show its status
+#?   proj reply <task> [--account <alias>] [--size small|large] [--queue] <prompt...|->   continue the task's session (from now on with that account)
+#?   proj wait <task|queue id> [secs]                     wait until it ends (default 1800 s), then show its status
 #?   proj status [task|name]                     running count and task list with accounts and context size, or one task's
 #?                                               state, model, context, cost, result
 #?   proj logs <task> [-f]                       messages and tool calls
@@ -35,11 +37,21 @@ task_log() { # task_log <task dir>: its log.jsonl, also when archived; fails whe
   if archived "$1"; then gzip -dc "$1/log.jsonl.gz" 2>/dev/null; else [ -s "$1/log.jsonl" ] && cat "$1/log.jsonl"; fi
 }
 
-task_state() { # done | failed | running | lost
+task_left() { # task_left <task dir>: what the report's "Left:" line says after a context notice (image/hooks/context-stop)
+  task_result "$1" | sed -nE 's/^[^A-Za-z]*Left:[*]*[[:space:]]*//p' | tail -1
+}
+
+task_paused() { # told to stop at its context limit in the last run, and work is left (or the report does not say)
+  [ -s "$1/context" ] || return 1
+  case "$(task_left "$1")" in [Nn]othing*) return 1 ;; esac
+}
+
+task_state() { # done | paused | failed | running | lost
   local d="$1" project noted
   if [ -f "$d/exit" ]; then
     if archived "$d"; then noted="$(meta "$d" STATE)"; [ -z "$noted" ] || { echo "$noted"; return; }; fi   # by archive_task
-    [ "$(cat "$d/exit")" = 0 ] && [ "$(result_field "$d" is_error)" != true ] && echo done || echo failed
+    [ "$(cat "$d/exit")" = 0 ] && [ "$(result_field "$d" is_error)" != true ] || { echo failed; return; }
+    if task_paused "$d"; then echo paused; else echo done; fi
     return
   fi
   project="$(meta "$d" PROJECT)"
@@ -132,15 +144,18 @@ run_account() { # run_account <task dir>: the account of its last run, "codex:<n
   if [ "$agent" = codex ]; then echo "codex:${helper:--}"; else echo "${acc:--}"; fi
 }
 
-can_launch() { # can_launch <project> [claude|codex] [account]: checks that must pass before a task leaves any trace (branch, worktree, record)
-  [ "$(running_tasks | wc -l | tr -d ' ')" -lt "$MAX_TASKS" ] || die "MAX_TASKS=$MAX_TASKS tasks already running (proj status)"
+can_launch() { # can_launch <project> [claude|codex] [account] [size]: checks that must pass before a task leaves any trace (branch, worktree, record)
+  # Then its place on the account is taken (lib/slots.sh), until the task runs or this proj ends.
   if [ "${2:-claude}" = codex ]; then
     helper_need "$1" codex
     helper_usage_ok codex "$(helper_link "$(project_var "$1" ACCOUNT)" codex)"
+    take_place "codex:$(helper_link "$(project_var "$1" ACCOUNT)" codex)" small "$1"
   else
     local a="${3:-$(project_var "$1" ACCOUNT)}"
     [ -s "$(account_dir "$a")/claude.token" ] || die "account '$a' has no Claude token (proj account ls)"
-    usage_ok "$a"
+    usage_ok "$a" "${4:-small}"
+    usage_history 20 </dev/null || true
+    take_place "$a" "${4:-small}" "$1"
     # Another account than the container's: its image must take a token per task. ensure_up may apply a waiting switch.
     if [ "$a" != "$(container_account "$1")" ] || [ -n "$(project_var "$1" CONTAINER_ACCOUNT)" ]; then
       ensure_up "$1"
@@ -180,7 +195,7 @@ launch() { # launch <task dir> [session id to resume]
   id="$(basename "$d")"; project="$(meta "$d" PROJECT)"; workdir="$(meta "$d" WORKDIR)"
   if [ "$(meta "$d" AGENT)" = codex ]; then launch_codex "$d" "$resume"; return; fi
   acct="$(task_account "$d")"
-  can_launch "$project" claude "$acct"
+  can_launch "$project" claude "$acct" "$(task_size "$d")"
   refresh_harness "$project" "$d"; refresh_refs "$project"
   model="$(meta "$d" MODEL)"; [ -n "$model" ] || model="$(project_var "$project" MODEL || true)"
   sys="You run inside an agent-hub project container. Task $id, working directory $workdir"
@@ -205,7 +220,7 @@ launch() { # launch <task dir> [session id to resume]
   sys="$sys Helper on your PATH, for work you can hand off (see --help): ask-codex (read-only analysis; --write for one scoped change; --image <file> for a GPT image). --write runs do not commit: review its diff and commit yourself. Give them a narrow scope and ask for a short structured answer; never use them to review whole diffs."
   sys="$sys$(relay_note "$project")"
   sys="$sys Do not push or open pull requests unless the task asks. End with a short report: what changed, how you verified it, open questions. In the report, give file paths relative to the working directory, never absolute."
-  rm -f "$d/exit" "$d/pid"
+  rm -f "$d/exit" "$d/pid" "$d/context"
   prev="$(meta "$d" ACCOUNT)"
   [ -z "$prev" ] || [ "$prev" = "$acct" ] || usage_switch "$d" "$prev" "$acct"
   echo "ACCOUNT=$acct" >> "$d/meta"   # usage is tracked per account
@@ -226,6 +241,7 @@ launch() { # launch <task dir> [session id to resume]
       --append-system-prompt "$s" "$@" < "$t/prompt.txt" 2>> "$t/stderr.log"; echo $? > "$t/rc"; } | log_filter >> "$t/log.jsonl"
     mv "$t/rc" "$t/exit" || echo 1 > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" "$sys" ${model:+--model "$model"} ${resume:+--resume "$resume"}
   [ -z "$own" ] || unset CLAUDE_CODE_OAUTH_TOKEN
+  place_started "$id"
   echo "$id started ($project, account $acct). proj status $id · proj logs $id -f"
 }
 
@@ -262,6 +278,7 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
     '"$LOG_FILTER_SH"'
     { ask-codex --task --last "$t/result.md" "$@" - < "$t/codex-prompt.txt" 2>> "$t/stderr.log"; echo $? > "$t/rc"; } | log_filter >> "$t/log.jsonl"
     mv "$t/rc" "$t/exit" || echo 1 > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" ${resume:+--resume "$resume"}
+  place_started "$id"
   echo "$id started ($project, codex). proj status $id · proj logs $id -f"
 }
 
@@ -297,8 +314,8 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
     for t in $(running_tasks); do
       tw="$(meta "$t" WORKDIR)"
       case "$tw" in */.worktrees/*) continue ;; esac   # --worktree tasks have their own folder
-      case "$dir/" in "$tw/"*) die "task $(basename "$t") is already working in $(tilde "$tw"); wait for it, or use --worktree for parallel work" ;; esac
-      case "$tw/" in "$dir/"*) die "task $(basename "$t") is already working in $(tilde "$tw"); wait for it, or use --worktree for parallel work" ;; esac
+      case "$dir/" in "$tw/"*) busy "task $(basename "$t") is already working in $(tilde "$tw"); wait for it, or use --worktree for parallel work" ;; esac
+      case "$tw/" in "$dir/"*) busy "task $(basename "$t") is already working in $(tilde "$tw"); wait for it, or use --worktree for parallel work" ;; esac
     done
   fi
   is_repo "$dir" && git -C "$dir" rev-parse -q --verify HEAD >/dev/null 2>&1 || {
@@ -332,7 +349,7 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
 }
 
 cmd_task() {
-  local name="${1:-}" wt=0 sub="" from="" merge="" model="" account="" agent=claude id dir d prompt WORKDIR BRANCH BASE
+  local name="${1:-}" wt=0 sub="" from="" merge="" model="" account="" size="" queue="" agent=claude id dir d prompt WORKDIR BRANCH BASE
   require_project "$name"; shift
   while :; do
     case "${1:-}" in
@@ -346,16 +363,32 @@ cmd_task() {
       --account)   # this task and its replies only, so tasks of one project can run on different accounts
         valid_name "${2:-}" || die "--account takes a Claude account (proj account ls)"
         account="$2"; shift 2 ;;
+      --size) valid_size "${2:-}"; size="$2"; shift 2 ;;
+      --queue) queue=1; shift ;;
       --merge) merge=1; shift ;;   # the user asked to merge: lifts the guard hook's merge gate for this task
       --*) die "unknown option: $1" ;;   # not silently part of the prompt
       *) break ;;
     esac
   done
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
-  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--account <alias>] [--merge | --codex] <prompt...|->"
+  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--account <alias>] [--size small|large] [--queue] [--merge | --codex] <prompt...|->"
   [ "$agent" = claude ] || [ -z "$merge" ] || die "--merge tasks run Claude only"
   [ "$agent" = claude ] || [ -z "$model" ] || die "--model picks a Claude model; it does not go with --codex"
   [ "$agent" = claude ] || [ -z "$account" ] || die "--account picks a Claude account; it does not go with --codex (proj helper use)"
+  [ "$agent" = claude ] || [ -z "$size$queue" ] || die "--size and --queue are for Claude accounts; they do not go with --codex"
+  if [ -n "$queue" ]; then
+    set -- "$name"
+    [ -z "$sub" ] || set -- "$@" --repo "$sub"
+    [ "$wt" = 0 ] || set -- "$@" --worktree
+    [ -z "$from" ] || set -- "$@" --from "$from"
+    [ -z "$model" ] || set -- "$@" --model "$model"
+    [ -z "$size" ] || set -- "$@" --size "$size"
+    [ -z "$merge" ] || set -- "$@" --merge
+    # The account of now: a later proj account use does not move a task that waits.
+    account="${account:-$(project_var "$name" ACCOUNT)}"
+    queue_add "$account" "$prompt" task "$@" --account "$account"; return
+  fi
+  [ -n "$size" ] || size="$(model_size "${model:-$(project_var "$name" MODEL || true)}")"
   if [ -n "$from" ] && [ -d "$(task_dir "$from" 2>/dev/null || true)" ]; then
     from="$(meta "$(task_dir "$from")" BRANCH)"
     [ -n "$from" ] || die "task has no branch to continue from"
@@ -367,7 +400,7 @@ cmd_task() {
     is_repo "$dir/$sub" || die "$sub is not a git repository in $name (proj add $name $sub …); repos: $(ws_repos "$dir")"
     dir="$dir/$sub"
   fi
-  can_launch "$name" "$agent" "$account"
+  can_launch "$name" "$agent" "$account" "$size"
   id="$(new_task_id "$name")"
   d="$HUB/tasks/$name/$id"
   trap "rmdir $(printf %q "$d") 2>/dev/null || true" EXIT   # a failed check drops the empty reservation
@@ -380,23 +413,32 @@ cmd_task() {
   [ -z "$merge" ] || echo "MERGE=1" >> "$d/meta"
   [ -z "$model" ] || echo "MODEL=$model" >> "$d/meta"
   [ -z "$account" ] || echo "TASK_ACCOUNT=$account" >> "$d/meta"
-  [ "$agent" = claude ] || echo "AGENT=$agent" >> "$d/meta"
+  if [ "$agent" = claude ]; then echo "SIZE=$size"; else echo "AGENT=$agent"; fi >> "$d/meta"
   trap - EXIT
   launch "$d"
 }
 
 cmd_reply() {
-  local id="${1:-}" d sid prompt w b t account=""
-  [ -n "$id" ] || die "usage: proj reply <task> [--account <alias>] <prompt...|->"
+  local id="${1:-}" d sid prompt w b t account="" size="" queue=""
+  [ -n "$id" ] || die "usage: proj reply <task> [--account <alias>] [--size small|large] [--queue] <prompt...|->"
   d="$(task_dir "$id")"; shift
-  [ "$(task_state "$d")" != running ] || die "$id is still running"
-  if [ "${1:-}" = --account ]; then
-    valid_name "${2:-}" || die "--account takes a Claude account (proj account ls)"
-    [ "$(meta "$d" AGENT)" != codex ] || die "$id is a Codex task; --account picks a Claude account"
-    account="$2"; shift 2
-  fi
+  while :; do
+    case "${1:-}" in
+      --account) valid_name "${2:-}" || die "--account takes a Claude account (proj account ls)"; account="$2"; shift 2 ;;
+      --size) valid_size "${2:-}"; size="$2"; shift 2 ;;
+      --queue) queue=1; shift ;;
+      *) break ;;
+    esac
+  done
+  [ -z "$account$size$queue" ] || [ "$(meta "$d" AGENT)" != codex ] || die "$id is a Codex task; --account, --size and --queue are for Claude accounts"
+  [ -n "$queue" ] || [ "$(task_state "$d")" != running ] || busy "$id is still running"
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
   [ -n "$prompt" ] || die "empty prompt"
+  if [ -n "$queue" ]; then
+    set -- "$id"; [ -z "$size" ] || set -- "$@" --size "$size"
+    account="${account:-$(task_account "$d")}"
+    queue_add "$account" "$prompt" reply "$@" --account "$account"; return
+  fi
   sid="$(session_id "$d")"
   [ -n "$sid" ] || die "$id has no session to resume (see $d/stderr.log)"
   w="$(meta "$d" WORKDIR)"; b="$(meta "$d" BRANCH)"
@@ -410,15 +452,18 @@ cmd_reply() {
   if [ -n "$b" ] && [ -d "$w" ] && [ "$(git -C "$w" rev-parse --abbrev-ref HEAD)" != "$b" ]; then
     # Checkout task whose checkout moved on (proj close or a later task): resume on its own branch.
     for t in $(running_tasks); do
-      [ "$(meta "$t" WORKDIR)" != "$w" ] || die "task $(basename "$t") is working in $(tilde "$w"); wait for it"
+      [ "$(meta "$t" WORKDIR)" != "$w" ] || busy "task $(basename "$t") is working in $(tilde "$w"); wait for it"
     done
     [ -z "$(git -C "$w" status --porcelain)" ] || die "$(tilde "$w") has uncommitted changes; commit or discard them first"
     git -C "$w" switch -q "$b"
   fi
   if [ -n "$account" ]; then
-    can_launch "$(meta "$d" PROJECT)" claude "$account"   # a refused switch leaves the task on its account
+    can_launch "$(meta "$d" PROJECT)" claude "$account" "${size:-$(task_size "$d")}"   # a refused switch leaves the task on its account
     echo "TASK_ACCOUNT=$account" >> "$d/meta"
   fi
+  # Before the prompt files change: a refused reply leaves the task as it was.
+  [ -n "$account" ] || [ "$(meta "$d" AGENT)" = codex ] || can_launch "$(meta "$d" PROJECT)" claude "$(task_account "$d")" "${size:-$(task_size "$d")}"
+  [ -z "$size" ] || echo "SIZE=$size" >> "$d/meta"
   ! archived "$d" || gzip -d "$d/log.jsonl.gz" </dev/null || die "cannot unpack $(tilde "$d/log.jsonl.gz")"   # the run appends to it (a Codex task)
   printf '%s\n' "$prompt" > "$d/prompt.txt"
   printf '## %s\n%s\n\n' "$(date '+%F %T')" "$prompt" >> "$d/prompts.log"
@@ -426,20 +471,25 @@ cmd_reply() {
 }
 
 cmd_status() {
-  local d
+  local d state
+  case "${1:-}" in q[0-9]*) if [ -d "$HUB/queue/$1" ]; then printf 'queued   %s\nstate    %s\n' "$1" "$(queue_state "$1")"; cat "$HUB/queue/$1/out"; return; fi ;; esac
   if [ -n "${1:-}" ] && [ -f "$(env_file "$1")" ]; then status_list "$1"; return; fi
   if [ -z "${1:-}" ]; then status_list "*"; return; fi
-  d="$(task_dir "$1")"
+  d="$(task_dir "$1")"; state="$(task_state "$d")"
   printf 'task     %s\nproject  %s\nstate    %s\nbranch   %s\nworkdir  %s\ncreated  %s\n' \
-    "$1" "$(meta "$d" PROJECT)" "$(task_state "$d")" "$(meta "$d" BRANCH)" \
+    "$1" "$(meta "$d" PROJECT)" "$state" "$(meta "$d" BRANCH)" \
     "$(tilde "$(meta "$d" WORKDIR)")$([ -d "$(meta "$d" WORKDIR)" ] || echo ' (gone)')" "$(meta "$d" CREATED)"
+  if [ "$state" = paused ]; then
+    printf 'paused   at %sk tokens of context. left: %s\n         go on in a fresh session: proj task %s --from %s …\n' "$(tail -1 "$d/context" | awk '{print int($2 / 1000)}')" \
+      "$(task_left "$d" | grep . || echo 'the report has no "Left:" line, check it')" "$(meta "$d" PROJECT)" "$1"
+  fi
   [ ! -f "$d/transcript.md" ] || [ "$d/exit" -nt "$d/transcript.md" ] || printf 'transcript %s\n' "$(tilde "$d/transcript.md")"
   if [ "$(meta "$d" AGENT)" = codex ]; then
     printf 'agent    codex (account %s), %s tokens in / %s out\n\n' "$(meta "$d" HELPER)" \
       "$(task_log "$d" | jq -s '[.[] | select(.type == "turn.completed") | .usage.input_tokens // 0] | add // 0' 2>/dev/null)" \
       "$(task_log "$d" | jq -s '[.[] | select(.type == "turn.completed") | .usage.output_tokens // 0] | add // 0' 2>/dev/null)"
   else
-    printf 'account  %s\nmodel    %s\ncontext  %s\n' "$(meta "$d" ACCOUNT)" "$(task_model "$d")" "$(task_context "$d")"
+    printf 'account  %s\nsize     %s\nmodel    %s\ncontext  %s\n' "$(meta "$d" ACCOUNT)" "$(task_size "$d")" "$(task_model "$d")" "$(task_context "$d")"
     printf 'cost     %s USD, %s turns\n\n' "$(result_field "$d" total_cost_usd)" "$(result_field "$d" num_turns)"
   fi
   task_result "$d"
@@ -463,6 +513,7 @@ status_list() { # status_list <project|"*">: checks running tasks once for the w
       printf '%-19s %-20s %-8s %-10s %-7s %s\n' "${d##*/}" "$project" "$state" "$(run_account "$d")" "$(task_context "$d")" "${prompt:0:60}"
     done
   done
+  [ "$1" != "*" ] || queue_lines
 }
 
 # One line per step of a task log: Claude stream-json, or Codex --json events (--codex tasks).
@@ -599,10 +650,15 @@ wait_task() { # wait_task <task dir> <timeout s>: returns 0 when finished, 3 on 
 cmd_wait() {
   local d
   [ -n "${1:-}" ] || die "usage: proj wait <task> [timeout-seconds, default 1800]"
-  d="$(task_dir "$1")"
-  if ! wait_task "$d" "${2:-1800}"; then
-    echo "$1 still running after ${2:-1800}s (proj wait $1 again, or proj logs $1)"
+  local id="$1" secs="${2:-1800}" rc=0 QUEUE_TASK="" QUEUE_LEFT=""
+  case "$id" in q[0-9]*) if [ -d "$HUB/queue/$id" ]; then
+    queue_wait "$id" "$secs" || rc=$?
+    case "$rc" in 0) id="$QUEUE_TASK"; secs="$QUEUE_LEFT" ;; 3) echo "$id still waits after ${secs}s: $(head -1 "$HUB/queue/$id/out")"; return 3 ;; *) cmd_status "$id"; return 1 ;; esac
+  fi ;; esac
+  d="$(task_dir "$id")"
+  if ! wait_task "$d" "$secs"; then
+    echo "$id still running after ${secs}s (proj wait $id again, or proj logs $id)"
     return 3
   fi
-  cmd_status "$1"
+  cmd_status "$id"
 }

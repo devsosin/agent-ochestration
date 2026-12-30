@@ -156,6 +156,21 @@ add a row"; ev assistant m2 "row added"; echo '{"type":"result","result":"row ad
 check "task result: report before the hook, last run only" "full||report||--- after a stop hook:||row added|" "$(task_result "$td" | tr '\n' '|')"
 { echo '{"type":"system","subtype":"init"}'; ev assistant m1 "done"; echo '{"type":"result","result":"done"}'; } > "$td/log.jsonl"
 check "task result: no hook, unchanged" "done" "$(task_result "$td")"
+# Paused: told to stop at the context limit (image/hooks/context-stop) and work is left.
+rep() { { echo '{"type":"system","subtype":"init"}'; ev assistant m1 "$1"; [ -z "${2:-}" ] || { ev user u "Stop hook feedback:
+add a row"; ev assistant m2 "$2"; }; jq -nc --arg r "${2:-$1}" '{type: "result", is_error: false, result: $r}'; } > "$td/log.jsonl"; }
+echo 0 > "$td/exit"; echo PROJECT=demo > "$td/meta"
+rep "All good. Left: x"; check "paused: not without a notice" "done" "$(task_state "$td")"
+echo '150 152345' > "$td/context"
+rep "Did A.
+**Left:** docs/plans/a.md, step 3"; check "paused: work is left" "paused docs/plans/a.md, step 3" "$(task_state "$td") $(task_left "$td")"
+rep "Left: docs/plans/a.md, step 3" "row added"; check "paused: also when a stop hook made it go on" "paused" "$(task_state "$td")"
+rep "Did it.
+Left: nothing"; check "paused: complete is done" "done" "$(task_state "$td")"
+rep "Did it."; check "paused: a report that does not say is not done" "paused" "$(task_state "$td")"
+echo 1 > "$td/exit"; check "paused: a failed run is failed" failed "$(task_state "$td")"
+mkdir -p "$HUB/tasks/demo/pz"; echo 0 > "$td/exit"; cp "$td"/* "$HUB/tasks/demo/pz/"
+check "status: says how to go on" 1 "$(cmd_status pz | grep -c -- 'proj task demo --from pz')"; rm -rf "$HUB/tasks/demo/pz"
 rm -rf "$td"
 
 # transcript.md is built from Claude Code's session files ($HUB/sessions/<project>/, bind-mounted .claude/projects).

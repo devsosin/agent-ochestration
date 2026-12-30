@@ -44,9 +44,9 @@ proj account ls                    # 값은 보여주지 않음
 
 - 작업 로그(`rate_limit_event`)에 계정의 5시간·7일 한도 사용률이 남는다. `proj usage`, `proj account ls`가 계정별 최근 값을 보여 주고, 초기화 시각이 지난 구간은 0%로 본다.
 - 작업 밖(메인 에이전트, 데스크톱 앱, claude.ai)에서 쓴 양은 로그에 없으므로, 작업을 시작할 때 값이 30분(`USAGE_STALE`)보다 오래됐으면 아주 짧은 요청(도구 없음, Haiku, 약 900토큰·0.0002달러)으로 먼저 갱신한다. `proj usage --refresh`는 바로 갱신. 결과는 `~/.agent-hub/usage/<alias>.jsonl`.
-- 새 작업은 한도 중 하나라도 `USAGE_MAX`(기본 95%) 이상이거나 Claude가 `rejected`로 보낼 때 거부된다. 약 75%부터 오는 경고(`allowed_warning`)로는 막지 않는다. 거부되면 아무 흔적(worktree, 기록)도 남기지 않는다.
+- 새 작업은 현재 사용률에 실행 중 작업이 더 쓸 양과 새 작업의 예상량을 더해 `USAGE_PLAN_MAX`(기본 90%)를 넘거나, 한도 중 하나라도 `USAGE_MAX`(기본 95%) 이상이거나, Claude가 `rejected`로 보낼 때 거부된다. 계정마다 큰 작업은 한 번에 하나 ([proj.md](proj.md) "계정별 자리와 대기열"). 약 75%부터 오는 경고(`allowed_warning`)로는 막지 않는다. 거부되면 아무 흔적(worktree, 기록)도 남기지 않는다.
 - 바꾸기: 작업 하나는 `--account`, 프로젝트는 `proj account use` (아래 "작업별 계정"). 실행 중 작업을 기다리지 않아도 된다.
-- 거부는 모델과 무관하므로 작은 모델로 바꿔도 풀리지 않는다. 모델은 작업 범위로 고르고(`proj task --model`), 80% 이상이면 허브가 병렬 작업을 줄이고 → 작업을 나누고 → 그래도 부족하면 대기·계정 전환을 제안한다 (`hub/CLAUDE.md` "Usage limits").
+- 거부는 모델과 무관하므로 작은 모델로 바꿔도 풀리지 않는다. 모델은 작업 범위로 고르고(`proj task --model`), 거부되면 허브가 비어 있는 계정으로 바꾸거나(`--account`, 묻지 않고 보고에 적음) `--queue`로 기다리게 한다 (`hub/CLAUDE.md` "Usage limits").
 - 메인 에이전트(`~/.claude-<alias>`)도 같은 계정이면 같은 한도를 쓴다. 바꾸기: `proj hub use <alias>` ([proj.md](proj.md) "메인 에이전트").
 
 ## 작업별 계정

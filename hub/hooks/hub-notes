@@ -13,6 +13,8 @@
 # there. `pre` lists their names, shows sections approved since the last time (once) and the few that match the prompt being
 # sent; never whole documents. RELAY_URL and RELAY_AUTH_FILE (a file with the whole auth header) come from
 # <hub home>/config. The key only ever goes to curl as `-H @file`: never read it into a variable, argument or message.
+# The parts of the hub's guide that only some work needs (hub/guides/relay.md, codex.md) are shown by `pre` once per chat, at
+# the first command that needs them. The Relay server's own guide is kept as <hub home>/hub/.relay-cache/guide.
 # Everything fails open: a broken hook never stops the hub.
 # Outside the project checkout on purpose: an uncommitted file there makes `proj task` refuse, and a committed one goes
 # back in time on every branch switch.
@@ -21,6 +23,7 @@ MAX_BYTES=4000
 SHOW_BYTES=8000
 RELAY_CHARS=2600   # everything about Relay in one message; with the fixed sentences under 3,000
 RELAY_FRESH=5   # minutes a copy is used without asking the server
+RELAY_GUIDE_FRESH=60   # minutes until the server's guide is asked for again
 RELAY_RETRY=2   # minutes before asking again after a failure
 in="$(cat)"
 sid="$(printf '%s' "$in" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9_-')" || exit 0
@@ -109,6 +112,24 @@ relay_fetch() { # refresh the copy of one document, unless the server was asked 
   rm -f "$tmp" "$tmp.new"
   [ -z "$why" ] || printf '%s\n' "$why" > "$c.failed"
 }
+relay_guide_fetch() { # refresh the copy of the server's guide; no answer: the old copy stays
+  recent "$relay/guide.asked" "$RELAY_GUIDE_FRESH" && return
+  [ -n "$RELAY_URL" ] && [ -r "$RELAY_AUTH_FILE" ] || return
+  : > "$relay/guide.asked"
+  [ "$(relay_get "$relay/guide.$$" guide)" = 200 ] && [ -s "$relay/guide.$$" ] && ! cmp -s "$relay/guide.$$" "$relay/guide" \
+    && mv "$relay/guide.$$" "$relay/guide"
+  rm -f "$relay/guide.$$"
+}
+guide() { # guide <relay|codex>: that part of the hub's guide, the first time in this chat
+  [ ! -f "$state/guide.$1" ] && text="$(cat "$(dirname "$0")/../guides/$1.md" 2>/dev/null)" && [ -n "$text" ] || return
+  mkdir -p "$state" 2>/dev/null && : > "$state/guide.$1" || return   # never block twice for it
+  printf '\n--- guide: %s\n%s\n' "$1" "$text"
+}
+uses_codex() { # proj ask … codex, proj task … --codex, or a prompt that sends the agent to ask-codex
+  printf '%s' "$in" | jq -r '.tool_input.command // empty' 2>/dev/null \
+    | grep -qE '(^|[;&|(])[[:space:]]*proj[[:space:]]+(ask[[:space:]]([^;&|]*[[:space:]])?codex|task[[:space:]]([^;&|]*[[:space:]])?--codex)([[:space:]]|$)|ask-codex' || return 1
+  printf '%s' "$in" | jq -r '.tool_input.command' | grep -qE '(^|[;&|(])[[:space:]]*proj[[:space:]]+(ask|task|reply)[[:space:]]'
+}
 prompt_text() { # the prompt being sent, without what only belongs to the command (options and their values, paths):
   # the command itself, plus the file it is read from (`proj task <name> - < file`; $variables are not known here).
   cmd="$(printf '%s' "$in" | jq -r '.tool_input.command // "" | gsub("\\\\\n"; " ")' 2>/dev/null)"
@@ -153,7 +174,8 @@ relay_search() { # relay_search <documents>: the 3 approved sections that fit th
 # How to record something for a project whose HUB.md names Relay documents.
 relay_how() {
   [ -n "$RELAY_URL" ] && [ -n "$RELAY_AUTH_FILE" ] || { printf '%s' "lasting rules and knowledge go to Relay, but RELAY_URL or RELAY_AUTH_FILE is not set in $hub/config: tell the user nothing was proposed, keep only the current state in HUB.md, and put what this work needs now straight into the prompt"; return; }
-  printf '%s' "lasting rules and knowledge go to Relay as a proposal to the document named there (POST /changes; read how with \`curl -sS -H @'$RELAY_AUTH_FILE' $RELAY_URL/api/v1/guide\`; never print or read the key file), and only the current state goes into HUB.md. A proposal holds only after the user approves it in the Relay inbox: until then say it is proposed, not saved, and put what this work needs now straight into the prompt"
+  how="in $relay/guide"; [ -s "$relay/guide" ] || how="with \`curl -sS -H @'$RELAY_AUTH_FILE' $RELAY_URL/api/v1/guide\`"
+  printf '%s' "lasting rules and knowledge go to Relay as a proposal to the document named there (POST /changes to $RELAY_URL with \`curl -H @'$RELAY_AUTH_FILE'\`; read how $how; never print or read the key file), and only the current state goes into HUB.md. A proposal holds only after the user approves it in the Relay inbox: until then say it is proposed, not saved, and put what this work needs now straight into the prompt"
 }
 
 case "$mode" in
@@ -168,7 +190,10 @@ case "$mode" in
     ! printf '%s' "$in" | jq -r '.prompt // empty' 2>/dev/null \
       | grep -qiE '앞으로|이제부터|항상|언제나|매번|절대|원칙|기준|규칙|금지|하지 ?마|기억해|always|never|from now on' || : > "$state/lasting"
     relay_config
-    split=""; [ -z "$RELAY_URL" ] || split=" Exception, projects whose HUB.md has a \`relay:\` line: $(relay_how)."
+    # In full once per chat; every message carries this text.
+    split=""
+    if [ -n "$RELAY_URL" ] && [ -f "$state/relay.told" ]; then split=" Projects whose HUB.md has a \`relay:\` line: lasting rules go to Relay as a proposal, as told before."
+    elif [ -n "$RELAY_URL" ]; then : > "$state/relay.told" 2>/dev/null; split=" Exception, projects whose HUB.md has a \`relay:\` line: $(relay_how)."; fi
     context UserPromptSubmit "If the user says something here that will matter for later work on a project too, update $hub/hub/projects/<project name>/HUB.md first, then act. It holds only what is true now: rewrite or delete the line it changes, no dates or history (see \"HUB.md\" in your guide).$split Do not mention this unless you wrote something." ;;
 
   pre)
@@ -178,7 +203,7 @@ case "$mode" in
     if [ -n "$docs" ]; then
       relay_config; umask 077
       # All at once: together they must stay under the hook's timeout.
-      (mkdir -p "$relay" 2>/dev/null; for doc in $docs; do relay_fetch "$doc" & done; wait) >/dev/null 2>&1
+      (mkdir -p "$relay" 2>/dev/null; for doc in $docs; do relay_fetch "$doc" & done; relay_guide_fetch & wait) >/dev/null 2>&1
     fi
     for name in $names; do
       f="$(notes "$name")"
@@ -242,7 +267,18 @@ $(printf '%s' "$hits" | chars 1950)
 ${warn}Documents: $(printf '%s' "$list" | chars 500)
 $news$hits"
     done
+    guides=""
+    if [ -n "$docs" ]; then
+      sum="$([ ! -s "$relay/guide" ] || cksum < "$relay/guide")"; old="$(cat "$state/guide.sum" 2>/dev/null)"
+      guides="$(guide relay)"
+      [ -z "$old" ] || [ -z "$sum" ] || [ "$old" = "$sum" ] || note="$note
+The Relay server's own guide changed: read $relay/guide again before you propose something."
+      [ -z "$sum" ] || printf '%s' "$sum" > "$state/guide.sum" 2>/dev/null
+    fi
+    ! uses_codex || guides="$guides$(guide codex)"
+    [ -z "$guides" ] || held=1
     [ -z "$held" ] || { printf '%s\n' "NOT RUN: the command was held back once, nothing was started. Check your prompt against what is below, add what this work needs in a line or two (do not paste it), then run the command again; it will go through." "$show" >&2
+      [ -z "$guides" ] || printf '%s\n' "$guides" >&2
       [ -z "$rshow$note" ] || printf '%s' "$rshow$note" | chars "$RELAY_CHARS" >&2
       [ -z "$rshow" ] || echo "(Whole documents: $relay/<space>%2F<document>.json)" >&2
       exit 2; }

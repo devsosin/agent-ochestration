@@ -20,7 +20,11 @@ r="$(pre "$long")"
 check "first task is held back" "[deny]" "$(ends "$r")"
 check "the message carries the user's instructions" yes "$(printf '%s' "$r" | grep -q 'PR은 develop으로' && echo yes || echo no)"
 check "the same command then goes through" "[allow]" "$(pre "$long")"
-check "ask and reply of a seen project pass" "[allow][allow]" "$(pre 'proj ask smoke codex "q"')$(pre 'proj reply t1 "more"')"
+r="$(pre 'proj ask smoke codex "q"')"
+check "first use of Codex in a chat: its guide, once" "yes [deny] [allow][allow]" "$(printf '%s' "$r" | grep -q 'guide: codex' && echo yes || echo no) $(ends "$r") $(pre 'proj ask smoke codex "q"')$(pre 'proj task new --codex "q"')"
+check "the word codex in a prompt is no use of it" "[allow]" "$(SID=s8 pre 'proj task new "explain codex to me"')"
+check "ask --dir and --codex show it too" "[deny][deny]" "$(ends "$(SID=s6 pre 'proj ask codex --dir /x - <<EOF')")$(ends "$(SID=s7 pre 'proj task new --model x --codex "q"')")"
+check "reply of a seen project passes" "[allow]" "$(pre 'proj reply t1 "more"')"
 check "another chat sees it again, also through reply" "[deny]" "$(ends "$(SID=s2 pre 'proj reply t1 "more"')")"
 echo '- 새 지침' >> "$notes"
 check "a changed file is shown again" "[deny]" "$(ends "$(pre 'cd /x && proj task smoke "y"')")"
@@ -79,6 +83,7 @@ done
 case "$url" in */search)   # sections whose title or body has the word, other spaces included
   cat "$FAKE"/*%2F* | jq -s --arg q "$q" '{results: [.[] | .title as $t | .sections[] | select("\(.title) \(.body)" | contains($q)) | {ref, itemTitle: $t, title, excerpt: .body[:20]}][:5]}' > "$out"; printf 200; exit ;;
 esac
+case "$url" in */api/v1/guide) [ -f "$FAKE/server-guide" ] && { cat "$FAKE/server-guide" > "$out"; printf 200; exit; } ;; esac
 f="$FAKE/${url##*/}"
 if [ -f "$f" ]; then cat "$f" > "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi
 EOF
@@ -86,7 +91,7 @@ chmod +x "$T/bin/curl"
 export FAKE="$T/relay" PATH="$T/bin:$PATH"; : > "$FAKE/calls"
 unset RELAY_URL RELAY_AUTH_FILE
 has() { case "$1" in *"$2"*) echo yes ;; *) echo no ;; esac; }
-calls() { wc -l < "$FAKE/calls" | tr -d ' '; }
+calls() { grep -vc '/guide$' "$FAKE/calls" || true; }   # documents and searches, not the server's own guide
 expire() { find "$T/hub/.relay-cache" -type f -exec touch -t 202001010000 {} +; }   # the copies are no longer recent
 forget() { jq -nc '{session_id: "s1"}' | "$N" forget "$T"; }
 doc() { # doc <space/document> <title> [<section> <title> <rev> <body>]...
@@ -186,10 +191,23 @@ rm "$T/hub/projects/two/HUB.md" "$FAKE/development%2Frust"
 
 n="$(calls)"; SID=s9 pre 'proj task smoke "y"' >/dev/null
 check "a project without a relay line never asks the server" "$n" "$(calls)"
+: > "$T/hub/.notes-state/s1/x"; rm -f "$T/hub/.notes-state/s1/relay.told"
 check "prompt: rules to Relay, state to HUB.md" "yes yes yes no" "$(r="$(prompt)"; echo "$(has "$r" 'POST /changes') $(has "$r" 'not saved') $(has "$r" 'HUB.md first') $(has "$r" SECRETKEY)")"
 r="$(post 'proj task rel "y"')"
 check "post: relay project is asked to propose" "yes yes" "$(has "$r" 'POST /changes') $(has "$r" 'approves')"
 check "post: other projects as before" "yes no" "$(r="$(post 'proj task new "y"')"; echo "$(has "$r" 'Rewrite the line') $(has "$r" Relay)")"
+check "prompt: in full once per chat, then short" "no yes" "$(r="$(prompt)"; echo "$(has "$r" 'POST /changes') $(has "$r" 'as told before')")"
+# The hub's own guide on Relay comes with the first command; the server's guide is kept as a copy.
+echo 'POST /changes with JSON' > "$FAKE/server-guide"; expire; forget; r="$(go)"
+check "relay guide: shown with the first command only" "yes no" "$(has "$r" 'guide: relay') $(expire; doc space/facts 사실 api API 7 'API는 v7'; has "$(go)" 'guide: relay')"
+check "server's guide: kept" "POST /changes with JSON" "$(cat "$T/hub/.relay-cache/guide")"
+sleep 1; prompt >/dev/null
+check "reminders name the copy" yes "$(has "$(post 'proj task rel "y"')" "read how in $T/hub/.relay-cache/guide")"
+check "server's guide unchanged: nothing said" "[allow]" "$(expire; go)"
+echo 'POST /v2/changes' > "$FAKE/server-guide"; expire; r="$(go)"
+check "server's guide changed: told once, without holding back" "yes [allow] [allow]" "$(has "$r" 'own guide changed') $(ends "$r") $(expire; go)"
+echo 28 > "$FAKE/exit"; expire; go >/dev/null; rm "$FAKE/exit"
+check "server down: the copy stays" "POST /v2/changes" "$(cat "$T/hub/.relay-cache/guide")"; expire; go >/dev/null
 # Stop: a lasting rule said without delegating or proposing is asked about once.
 say() { jq -nc --arg p "$1" '{session_id: "s1", prompt: $p}' | "$N" prompt "$T" >/dev/null; }
 stop() { jq -nc --argjson a "${1:-false}" '{session_id: "s1", stop_hook_active: $a}' | "$N" stop "$T"; }
