@@ -1,7 +1,7 @@
 # Projects: register, start, stop, remove; the images they run.
 #
 #? Projects
-#?   proj ls                                     projects, container state, running tasks with their account
+#?   proj ls                                     projects, container state, running tasks with their account and size
 #?   proj new <name> [options]                   register a folder, clone a repo or create one
 #?       --repo <URL|owner/name> | --create [--public] | --workspace
 #?       --alias <별칭>  --image <image>  --mem 6g  --profile dev|marketing
@@ -305,7 +305,9 @@ cmd_ls() {
     if [ ! -d "$dir" ]; then kind=gone; elif is_repo "$dir"; then kind=repo; else kind=ws; fi
     printf '%-24s %-5s %-10s %-6s %s\n' "$name" "$kind" "${state:-absent}" \
       "$(printf '%s' "$tasks" | grep -c . || true)" "$(project_var "$name" ALIAS)"
-    for t in $tasks; do printf '  - %s  %s\n' "${t##*/}" "$(run_account "$t")"; done
+    for t in $tasks; do
+      printf '  - %s  %s%s\n' "${t##*/}" "$(run_account "$t")" "$([ "$(meta "$t" AGENT)" = codex ] || echo "  $(task_size "$t")")"
+    done
   done
 }
 

@@ -15,7 +15,7 @@ cmd_account() {
   local sub="${1:-ls}"; shift || true
   case "$sub" in
     add) account_add "$@" ;;
-    ls) account_lines "$(slot_users)" ;;
+    ls) account_lines ;;
     *) die "usage: proj account add <alias> | ls" ;;
   esac
 }
@@ -171,9 +171,9 @@ cmd_helper() {
 }
 
 helper_ls() {
-  local t users; users="$(slot_users)"
+  local t
   for t in $HELPER_TOOLS; do
-    echo "$t"; helper_lines "$t" "$users"
+    echo "$t"; helper_lines "$t"
     [ -n "$(helper_names "$t")" ] || echo "  (none: proj helper login $t <name>)"
   done
 }

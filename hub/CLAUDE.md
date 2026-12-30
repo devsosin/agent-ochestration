@@ -95,7 +95,7 @@ Choose by the scope of the task, never by usage.
 
 ## Usage limits
 
-`proj` keeps count for all hub chats: per account one large task at a time, and nothing new when the 5-hour or 7-day limit, with what running tasks are still likely to use, would pass 90%. A refusal says why for each account. `proj usage` shows what runs where; run it with `--refresh` before a large batch.
+`proj` keeps count for all hub chats: per account one large task at a time, and nothing new when the 5-hour or 7-day limit, with what running tasks are still likely to use, would pass 90%. A refusal says why for each account. `proj ls` shows what runs on which account; run `proj usage --refresh` before a large batch.
 
 - `--size small|large` when the default is wrong (large for `opus`, else small).
 - Refused (every account is full): add `--queue`, which starts the task by itself once there is room, and say so; `proj wait <queue id>` waits for it too. No room soon: give the user the numbers and the reset time.

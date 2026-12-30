@@ -27,7 +27,7 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `proj ls` | 프로젝트, 종류(`repo`/`ws`, 폴더가 없으면 `gone`), 컨테이너 상태, 실행 중 작업 수, 별칭. 그 아래 실행 중 작업마다 `- <task>  <계정>` (Codex 작업은 `codex:<이름>`) |
+| `proj ls` | 프로젝트, 종류(`repo`/`ws`, 폴더가 없으면 `gone`), 컨테이너 상태, 실행 중 작업 수, 별칭. 그 아래 실행 중 작업마다 `- <task>  <계정>  <크기>`. 크기는 예상 사용량(`small`/`large`, 아래 "계정별 자리와 대기열"), Codex 작업은 `codex:<이름>`만 |
 | `proj new <name> [--repo URL\|owner/name] [--alias 별칭] [--image I] [--mem 6g] [--profile dev\|marketing]` | `$WORKSPACE_ROOT/<name>`을 clone(`owner/name`은 호스트 `gh`로, 비공개 포함)·새로 만들기(빈 초기 커밋)·기존 폴더 등록 후 컨테이너 시작. 이미지를 안 주면 코드로 고름(아래 "이미지"), 마케팅 프로필은 `base`. 프로필 기본 `dev` (아래 "권한·훅 프로필") |
 | `proj new <name> --create [--public]` | 위와 같이 새로 만들고, 호스트 `gh`로 GitHub 저장소(기본 비공개)를 만들어 `origin`으로 push |
 | `proj new <name> --workspace` | 여러 저장소를 담는 빈 워크스페이스 폴더 (루트는 git 저장소가 아님) |
@@ -55,10 +55,10 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `proj usage [--refresh]` | `claude`: Claude 계정별 5시간·7일 한도 사용률과 초기화 시각, 허브가 쓰는 계정은 `(hub)`. `codex`: 헬퍼 계정별 ChatGPT 플랜 한도(5h·주간). 계정마다 실행 중인 작업을 `- <task>  <프로젝트>  <크기>`로 보여 줌. 로그인했지만 아직 안 읽었으면 `not checked yet`, 읽기 실패(오래된 이미지 등)는 `error:`로 표시. `--refresh`는 Claude 계정마다 아주 짧은 요청(Haiku, 약 900토큰), 헬퍼 계정은 모델 호출 없이 한도만 읽음(모든 계정을 동시에)(`agent-usage`를 임시 컨테이너에서, 로그인이 있는 것만). 결과 `~/.agent-hub/usage/helpers/<tool>.<이름>.jsonl` |
-| `proj account add <alias>` / `ls` | Claude 토큰 저장(터미널에서 사용자만) / 계정별 한도와 실행 중 작업 ([accounts.md](accounts.md)) |
+| `proj usage [--refresh]` | `claude`: Claude 계정별 5시간·7일 한도 사용률과 초기화 시각, 허브가 쓰는 계정은 `(hub)`. `codex`: 헬퍼 계정별 ChatGPT 플랜 한도(5h·주간). 로그인했지만 아직 안 읽었으면 `not checked yet`, 읽기 실패(오래된 이미지 등)는 `error:`로 표시. `--refresh`는 Claude 계정마다 아주 짧은 요청(Haiku, 약 900토큰), 헬퍼 계정은 모델 호출 없이 한도만 읽음(모든 계정을 동시에)(`agent-usage`를 임시 컨테이너에서, 로그인이 있는 것만). 결과 `~/.agent-hub/usage/helpers/<tool>.<이름>.jsonl` |
+| `proj account add <alias>` / `ls` | Claude 토큰 저장(터미널에서 사용자만) / 계정별 한도 ([accounts.md](accounts.md)) |
 | `proj github [set \| use <alias>]` | 모든 프로젝트가 함께 쓰는 GitHub 토큰과 커밋 이름 보기(값은 안 보임) / 입력 / 예전에 계정에 넣어 둔 것 중 고르기. `set`·`use`는 터미널에서 사용자만 ([accounts.md](accounts.md) "GitHub 토큰") |
-| `proj helper ls` | Codex(ChatGPT) 계정별 로그인 여부, 마지막으로 읽은 플랜 한도, 실행 중 작업 |
+| `proj helper ls` | Codex(ChatGPT) 계정별 로그인 여부, 마지막으로 읽은 플랜 한도 |
 | `proj helper login codex <이름>` | 헬퍼 계정 로그인(없으면 만듦). 그 폴더만 마운트한 임시 컨테이너에서 device code 로그인 → `~/.agent-hub/helpers/<tool>/<이름>/`. 터미널에서 사용자만 |
 | `proj helper logout codex <이름>` | 로그인 파일 삭제(`codex logout`으로 토큰도 폐기). 이름은 남음. 다음 실행부터 고르지 않음 |
 | `proj helper rm codex <이름>` | 헬퍼 계정 삭제. 그 계정으로 실행 중인 작업이 있으면 거부 |

@@ -101,9 +101,6 @@ check "eight at once: one gets the place" 1 "$(for _ in 1 2 3 4 5 6 7 8; do /bin
 rm -rf "$T"/r1
 
 # proj usage lists what runs on each account.
-mkdir -p "$T/r2"; printf 'PROJECT=demo\nACCOUNT=two\nSIZE=large\n' > "$T/r2/meta"
-check "proj usage: running tasks, project, size" "    - r2  demo  large" "$(running_tasks() { echo "$T/r2"; }; cmd_usage | grep -A1 '^  two' | tail -1)"
-rm -r "$T/r2"
 
 # The whole way through bin/proj with a fake docker: a task holds the account, the queued one starts after it.
 mkdir "$HUB/bin" "$HUB/work"; unset -f running_tasks

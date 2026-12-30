@@ -135,28 +135,26 @@ usage_fresh() { # usage_fresh <account>: its limits were read less than USAGE_ST
   [ -n "$src" ] && [ $(( $(date +%s) - ${src%% *} )) -lt "$USAGE_STALE" ]
 }
 
-account_lines() { # account_lines <slot_users output>: Claude accounts, their limits and what runs on them
+account_lines() { # Claude accounts and their limits
   local d a
   for d in "$HUB"/accounts/*/; do
     [ -d "$d" ] || continue
     a="$(basename "$d")"
     printf '  %-12s %s%s\n' "$a" "$(if [ -s "$d/claude.token" ]; then short_usage "$a"; else echo "no token (proj account add $a)"; fi)" \
       "$([ "$a" != "${HUB_ACCOUNT:-}" ] || echo '  (hub)')"
-    printf '%s\n' "$1" | awk -v a="$a" '$1 == a { printf "    - %s  %s  %s\n", ($4 == "-" ? "starting" : $4), $3, $2 }'
   done
 }
 
-helper_lines() { # helper_lines <tool> <slot_users output>: the same for helper accounts
+helper_lines() { # helper_lines <tool>: the same for helper accounts
   local h
   for h in $(helper_names "$1"); do
     printf '  %-12s %s%s\n' "$h" "$(helper_usage_line "$1" "$h")" \
       "$([ "$(helper_state "$1" "$h")" = yes ] || echo "not logged in (proj helper login $1 $h)")"
-    printf '%s\n' "$2" | awk -v a="$1:$h" '$1 == a { printf "    - %s  %s\n", ($4 == "-" ? "starting" : $4), $3 }'
   done
 }
 
 cmd_usage() { # proj usage [--refresh]
-  local d t h users
+  local d t h
   if [ "${1:-}" = --refresh ]; then
     # All at once: each writes only its own file (usage/<alias>.jsonl, usage/helpers/<tool>.<name>.jsonl).
     mkdir -p "$HUB/usage/helpers"
@@ -164,10 +162,8 @@ cmd_usage() { # proj usage [--refresh]
     for t in $HELPER_TOOLS; do for h in $(helper_names "$t"); do helper_usage_refresh "$t" "$h" & done; done
     wait
   fi
-  users="$(slot_users)"
-  echo "claude"; account_lines "$users"
-  for t in $HELPER_TOOLS; do [ -z "$(helper_names "$t")" ] || { echo "$t"; helper_lines "$t" "$users"; }; done
-  echo "(Claude: latest task or probe; --refresh asks Claude now, ~900 tokens each, and reads Codex plan limits without a model call. A task goes to the least used account and starts while usage and what running tasks still need stay under USAGE_PLAN_MAX=$USAGE_PLAN_MAX, with LARGE_SLOTS=\"$LARGE_SLOTS\" large tasks per account; Codex: USAGE_MAX=$USAGE_MAX)"
+  echo "claude"; account_lines
+  for t in $HELPER_TOOLS; do [ -z "$(helper_names "$t")" ] || { echo "$t"; helper_lines "$t"; }; done
 }
 
 cmd_model() { # proj model <project> [model | -]: read at each launch, no restart needed
