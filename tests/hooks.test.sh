@@ -441,6 +441,10 @@ check "issue stop: task that changed nothing passes" "" "$(AGENT_HUB_TASK_SHA="$
 echo b > "$G/w/f"; check "issue stop: uncommitted change blocks" block "$(AGENT_HUB_TASK_SHA="$first" stp 1800000000 | jq -r .decision)"
 gw commit -qam b; check "issue stop: committed change blocks" block "$(AGENT_HUB_TASK_SHA="$first" stp 1800000000 | jq -r .decision)"
 check "issue stop: a commit that is gone does not count as unchanged" block "$(AGENT_HUB_TASK_SHA=0123456789012345678901234567890123456789 stp 1800000000 | jq -r .decision)"
+stx() { jq -nc --arg d "$G/w" --arg m "$1" '{cwd: $d, stop_hook_active: false, last_assistant_message: $m}' | AGENT_HUB_TASKS_DIR="$G/tk" AGENT_HUB_TASK_ID=t AGENT_HUB_TASK_START=1800000000 PATH="$G/bin:$PATH" "$H/pr-check" stop | jq -r .decision; }
+mkdir -p "$G/tk/t"; o="$(stx 'Left: docs/plans/x.md, next')"; echo "150 156005" > "$G/tk/t/context"
+check "issue stop: not when the task stops at its context limit, unless it is complete" "block||block" "$o|$(stx 'done
+Left: docs/plans/x.md, next')|$(stx '**Left:** nothing')"
 check "issue stop: gh failing passes" "" "$(touch "$G/fail"; stp 1800000000 2>&1; rm "$G/fail")"
 
 prp() { # prp <command> [tool_response JSON]: the context pr-check post adds

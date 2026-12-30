@@ -10,7 +10,8 @@
 #                  `Closes` issues still open or closed with open boxes, and the parent epic. Only context, never a block.
 #   pr-check stop  Stop, only with a task issue: blocks once when one of them was not touched since the run started and the
 #                  task changed tracked files since its starting commit (AGENT_HUB_TASK_SHA; without one, a workspace
-#                  root, that cannot be told and it blocks). Never in merge tasks.
+#                  root, that cannot be told and it blocks). Never in merge tasks, nor when the task stops at its context
+#                  limit with work left (./context-stop): the plan holds the state, and the next session goes on.
 # Release PRs (develop -> deploy) need no issue and get no reminders.
 # Fails open: without jq, awk, gh or the network the call goes through. Only issue numbers and counts are shown, no issue
 # text and no gh errors.
@@ -32,6 +33,9 @@ task_issues() {
 if [ "$mode" = stop ]; then
   [ "${AGENT_HUB_ALLOW_MERGE:-}" != 1 ] || exit 0
   [ -n "${AGENT_HUB_TASK_ISSUES:-}" ] && [ "$(printf '%s' "$in" | jq -r '.stop_hook_active // false' 2>/dev/null)" = false ] || exit 0
+  if [ -s "${AGENT_HUB_TASKS_DIR:-/var/agent-hub/tasks}/${AGENT_HUB_TASK_ID:-none}/context" ]; then
+    printf '%s' "$in" | jq -r '.last_assistant_message // empty' 2>/dev/null | sed -nE 's/^[^A-Za-z]*Left:[*]*[[:space:]]*//p' | tail -1 | grep -qi '^nothing' || exit 0
+  fi
   # Success = no differences, committed or not. An error (another repo, a commit that is gone) does not count as none.
   [ -z "${AGENT_HUB_TASK_SHA:-}" ] \
     || ! git -C "$(printf '%s' "$in" | jq -r '.cwd // "."')" diff --quiet --no-ext-diff "$AGENT_HUB_TASK_SHA" -- ':/' 2>/dev/null || exit 0
