@@ -169,10 +169,11 @@ EOF
 }
 
 best_account() { # best_account <size> <slot_users output> [accounts to take last]: the one with room that is used least after this task
-  local a
+  local a x
   for a in $(accounts_ready); do
     [ -z "$(room "$a" "$1" "$2")" ] || continue
-    printf '%s %s %s\n' "$(expected "$a" "$1" "$2" | awk -v x="$(case " ${3:-} " in *" $a "*) echo 10 ;; *) echo 0 ;; esac)" \
+    x=0; case " ${3:-} " in *" $a "*) x=10 ;; esac   # not inside $(…): bash 3.2 cannot parse case there
+    printf '%s %s %s\n' "$(expected "$a" "$1" "$2" | awk -v x="$x" \
       '$3 > m { m = $3 } END { printf "%.4f", m + x }')" "$(printf '%s\n' "$2" | awk -v a="$a" '$1 == a { n++ } END { print n + 0 }')" "$a"
   done | LC_ALL=C sort -k1,1n -k2,2n -k3 | head -1 | cut -d' ' -f3
 }

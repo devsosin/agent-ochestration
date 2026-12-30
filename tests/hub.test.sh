@@ -9,7 +9,7 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected 
 mkdir -p "$T/projects" "$T/tasks/smoke/t1" "$T/hub/projects/smoke" "$T/w/old"
 echo "PROJECT_DIR=$T/w/smoke" > "$T/projects/smoke.env"; echo "PROJECT_DIR=$T/w/old" > "$T/projects/old.env"; echo "PROJECT_DIR=$T/w/new" > "$T/projects/new.env"
 notes="$T/hub/projects/smoke/HUB.md"; printf '## 지침\n- PR은 develop으로\n' > "$notes"
-input() { jq -nc --arg s "${SID:-s1}" --arg c "$1" --argjson r "${2:-{\}}" '{session_id: $s, tool_name: "Bash", tool_input: {command: $c}, tool_response: $r}'; }
+input() { local none='{}'; jq -nc --arg s "${SID:-s1}" --arg c "$1" --argjson r "${2:-$none}" '{session_id: $s, tool_name: "Bash", tool_input: {command: $c}, tool_response: $r}'; }
 pre() { input "$1" | "$N" pre "$T" 2>&1 && echo "[allow]" || echo "[deny]"; }
 ends() { printf '%s\n' "$1" | tail -1; }
 post() { input "$@" | "$N" post "$T" | jq -r '.hookSpecificOutput.additionalContext // empty'; }
@@ -217,7 +217,7 @@ say '앞으로 이렇게 해'; check "stop: not while the hook goes on" "" "$(st
 say '지금 상태 알려줘'; check "stop: other messages are left alone" "" "$(stop)"
 say '항상 테스트해'; post 'proj task rel "y"' >/dev/null; check "stop: asked after delegating already" "" "$(stop)"
 say '항상 테스트해'; post 'curl -sS -X POST https://relay.test/changes -d @f' >/dev/null; check "stop: proposed already" "" "$(stop)"
-say '항상 테스트해'; echo >> "$T/hub/projects/rel/HUB.md"
+sleep 1; say '항상 테스트해'; echo >> "$T/hub/projects/rel/HUB.md"   # bash 3.2 compares file times in whole seconds
 check "post: HUB.md written in this turn, Relay is still asked" yes "$(has "$(post 'proj task rel "y"')" 'POST /changes')"
 mv "$T/hub/projects/rel" "$T/rel.off"; say '항상 테스트해'; check "stop: no project uses Relay, silent" "" "$(stop)"; mv "$T/rel.off" "$T/hub/projects/rel"; go >/dev/null
 echo 'if then (' > "$T/config"; expire

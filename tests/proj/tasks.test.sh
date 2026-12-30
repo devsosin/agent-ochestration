@@ -315,7 +315,7 @@ check "--codex: an unknown account" "no codex account nope" "$( (stubs; cmd_task
 # A container from when a project had an account: re-created, but never under a running task.
 rm -f "$w/dc.out"; rm -rf "$cx"
 o="$( (stubs; OLD=1; running_tasks() { echo "$td"; }; cmd_task demo hi) 2>&1)" && rc=0 || rc=$?
-check "old container with a running task: refused, nothing re-created" "75 yes no" "$rc $(case "$o" in *"re-created once"*) echo yes ;; esac) $([ -e "$w/dc.out" ] && echo yes || echo no)"
+check "old container with a running task: refused, nothing re-created" "75 yes no" "$rc $(printf '%s' "$o" | grep -q 're-created once' && echo yes) $([ -e "$w/dc.out" ] && echo yes || echo no)"
 check "nor by proj up" 75 "$( (stubs; OLD=1; running_tasks() { echo "$td"; }; cmd_up demo) >/dev/null 2>&1 && echo 0 || echo $?)"
 ( stubs; OLD=1; running_tasks() { :; }; cmd_task demo hi ) >/dev/null 2>&1
 check "old container, nothing running: re-created" "dc demo up -d --quiet-pull" "$(cat "$w/dc.out")"
