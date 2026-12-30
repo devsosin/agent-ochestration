@@ -140,7 +140,7 @@ prompt_text() { # the prompt being sent, without what only belongs to the comman
     | sed -E "s/^[^<]*<[[:space:]]*//; s/^[\"']//; s/[\"']\$//" | while IFS= read -r p; do
         case "$p" in "~/"*) p="$HOME/${p#??}" ;; /*) ;; *) p="$cwd/$p" ;; esac
         # Its words go to the Relay server: never from the hub's secrets.
-        case "$p" in */../*|"$hub"/accounts/*|"$hub"/helpers/*|"$hub"/projects/*|"$RELAY_AUTH_FILE") continue ;; esac
+        case "$p" in */../*|"$hub"/accounts/*|"$hub"/github/*|"$hub"/helpers/*|"$hub"/projects/*|"$RELAY_AUTH_FILE") continue ;; esac
         [ ! -f "$p" ] || { head -c 20000 "$p" 2>/dev/null; echo; }
       done
 }

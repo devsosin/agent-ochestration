@@ -10,7 +10,6 @@ WORKSPACE_ROOT="${WORKSPACE_ROOT:-$HOME/workspace}"
 HARNESS_DIR="${HARNESS_DIR:-$WORKSPACE_ROOT/harness}"
 REFS_DIR="$WORKSPACE_ROOT/refs"            # reference repo clones (proj ref), mounted read-only at /refs/<repo>
 RELAY_URL="${RELAY_URL:-}"; RELAY_URL="${RELAY_URL%/}"   # Relay server: hub/hooks/hub-notes, proj relay
-DEFAULT_ACCOUNT="${DEFAULT_ACCOUNT:-}"
 MAX_TASKS="${MAX_TASKS:-2}"
 HEAVY_SLOTS="${HEAVY_SLOTS:-2}"           # builds and tests at once on this machine, per lane (image/heavy); 0 = no queue
 SLOTS_VOLUME=agent-hub-slots
@@ -27,6 +26,7 @@ QUEUE_POLL="${QUEUE_POLL:-60}"           # seconds between two tries of a queued
 USAGE_STALE="${USAGE_STALE:-1800}"
 COMPOSE_FILE="$REPO_DIR/compose/project.yml"
 CTR_TASKS=/var/agent-hub/tasks
+CTR_CODEX=/var/agent-hub/codex          # every Codex login, one folder each; a run gets one as CODEX_HOME
 PLUGINS_DIR="$HUB/plugins"           # marketplace clones, mounted read-only at /opt/plugins
 HARNESS_MARKET=devsosin-harness      # marketplace at /opt/harness
 HARNESS_PLUGIN=harness@$HARNESS_MARKET  # loaded by agent-run --plugin-dir; on/off is AGENT_HUB_HARNESS in managed settings

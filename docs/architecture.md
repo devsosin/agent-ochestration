@@ -10,7 +10,7 @@
    └─ 파일·diff: VS Code Remote-SSH(Tailscale) / vscode.dev 터널 ─▶ 맥미니 ~/workspace
 Mac mini
  ├─ 통합 에이전트: 호스트의 claude, bin/proj 만 호출          (2단계)
- ├─ proj-<name> 컨테이너: claude -p, harness·켠 플러그인, 계정 토큰
+ ├─ proj-<name> 컨테이너: claude -p, harness·켠 플러그인, 실행마다 계정 토큰
  │    └─ ~/workspace/<name> (호스트와 같은 절대경로로 마운트)
  └─ ~/.agent-hub: 계정·프로젝트 설정·작업 기록
 ```
@@ -25,7 +25,7 @@ Mac mini
 | 플러그인 | `~/.agent-hub/plugins/<marketplace>/` → `/opt/plugins:ro` | `proj plugin source add`로 호스트에 git clone. 프로젝트별 managed settings(`~/.agent-hub/projects/<name>.managed-settings.json` → `/etc/claude-code/managed-settings.json:ro`)로 켜고 끄고 `env`로 옵션 전달 |
 | 프로젝트별 사용자 지침 | `~/.agent-hub/hub/projects/<name>/HUB.md` | 허브가 쓰고, 허브 hook(`hub/hooks/hub-notes`)이 지시 전에 보여 줌 ([proj.md](proj.md) "HUB.md") |
 | 오래 쓸 기준·지식 | Relay 서버 (`RELAY_URL`), 사본 `~/.agent-hub/hub/.relay-cache/` | 사용자가 인박스에서 승인한 것만 적용. `HUB.md`의 `relay:` 줄이 가리키는 문서를 같은 hook이 함께 보여 줌. 허브는 제안만 함 ([proj.md](proj.md) "Relay 문서") |
-| 계정 | `~/.agent-hub/accounts/<alias>/` | [accounts.md](accounts.md) |
+| 계정 | `~/.agent-hub/accounts/<alias>/`(Claude), `helpers/codex/<이름>/`(Codex), `github/`(공통 하나) | 프로젝트에 묶이지 않음. 작업마다 `proj`가 고름 ([accounts.md](accounts.md)) |
 
 ## 보안 경계
 
@@ -34,8 +34,8 @@ Mac mini
 | Docker 소켓 | 넣지 않음. `DOCKER_HOST=tcp://docker:2375`(프로젝트별 프록시)만 | 소켓을 가진 쪽은 `/Users` 아래 무엇이든 마운트할 수 있음. 컨테이너 안 래퍼는 우회되므로 프록시가 소켓을 가짐 |
 | 호스트 Docker (프록시 규칙) | 자기 프로젝트 것만 | 아래 표 |
 | 호스트 `~/.ssh`, 키체인 | 넣지 않음 | git은 `GH_TOKEN`(https)으로만 |
-| Claude 인증 | `setup-token` 토큰만 | 모델 호출만 가능. 정식 로그인은 호스트에만 |
-| OpenAI(Codex) 로그인 | 헬퍼 계정(Claude 계정과 따로 나열, `proj helper`)만: Claude 계정이 연결한 `helpers/codex/<이름>`을 `~/.codex`에 쓰기 가능으로 마운트(여러 계정이 같은 폴더를 공유 가능) | `ask-codex`·`proj task --codex`용 ([cli-auth-setup.md](cli-auth-setup.md)). Codex의 도구 호출은 시스템 훅(`cli-guard` → guard)이 통제. 호스트의 `~/.codex`는 넣지 않음 |
+| Claude 인증 | `setup-token` 토큰만. 컨테이너에 두지 않고 실행마다 환경변수로 넘김 | 모델 호출만 가능. 정식 로그인은 호스트에만 |
+| OpenAI(Codex) 로그인 | 헬퍼 계정(`proj helper`) 전부를 `/var/agent-hub/codex/`에 쓰기 가능으로 마운트, 실행마다 하나(`CODEX_HOME`) | `ask-codex`·`proj task --codex`용 ([cli-auth-setup.md](cli-auth-setup.md)). 에이전트가 로그인 폴더를 읽는 것은 `guard`가 거부하고 토큰은 출력에서 가림(완전한 차단은 아님). Codex의 도구 호출은 시스템 훅(`cli-guard` → guard)이 통제. 호스트의 `~/.codex`는 넣지 않음 |
 | 플러그인 코드·managed settings | 읽기 전용 마운트 | 플러그인 hook은 컨테이너에서 코드를 실행하므로 코드는 호스트에서만 바뀜(`proj plugin source add`·`update`). 켜는 플러그인과 옵션도 호스트 파일이라 에이전트가 바꿀 수 없음. 마켓플레이스 폴더는 모든 프로젝트에 보이지만 켜진 것만 로드됨 |
 | 빌드 순서 볼륨 `agent-hub-slots` | 모든 프로젝트가 쓰기 가능으로 공유. 잠금 파일과 실행 시간(초)만 있고 명령·프로젝트 이름은 없음 | 맥미니 전체에서 차례를 정하려면 공유가 필요. 한 프로젝트가 잘못 써도 다른 프로젝트는 최대 45분 기다린 뒤 실행 ([proj.md](proj.md) "빌드·테스트 순서") |
 | 브라우저 볼륨 `agent-hub-browsers` | 모든 프로젝트가 쓰기 가능으로 공유(`cargo-registry`처럼). Playwright가 받은 브라우저만 | 저장소마다 버전이 달라 이미지에 고정할 수 없음. 한 컨테이너가 브라우저 파일을 바꾸면 다른 프로젝트의 테스트도 그것을 실행함 ([proj.md](proj.md) "브라우저") |

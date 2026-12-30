@@ -308,6 +308,7 @@ check "codex: bash tests"              allow "$(cli codex Bash '{"command":"carg
 check "codex: bash .env"               deny  "$(cli codex Bash '{"command":"cat .env"}')"
 check "codex: bash push main"          deny  "$(cli codex Bash '{"command":"git push origin main"}')"
 check "codex: bash auth.json"          deny  "$(cli codex Bash '{"command":"cat ~/.codex/auth.json"}')"
+check "codex: another account's login"  deny  "$(cli codex Bash '{"command":"cat /var/agent-hub/codex/*/auth.json"}')"
 check "codex: bash edits config"       deny  "$(cli codex Bash '{"command":"sed -i s/a/b/ ~/.codex/config.toml"}')"
 p='*** Begin Patch\n*** Update File: src/lib.rs\n@@\n-a\n+b\n*** End Patch'
 check "codex: patch in project"        allow "$(cli codex apply_patch "{\"command\":\"$p\"}")"

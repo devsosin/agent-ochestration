@@ -11,8 +11,8 @@ HUB_LABEL=com.agent-hub.hub
 hub_dir() { printf '%s/hub' "$HUB"; }
 
 hub_account() {
-  local a="${HUB_ACCOUNT:-$DEFAULT_ACCOUNT}"
-  [ -n "$a" ] || die "set HUB_ACCOUNT (or DEFAULT_ACCOUNT) in $HUB/config"
+  local a="${HUB_ACCOUNT:-${DEFAULT_ACCOUNT:-}}"   # DEFAULT_ACCOUNT: configs from when projects had an account
+  [ -n "$a" ] || die "set HUB_ACCOUNT in $HUB/config"
   echo "$a"
 }
 

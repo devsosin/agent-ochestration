@@ -1,13 +1,13 @@
 # Projects: register, start, stop, remove; the images they run.
 #
 #? Projects
-#?   proj ls                                     projects, account of new tasks, container state; running tasks with their account
+#?   proj ls                                     projects, container state, running tasks with their account
 #?   proj new <name> [options]                   register a folder, clone a repo or create one
 #?       --repo <URL|owner/name> | --create [--public] | --workspace
-#?       --alias <별칭>  --account <alias>  --image <image>  --mem 6g  --profile dev|marketing
+#?       --alias <별칭>  --image <image>  --mem 6g  --profile dev|marketing
 #?       --allow-copy             clone although the repo is in the workspace already (otherwise that folder is opened)
 #?   proj add <workspace> <folder> [--repo <URL|owner/name> | --create [--public]]   add a repo to a workspace
-#?   proj up|down|shell <name>                   start or re-create / stop / open a shell in the container
+#?   proj up|down|shell <name>                   start or re-create / stop / open a shell in the container (shell: --account <alias>)
 #?   proj rm <name> [--purge] [--yes]            remove containers and what the agent started in Docker
 #?       --purge                  also the folder, task records and transcripts
 #? Project settings
@@ -94,8 +94,8 @@ BROWSERS_CLEAN_SH='for d in "$1"/*-[0-9]*/; do
 done'
 
 cmd_new() {
-  local name="${1:-}" repo="" create="" copy="" ws=0 account="$DEFAULT_ACCOUNT" image="" mem="6g" alias="" profile=dev dir found=""
-  valid_name "$name" || die "usage: proj new <name> [--repo URL|owner/name | --create [--public] | --workspace] [--alias 별칭] [--account A] [--image I] [--mem 6g] [--profile dev|marketing]"
+  local name="${1:-}" repo="" create="" copy="" ws=0 image="" mem="6g" alias="" profile=dev dir found=""
+  valid_name "$name" || die "usage: proj new <name> [--repo URL|owner/name | --create [--public] | --workspace] [--alias 별칭] [--image I] [--mem 6g] [--profile dev|marketing]"
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -104,7 +104,6 @@ cmd_new() {
       --public) create=public; shift ;;
       --workspace) ws=1; shift ;;
       --allow-copy) copy=1; shift ;;
-      --account) account="$2"; shift 2 ;;
       --image) image="$2"; shift 2 ;;
       --mem) mem="$2"; shift 2 ;;
       --alias) alias="$2"; shift 2 ;;
@@ -133,8 +132,8 @@ cmd_new() {
   [ ! -f "$(env_file "$name")" ] || die "project already registered: $name"
   [ "$(printf '%s' "$name" | tr 'A-Z' 'a-z')" != refs ] || die "refs is reserved for reference repos ($(tilde "$REFS_DIR"), proj ref)"
   valid_profile "$profile" || die "unknown profile: $profile (profiles: $(profiles))"
-  [ -n "$account" ] || die "no account: pass --account or set DEFAULT_ACCOUNT in $HUB/config"
-  [ -s "$(account_dir "$account")/claude.token" ] || die "account '$account' has no Claude token (proj account add $account)"
+  [ -n "$(accounts_ready)" ] || die "no Claude account: proj account add <alias> (in a terminal)"
+  github_ready
   [ -d "$HARNESS_DIR" ] || die "harness not found at $HARNESS_DIR (set HARNESS_DIR)"
 
   dir="$WORKSPACE_ROOT/$name"
@@ -155,8 +154,6 @@ cmd_new() {
   cat > "$(env_file "$name")" <<EOF
 PROJECT_NAME=$name
 PROJECT_DIR=$dir
-ACCOUNT=$account
-ACCOUNT_DIR=$(account_dir "$account")
 TASKS_DIR=$HUB/tasks/$name
 HARNESS_DIR=$HARNESS_DIR
 IMAGE=$image
@@ -169,7 +166,7 @@ EOF
   local kept=""; [ ! -f "$(settings_file "$name")" ] || kept=1   # left by an earlier proj rm
   dc "$name" up -d
   sync_lsp "$name"
-  echo "project '$name' ready: $(tilde "$dir") (account $account, image $image)"
+  echo "project '$name' ready: $(tilde "$dir") (image $image)"
   [ -z "$kept" ] || { echo "plugin settings from before proj rm are back (change: proj plugin $name add|rm <plugin>):"; plugin_ls "$name"; }
 }
 
@@ -296,9 +293,9 @@ cmd_ls() {
   local f name state states dir kind tasks t
   # One docker call for every container; a task can only run in a running one, so the others are not asked.
   states="$(docker ps -a --format '{{.Names}} {{.State}}' 2>/dev/null)" || states=""
-  # DEFAULT is the account of new tasks; a running task has its own line, as its account may differ (proj task --account).
+  # A running task has a line of its own: accounts belong to tasks, not to projects.
   # ALIAS goes last: printf pads by bytes, so Korean aliases would misalign later columns.
-  printf '%-24s %-5s %-10s %-10s %-6s %s\n' PROJECT KIND DEFAULT STATE TASKS ALIAS
+  printf '%-24s %-5s %-10s %-6s %s\n' PROJECT KIND STATE TASKS ALIAS
   for f in "$HUB"/projects/*.env; do
     [ -f "$f" ] || continue
     name="$(basename "$f" .env)"
@@ -306,8 +303,7 @@ cmd_ls() {
     tasks=""; [ "$state" != running ] || tasks="$(running_tasks "$name")"
     dir="$(project_var "$name" PROJECT_DIR)"
     if [ ! -d "$dir" ]; then kind=gone; elif is_repo "$dir"; then kind=repo; else kind=ws; fi
-    printf '%-24s %-5s %-10s %-10s %-6s %s\n' "$name" "$kind" \
-      "$(project_var "$name" ACCOUNT)" "${state:-absent}" \
+    printf '%-24s %-5s %-10s %-6s %s\n' "$name" "$kind" "${state:-absent}" \
       "$(printf '%s' "$tasks" | grep -c . || true)" "$(project_var "$name" ALIAS)"
     for t in $tasks; do printf '  - %s  %s\n' "${t##*/}" "$(run_account "$t")"; done
   done
@@ -315,10 +311,7 @@ cmd_ls() {
 
 cmd_up() {
   require_project "${1:-}"
-  if [ -n "$(project_var "$1" CONTAINER_ACCOUNT)" ]; then   # a pending account switch: up re-creates the container
-    [ -z "$(running_tasks "$1")" ] || die "$1 has running tasks and an account switch waiting for them; the next task after they finish applies it"
-    recreate_for_account "$1"; return
-  fi
+  container_ready "$1"   # up would re-create it under its running tasks
   dc "$1" up -d
 }
 cmd_down() { require_project "${1:-}"; stop_started "$1"; dc "$1" down; }
@@ -385,7 +378,13 @@ cmd_alias() { # proj alias <name> <alias, e.g. 스모크>
   echo "$name = $alias"
 }
 
-cmd_shell() {
-  require_project "${1:-}"; ensure_up "$1"
-  docker exec -it -e HEAVY_SLOTS="$HEAVY_SLOTS" -w "$(project_var "$1" PROJECT_DIR)" "$(container "$1")" bash -l
+cmd_shell() { # proj shell <name> [--account <alias>]: claude and ask-codex work in it, on the accounts used least
+  local a=""; require_project "${1:-}"
+  case "${2:-}" in '') ;; --account) a="${3:-}"; valid_name "$a" && [ -s "$(account_dir "$a")/claude.token" ] || die "account '$a' has no Claude token (proj account ls)" ;;
+    *) die "usage: proj shell <name> [--account <alias>]" ;; esac
+  ensure_up "$1"
+  [ -n "$a" ] || a="$(best_account small "$(slot_users)")"; [ -n "$a" ] || a="$(accounts_ready | head -1)"
+  [ -n "$a" ] || die "no Claude account: proj account add <alias>"
+  run_env "$a"; echo "Claude account $a" >&2
+  docker exec -it "${RUN_ENV[@]}" -e HEAVY_SLOTS="$HEAVY_SLOTS" -w "$(project_var "$1" PROJECT_DIR)" "$(container "$1")" bash -l
 }

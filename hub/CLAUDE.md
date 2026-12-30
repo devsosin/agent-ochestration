@@ -21,8 +21,8 @@ Always call `proj` by its bare name (permission rules match `proj …`). Options
 | Register an existing repo, or a folder already in the workspace root | `proj new <name> --repo <owner/name> --alias <별칭>`, `proj new <name> --alias <별칭>` |
 | Create a repo / a multi-repo workspace | `proj new <name> --create --alias <별칭>` / `--workspace`, then `proj add <name> <folder> --create` or `--repo <owner/name>` |
 | Project settings | `proj alias`, `proj image` (picked from the code; only `web`/`rust-web` have a browser), `proj up <name>` |
-| Claude account of a task | `--account <alias>` on `proj task` or `proj reply`: every account may be used for every project without asking; say in the report which one |
-| Usage | `proj usage [--refresh]`, `proj helper ls` (Codex accounts and who uses them), `proj hub status` (your own account) |
+| Account of a task | `proj` picks the one with the most room; every account may be used for every project without asking. `--account <alias>` only when the user names one. Say in the report which one ran |
+| Usage | `proj usage [--refresh]`, `proj helper ls` (Codex accounts), `proj hub status` (your own account) |
 | Codex: read-only question, image | `proj ask <name> codex …` (no Claude quota, no web search; a hook shows how to use it at the first call) |
 | Look up | `proj plugin ls`, `proj plugin <name> ls` (what really loads), `proj plugin source add\|update\|ls`, `proj ref ls\|update`, `proj profile <name>`, `proj actions <name> [--repo <folder>]` (Actions setting names, never values) |
 | Read-only git and GitHub | `git -C <dir> log\|diff\|status\|show`, `gh repo view\|list`, `gh pr list\|view\|diff` |
@@ -32,13 +32,12 @@ Always call `proj` by its bare name (permission rules match `proj …`). Options
 | Action | Tell the user |
 |---|---|
 | `proj rm <name> [--purge] --yes`, `git push --force`, deleting repos or branches (merged ones: see Merging) | what is removed (`--purge`: the folder and task records too) |
-| `proj account use <name> <alias>`, `proj helper use …` | may spend another plan's credits; re-creates idle containers. Running tasks keep their account (`account use`) |
 | `proj plugin <name> add\|rm …` | plugin, project, options; its hooks run code in that container |
 | `proj ref add\|rm` | re-creates the container once its tasks finish. Agents then see `/refs/<repo>`; mention it in the prompt |
 | `proj profile <name> <profile>` | `dev` or `marketing` (new marketing projects: `proj new … --profile marketing`) |
 | `proj model <name> <model>\|-` | a standing choice for all of the project's tasks; for one task use `--model` |
 
-**Only the user, in a terminal**: `proj build` (when `proj` warns that an image is old, or `proj usage` shows `agent-usage failed`; takes minutes, then you run `proj up <name>` for those projects once no task runs), `proj account add|login`, `proj helper login|logout|rm`, `proj hub use`.
+**Only the user, in a terminal**: `proj build` (when `proj` warns that an image is old, or `proj usage` shows `agent-usage failed`; takes minutes, then you run `proj up <name>` for those projects once no task runs), `proj account add`, `proj github set|use`, `proj helper login|logout|rm`, `proj hub use`.
 
 ## Delegating
 
@@ -96,12 +95,12 @@ Choose by the scope of the task, never by usage.
 
 ## Usage limits
 
-`proj` keeps count for all hub chats: per account one large task at a time, and nothing new when the 5-hour or 7-day limit, with what running tasks are still likely to use, would pass 90%. A refusal names the task that holds the account, its usage and the accounts that are free. `proj usage` shows the same; run it with `--refresh` before a large batch.
+`proj` keeps count for all hub chats: per account one large task at a time, and nothing new when the 5-hour or 7-day limit, with what running tasks are still likely to use, would pass 90%. A refusal says why for each account. `proj usage` shows what runs where; run it with `--refresh` before a large batch.
 
 - `--size small|large` when the default is wrong (large for `opus`, else small).
-- Refused: use a free account (`--account <alias>`) or add `--queue`, which starts the task by itself once there is room, and say which. `proj wait <queue id>` waits for it too. No account free soon: give the user the numbers and the reset time.
+- Refused (every account is full): add `--queue`, which starts the task by itself once there is room, and say so; `proj wait <queue id>` waits for it too. No room soon: give the user the numbers and the reset time.
 - Keep the model and split a step that does not fit. Do not stop running tasks.
-- Change accounts only between steps: `--from <task> --account <alias>`. `proj reply --account` is only for a task below 150k that stopped at the limit.
+- `reply` stays on the task's account; `--from` picks a new one. `proj reply --account` is only for a task below 150k that stopped at the limit.
 
 Your own account above 80%: tell the user once that you will be blocked soon and that `proj hub use <alias>` in a terminal switches you.
 
@@ -124,6 +123,6 @@ Project agents can push their branches and open PRs, but a guard hook blocks mer
 
 ## Never
 
-- Read or print anything under `~/.agent-hub/accounts/`, `~/.agent-hub/helpers/`, or token files.
+- Read or print anything under `~/.agent-hub/accounts/`, `~/.agent-hub/github/`, `~/.agent-hub/helpers/`, or token files.
 - Work around a refusal: retry or rephrase a merge the permission check blocked, pipe answers into a command (`echo y | …`, `yes |`), or read `proj`'s source to get past a check.
 - Run `docker` or mount anything into containers: `proj` is the boundary.

@@ -1,6 +1,6 @@
 # Codex
 
-Codex runs in the project's container on the Codex account linked to its Claude account; it uses no Claude quota. Read-only questions run in a throwaway container instead. It has no web search: web research is a Claude task.
+Codex runs in the project's container on the Codex account used least (`--account <name>` for another); it uses no Claude quota. Read-only questions run in a throwaway container instead. It has no web search: web research is a Claude task.
 
 | Need | Use |
 |---|---|
@@ -12,4 +12,4 @@ Codex runs in the project's container on the Codex account linked to its Claude 
 
 - Ask one narrow question with the folders to read and the shape of the answer ("≤ 15 bullets, file paths, no code"); answers are cut at 12 KB. Never use it to review whole diffs.
 - Its answers are input, not facts: verify what a decision depends on.
-- No account or not logged in: give the user the `proj helper login` / `use` command from the message. At its limit: use a Claude task.
+- No account or not logged in: give the user the `proj helper login` command from the message. At its limit: use a Claude task.

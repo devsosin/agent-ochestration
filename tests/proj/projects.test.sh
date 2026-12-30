@@ -43,7 +43,7 @@ check "repo key: another host stays apart" gitlab.com/acme/web "$(repo_key https
 ( ws="$(cd "$(mktemp -d)" && pwd -P)"; WORKSPACE_ROOT="$ws"; REFS_DIR="$ws/refs"; HARNESS_DIR="$ws/harness"; mkdir "$ws/shop"
   mk() { git init -q "$ws/$1"; git -C "$ws/$1" remote add origin "https://github.com/acme/$2"; }
   dc() { echo "dc $*"; }; docker() { :; }; sync_lsp() { :; }; fetch_repo() { [ -d "$1" ] || { echo "cloned $2"; mkdir -p "$1"; }; }
-  n() { (cmd_new "$@" --account a) 2>&1 || true; }
+  n() { (cmd_new "$@") 2>&1 || true; }
   mkdir -p "$(account_dir a)"; echo t > "$(account_dir a)/claude.token"
   mk web web.git; mk web/sub sub; mk shop/api api; mk refs/lib lib; mk harness harness
   check "new: finds the folder under another name and registers it" "1 1 0" "$(o="$(n site --repo git@github.com:Acme/web.git)"; echo "$(echo "$o" | grep -c "project 'web' ready") $(echo "$o" | grep -c '^dc web up') $(echo "$o" | grep -c cloned)")"

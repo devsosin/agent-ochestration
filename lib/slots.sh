@@ -5,11 +5,11 @@
 #
 # Hub chats do not know of each other, so proj counts for all of them: per account LARGE_SLOTS large tasks at a time, and
 # no start when the 5-hour or 7-day limit would pass USAGE_PLAN_MAX with what the running tasks and the new one are still
-# likely to use (median of past tasks of that size). Checking and taking the place happen under one lock.
+# likely to use (median of past tasks of that size). A task without --account goes to the account that is then used least. Checking and taking the place happen under one lock.
 #   $HUB/slots/lock          symlink to the pid of the proj that is checking (macOS has no flock)
 #   $HUB/slots/r.<pid>       "<account> <size> <project> [task]": a place taken by a proj that has not started its task yet
 #   $HUB/usage/history.tsv   per finished task: id, account, size, start, end, share of the 5-hour and 7-day limit it used
-#   $HUB/queue/<id>/         args, account, prompt, state (queued | started <task> | failed), out (last answer)
+#   $HUB/queue/<id>/         args, account ("any": the one with the most room), prompt, state (queued | started <task> | failed), out (last answer)
 
 busy() { echo "proj: $*" >&2; exit 75; }   # refused for now: --queue tries again (EX_TEMPFAIL)
 
@@ -113,7 +113,7 @@ slot_users() { # slot_users: "<account> <size> <project> <task|->" of every runn
     if [ -n "$id" ]; then
       if [ -z "$(find "$f" -mmin -1 2>/dev/null)" ]; then rm -f "$f"; continue; fi
       case "$seen" in *" $id "*) continue ;; esac
-      [ ! -f "$(ls -d "$HUB"/tasks/*/"$id" 2>/dev/null | head -1)/exit" ] || continue
+      [ -z "$(ls "$HUB"/tasks/*/"$id"/exit 2>/dev/null)" ] || continue
     elif ! kill -0 "$p" 2>/dev/null; then rm -f "$f"; continue; fi
     printf '%s %s\n' "$line" "$([ -n "$id" ] || echo -)"
   done
@@ -121,8 +121,31 @@ slot_users() { # slot_users: "<account> <size> <project> <task|->" of every runn
 
 short_usage() { usage_line "$1" | sed 's/  *$//'; }
 
+expected() { # expected <account> <size> <slot_users output>: "<window> <used now> <used with the running tasks and this one> <reset> <status>"
+  local a="$1" size="$2" mine need="" id s use got w u r st n
+  mine="$(printf '%s\n' "$3" | awk -v a="$1" '$1 == a')"
+  while read -r _ s _ id; do   # what the running ones are still likely to use
+    [ -n "$id" ] || continue
+    use="$(typical_use "$a" "$s")"; [ -n "$use" ] || continue
+    got=""; [ "$id" = - ] || got="$(log_usage "$(task_dir "$id")")"
+    need="$need$use ${got:-0 0}
+"
+  done <<EOF
+$mine
+EOF
+  use="$(typical_use "$a" "$size")"; [ -z "$use" ] || need="$need$use 0 0
+"
+  while read -r w u r st; do
+    case "$w" in '') continue ;; five_hour) n=1 ;; seven_day) n=2 ;; *) n=0 ;; esac
+    printf '%s' "$need" | awk -v n="$n" -v w="$w" -v u="$u" -v r="$r" -v st="$st" \
+      '{ d = n ? $n - $(n + 2) : 0; if (d > 0) t += d } END { printf "%s %s %.4f %s %s\n", w, u, u + t, r, st }'
+  done <<EOF
+$(usage_windows "$a")
+EOF
+}
+
 room() { # room <account> <size> <slot_users output>: why the account cannot take the task now; nothing when it can
-  local a="$1" size="$2" users="$3" held n need="" id s use got w u r st extra
+  local a="$1" size="$2" users="$3" held n w u t r st max
   held="$(printf '%s\n' "$users" | awk -v a="$a" '$1 == a && $2 == "large" {print $4 " (" $3 ")"}')"
   n="$(printf '%s' "$held" | grep -c . || true)"
   if [ "$size" = large ] && [ "$n" -ge "$(large_slots "$a")" ]; then
@@ -131,28 +154,27 @@ room() { # room <account> <size> <slot_users output>: why the account cannot tak
   # An account that nothing runs on and that is hardly used has no more room later: never wait for it.
   if [ -z "$(printf '%s\n' "$users" | awk -v a="$a" '$1 == a')" ] \
     && [ -z "$(usage_windows "$a" | awk '$4 == "rejected" || $2 >= 0.2')" ]; then return; fi
-  while read -r _ s _ id; do   # what the running ones are still likely to use
-    [ -n "$id" ] || continue
-    use="$(typical_use "$a" "$s")"; [ -n "$use" ] || continue
-    got=""; [ "$id" = - ] || got="$(log_usage "$(task_dir "$id")")"
-    need="$need$use ${got:-0 0}
-"
-  done <<EOF
-$(printf '%s\n' "$users" | awk -v a="$a" '$1 == a')
-EOF
-  use="$(typical_use "$a" "$size")"; [ -z "$use" ] || need="$need$use 0 0
-"
-  while read -r w u r st; do
-    case "$w" in five_hour) n=1 ;; seven_day) n=2 ;; *) continue ;; esac
-    extra="$(printf '%s' "$need" | awk -v n="$n" '{ d = $n - $(n + 2); if (d > 0) t += d } END { print t + 0 }')"
-    if [ "$st" = rejected ] || awk -v u="$u" -v e="$extra" -v m="$USAGE_PLAN_MAX" 'BEGIN { exit !(u + e > m + 1e-9) }'; then
-      awk -v w="$([ "$n" = 1 ] && echo 5-hour || echo 7-day)" -v u="$u" -v e="$extra" -v m="$USAGE_PLAN_MAX" -v t="$(date -r "$r" '+%m/%d %H:%M')" \
-        'BEGIN { printf "its %s limit is at %.0f%%, with the tasks about %.0f%% (limit %.0f%%), reset %s\n", w, u * 100, (u + e) * 100, m * 100, t }'
+  while read -r w u t r st; do
+    [ -n "$w" ] || continue
+    # Other windows (one model's weekly limit) are not planned with. allowed_warning (sent from ~75%) still works.
+    case "$w" in five_hour) w=5-hour max="$USAGE_PLAN_MAX" ;; seven_day) w=7-day max="$USAGE_PLAN_MAX" ;; *) max="$USAGE_MAX" ;; esac
+    if [ "$st" = rejected ] || awk -v u="$u" -v t="$t" -v m="$max" -v h="$USAGE_MAX" 'BEGIN { exit !(t > m + 1e-9 || u >= h) }'; then
+      awk -v w="$w" -v u="$u" -v t="$t" -v m="$max" -v r="$(date -r "$r" '+%m/%d %H:%M')" \
+        'BEGIN { printf "its %s limit is at %.0f%%, with the tasks about %.0f%% (limit %.0f%%), reset %s\n", w, u * 100, t * 100, m * 100, r }'
       return
     fi
   done <<EOF
-$(usage_windows "$a")
+$(expected "$a" "$size" "$users")
 EOF
+}
+
+best_account() { # best_account <size> <slot_users output> [accounts to take last]: the one with room that is used least after this task
+  local a
+  for a in $(accounts_ready); do
+    [ -z "$(room "$a" "$1" "$2")" ] || continue
+    printf '%s %s %s\n' "$(expected "$a" "$1" "$2" | awk -v x="$(case " ${3:-} " in *" $a "*) echo 10 ;; *) echo 0 ;; esac)" \
+      '$3 > m { m = $3 } END { printf "%.4f", m + x }')" "$(printf '%s\n' "$2" | awk -v a="$a" '$1 == a { n++ } END { print n + 0 }')" "$a"
+  done | LC_ALL=C sort -k1,1n -k2,2n -k3 | head -1 | cut -d' ' -f3
 }
 
 free_accounts() { # free_accounts <not this one> <size> <slot_users output>: the ways out of a refusal
@@ -164,17 +186,38 @@ free_accounts() { # free_accounts <not this one> <size> <slot_users output>: the
   printf 'Free accounts:%s\nUse one (--account <alias>), or --queue: it starts by itself once there is room' "${free:- none}"
 }
 
-take_place() { # take_place <account> <size> <project>: takes a place for the task about to start, or says why not (exit 75)
-  # Called again by launch for the same start: a proj's own place does not count.
-  local a="$1" size="$2" users why=""
-  slot_lock
-  users="$(slot_users)"
-  if [ "$(printf '%s' "$users" | grep -c . || true)" -ge "$MAX_TASKS" ]; then
-    slot_unlock; busy "MAX_TASKS=$MAX_TASKS tasks already running (proj status); or add --queue"
-  fi
-  case "$a" in codex:*) ;; *) why="$(room "$a" "$size" "$users")" ;; esac
-  [ -n "$why" ] || printf '%s %s %s\n' "$a" "$size" "$3" > "$HUB/slots/r.$$"
+PLACE_ACCOUNT=""   # set by take_place
+take_place() { # take_place <account|codex:<name>|""> <size> <project>: takes a place for the task about to start, or says why not
+  # (exit 75). Without an account: on the one with the most room. launch asks again for the same start: the place is there.
+  local want="$1" size="$2" a="" users why="" asked=" " last=""
+  if [ -n "$want" ] && [ "$(cat "$HUB/slots/r.$$" 2>/dev/null || true)" = "$want $size $3" ]; then PLACE_ACCOUNT="$want"; return; fi
+  case "$want" in '') [ -n "$(accounts_ready)" ] || die "no Claude account: proj account add <alias> (in a terminal)" ;;
+    codex:*) ;; *) usage_fresh "$want" || usage_probe "$want" ;; esac
+  while :; do
+    slot_lock
+    users="$(slot_users)"
+    if [ "$(printf '%s' "$users" | grep -c . || true)" -ge "$MAX_TASKS" ]; then
+      slot_unlock; busy "MAX_TASKS=$MAX_TASKS tasks already running (proj status); or add --queue"
+    fi
+    case "$want" in
+      '') a="$(best_account "$size" "$users" "$last")" ;;
+      codex:*) a="$want" ;;
+      *) a="$want"; why="$(room "$a" "$size" "$users")" ;;
+    esac
+    # Only the chosen one is asked for newer limits (not under the lock), then the choice is made again. An account that
+    # does not answer (token expired?) looks unused: it comes last.
+    if [ -z "$want" ] && [ -n "$a" ] && ! usage_fresh "$a"; then
+      case "$asked" in *" $a "*) ;; *)
+        slot_unlock; usage_probe "$a"; asked="$asked$a "; usage_fresh "$a" || last="$last $a"; continue ;;
+      esac
+    fi
+    break
+  done
+  [ -z "$a" ] || [ -n "$why" ] || { printf '%s %s %s\n' "$a" "$size" "$3" > "$HUB/slots/r.$$"; PLACE_ACCOUNT="$a"; }
   slot_unlock
+  [ -n "$a" ] || busy "no room for a $size task on any account:
+$(for a in $(accounts_ready); do printf '  %s  %s\n' "$a" "$(room "$a" "$size" "$users")"; done)
+Add --queue: it starts by itself once there is room"
   [ -n "$why" ] || return 0
   busy "no room for a $size task on account $a: $why
   $a  $(short_usage "$a")
@@ -203,7 +246,7 @@ queue_try() { # queue_try <id>: runs the command as given, without --queue. 0 st
   return "$rc"
 }
 
-queue_add() { # queue_add <account> <prompt> <task|reply> <args without --queue>...: starts it now if there is room, else keeps it
+queue_add() { # queue_add <account|any> <prompt> <task|reply> <args without --queue>...: starts it now if there is room, else keeps it
   local id q acct="$1" rc=0
   while id="q$(date +%y%m%d-%H%M%S)-$(printf '%04d' $((RANDOM % 10000)))"; do mkdir -p "$HUB/queue"; ! mkdir "$HUB/queue/$id" 2>/dev/null || break; done
   q="$HUB/queue/$id"
@@ -235,8 +278,9 @@ queue_run() { # the runner: tries the waiting tasks in order until none is left.
     held=" "
     for id in $(queue_waiting); do
       # In order per account: a later one must not take the room an earlier one waits for.
-      acct="$(cat "$HUB/queue/$id/account")"; case "$held" in *" $acct "*) continue ;; esac
-      queue_try "$id" || held="$held$acct "
+      # One that waits for something else (its folder, its running task) holds nobody up.
+      acct="$(cat "$HUB/queue/$id/account")"; case "$held" in *" $acct "*|*" any "*) continue ;; esac
+      queue_try "$id" || ! grep -q '^proj: no room' "$HUB/queue/$id/out" || held="$held$acct "
       [ "$(queue_state "$id")" = queued ] || echo "$(date '+%F %T') $id $(queue_state "$id")"
     done
     [ -z "$(queue_waiting)" ] || sleep "$QUEUE_POLL"

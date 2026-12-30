@@ -64,7 +64,7 @@ check "refused: exit 75, the holder, the free accounts" "75 yes yes no" "$rc $(s
   three')"
 check "an account without a token is not offered" "no" "$(says "$o" notoken)"
 check "a refused start takes no place" "" "$(ls "$HUB/slots")"
-at one 0.97 0.1; o="$( (usage_ok one large) 2>&1)" && rc=0 || rc=$?
+at one 0.97 0.1; o="$( (take_place one large demo) 2>&1)" && rc=0 || rc=$?
 check "over the hard limit: exit 75 and the free accounts too" "75 yes" "$rc $(says "$o" "  two  5h 5%")"; at one 0.10 0.10
 check "MAX_TASKS" yes "$(says "$( (MAX_TASKS=1; take_place two small demo) 2>&1 || true)" 'MAX_TASKS=1 tasks already running')"
 running_tasks() { :; }
@@ -79,6 +79,19 @@ check "a started task holds its place until its pid is there" "two large demo t9
 mkdir -p "$T/t9"; echo 0 > "$T/t9/exit"; check "but not once it ended" "" "$(slot_users)"
 rm -r "$T/t9"; touch -t 202001010000 "$HUB/slots/r.99999999"; check "nor for ever" "" "$(slot_users; ls "$HUB/slots")"
 ln -s 99999999 "$HUB/slots/lock"; slot_lock; check "a dead proj's lock is broken" "$$" "$(readlink "$HUB/slots/lock")"; slot_unlock
+
+# Without an account: the one with room that is used least after this task.
+pick() { (usage_probe() { echo "$1" >> "$HUB/asked"; }; take_place "" "$1" demo; echo "$PLACE_ACCOUNT") 2>&1; rm -f "$HUB/slots/r.$$"; }
+at one 0.30 0.10; at two 0.20 0.10; at three 0.10 0.60
+check "auto: the fullest limit counts, 5-hour or 7-day" two "$(pick small)"
+check "auto: past the one with a large task" one "$(running_tasks() { echo "$T/r1"; }; echo ACCOUNT=two >> "$T/r1/meta"; pick large)"
+check "auto: what the running task still needs counts" one "$(running_tasks() { echo "$T/r1"; }; at two 0.27 0.1; pick small)"
+at one 0.95 0.1; at two 0.1 0.95; at three 0.91 0.1; o="$(pick small)"
+check "auto: none has room, each with its reason" "yes yes yes" "$(says "$o" 'one  its 5-hour limit is at 95%') $(says "$o" 'two  its 7-day limit is at 95%') $(says "$o" 'Add --queue')"
+at one 0.5 0.1; at two 0.4 0.1; at three 0.01 0.1; touch -t 202001010000 "$HUB/usage/three.jsonl"; rm -f "$HUB/asked"
+check "auto: an account that does not answer comes last; only the choice is asked" "two three" "$(pick small) $(cat "$HUB/asked")"
+check "auto: but it is used when nothing else has room" three "$(at one 0.95 0.1; at two 0.95 0.1; pick small)"
+for a in one two three; do at "$a" 0.10 0.10; done
 
 # Eight at the same moment, one place. Each is a process of its own, like hub chats.
 cat > "$HUB/try.sh" <<EOF
@@ -107,9 +120,11 @@ case "$1" in
 esac
 EOF
 chmod +x "$HUB/bin/docker"
-printf 'PROJECT_NAME=demo\nPROJECT_DIR=%s\nACCOUNT=one\nIMAGE=x\nPROFILE=dev\n' "$HUB/work" > "$(env_file demo)"
+printf 'PROJECT_NAME=demo\nPROJECT_DIR=%s\nIMAGE=x\nPROFILE=dev\n' "$HUB/work" > "$(env_file demo)"
 printf 'MAX_TASKS=9\nQUEUE_POLL=1\nWORKSPACE_ROOT=%s\nCLAUDE_BIN=/nonexistent\n' "$HUB" > "$HUB/config"
 at one 0.1 0.1
+# Only account one here: with more, the queued tasks would start at once.
+rm -r "$HUB/accounts/two" "$HUB/accounts/three"
 P() { PATH="$HUB/bin:$PATH" "$REPO_DIR/bin/proj" "$@"; }
 first="$(P task demo --size large one 2>"$HUB/err" | sed 's/ .*//')"
 check "a task starts and its size is recorded" large "$(meta "$T/$first" SIZE)"
@@ -117,7 +132,7 @@ o="$(P task demo --model opus two 2>&1)" && rc=0 || rc=$?
 check "a second large one is refused, nothing left behind" "75 yes 1" "$rc $(says "$o" "$first (demo)") $(ls "$T" | grep -c "^$(date +%y%m%d)")"
 o="$(P task demo --model opus --queue - <<< 'second
 prompt' 2>&1)"; q="$(printf '%s\n' "$o" | sed -n 's/^queued as \(q[0-9-]*\):.*/\1/p')"
-check "--queue: kept, listed by queue and status" "yes yes" "$(says "$(P queue)" "$q  queued  task demo  account one  second") $(says "$(P status)" "$q  queued")"
+check "--queue: kept, listed by queue and status" "yes yes" "$(says "$(P queue)" "$q  queued  task demo  account any  second") $(says "$(P status)" "$q  queued")"
 check "wait on a queued task: times out with the reason" "yes 3" "$(o="$(P wait "$q" 1)" && rc=0 || rc=$?; echo "$(says "$o" "still waits after 1s") $rc")"
 kill "$(cat "$T/$first/pid")"; echo 0 > "$T/$first/exit"
 i=0; while [ "$(queue_state "$q")" = queued ] && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
@@ -129,7 +144,7 @@ check "wait on the queue id then shows the task" yes "$(says "$(P wait "$q" 20)"
 sleep 1.5; check "the runner ends with the queue" "" "$(readlink "$HUB/queue/runner" || true)"
 third="$(P task demo --size large --queue three | sed -n '1s/ .*//p')"
 check "--queue with room: starts at once, no entry" "yes 1" "$([ -f "$T/$third/pid" ] && echo yes || echo no) $(ls -d "$HUB"/queue/q* | grep -c .)"
-o="$(P reply "$third" --queue more)"; q="$(printf '%s\n' "$o" | sed -n 's/^queued as \(q[0-9-]*\):.*/\1/p')"
+at one 0.1 0.1; o="$(P reply "$third" --queue more)"; q="$(printf '%s\n' "$o" | sed -n 's/^queued as \(q[0-9-]*\):.*/\1/p')"
 check "a reply waits for the running task; its prompt is untouched" "yes three" "$(says "$o" "$third is still running") $(cat "$T/$third/prompt.txt")"
 check "queue rm" "$q taken out|nothing waits" "$(P queue rm "$q")|$(P queue)"
 check "queue rm takes only queue ids" "usage" "$(P queue rm ../tasks 2>&1 | grep -o usage || true)"

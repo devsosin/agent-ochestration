@@ -80,7 +80,7 @@ echo "the full one" > "$HUB/tasks/demo/old2/transcript.md"; cmd_transcript old2 
 check "logs: an earlier full transcript stays" "the full one" "$(cat "$HUB/tasks/demo/old2/transcript.md")"
 check "logs: reply points to --from" "--from old1" "$( (cmd_reply old1 more) 2>&1 | grep -o -- '--from old1' || true)"
 mk cx s-cx 40 "$ok"; printf 'AGENT=codex\nWORKDIR=%s\n' "$HUB" >> "$HUB/tasks/demo/cx/meta"; cmd_clean demo >/dev/null
-( launch() { :; }; cmd_reply cx more )
+( launch() { :; }; can_launch() { :; }; cmd_reply cx more )
 check "logs: a Codex task's reply unpacks the log" "cx/log.jsonl" "$(cd "$HUB/tasks/demo" && ls cx/log.jsonl*)"
 echo x > "$HUB/tasks/demo/heavy.log"; cmd_clean demo >/dev/null
 check "heavy.log: a small one stays" x "$(cat "$HUB/tasks/demo/heavy.log")"
