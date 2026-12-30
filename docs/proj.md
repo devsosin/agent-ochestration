@@ -14,8 +14,9 @@
 | `proj reply <task> [--account <alias>] [--size small\|large] [--queue] <지시…\|->` | 같은 세션을 이어서 실행 (`--resume`). `--account`는 이번부터 그 작업의 계정을 바꿈(한도에 걸린 작업을 다른 계정으로 이어 가기). Codex 작업은 대화가 그 계정에만 있어 못 바꿈. 체크아웃이 다른 브랜치로 옮겨 갔으면 변경이 없을 때 작업 브랜치로 다시 전환. 세션 파일이나 작업 폴더가 없으면 실행하지 않고 `--from`을 안내 |
 | `proj queue [rm <id>]` | 자리를 기다리는 작업 목록 / 하나 빼기 (아래 "계정별 자리와 대기열") |
 | `proj wait <task\|대기 id> [초]` | 작업이 끝날 때까지 기다렸다가 `status` 출력 (기본 1800초, 넘으면 종료 코드 3). 메인 에이전트는 이것으로 기다림 |
-| `proj status [task\|name]` | 첫 줄에 전체 실행 중 작업 수와 한도(`tasks running 1/4 (MAX_TASKS)`), 이어서 작업 목록(작업마다 마지막 실행의 계정과 context 크기, 삭제된 프로젝트 제외) 또는 한 작업의 상태·계정(`account`, 마지막 실행)·모델(`model`, 마지막 실행에서 Claude가 보고한 실제 모델)·context·비용·결과 보고. context는 메인 에이전트의 마지막 답변 때 입력 토큰(`input` + `cache_read` + `cache_creation`, `184k`처럼 표시). `reply`로 이어 갈지 `--from`으로 새로 시작할지 정하는 데 씀. Codex 작업은 `-` |
-| `proj logs <task> [-f]` | 에이전트(Claude 또는 Codex)의 메시지와 도구 호출 요약 (`-f` 실시간, 작업이 끝나면 멈춤) |
+| `proj status [name] [--all]` | 첫 줄에 전체 실행 중 작업 수와 한도(`tasks running 1/4 (MAX_TASKS)`), 이어서 실행 중 작업, 마지막에 끝난 10개(끝난 순서), 대기 중 작업. 한 줄에 상태·마지막 실행의 계정·context·크기·모델·비용·지시 첫 줄. 이름을 주면 그 프로젝트만, `--all`은 끝난 작업 전부. 삭제된 프로젝트는 제외 |
+| `proj status <task> [<task>…]` | 하나면 상태·계정·모델(마지막 실행에서 Claude가 보고한 실제 모델)·context·비용·결과 보고, 여럿이면 위와 같은 한 줄씩. context는 메인 에이전트의 마지막 답변 때 입력 토큰(`input` + `cache_read` + `cache_creation`, `184k`처럼 표시)으로, `reply`로 이어 갈지 `--from`으로 새로 시작할지 정하는 데 씀. Codex 작업은 `-`. 압축된 로그의 모델·비용은 목록에서 `-` |
+| `proj logs <task> [--all\|-f]` | 에이전트(Claude 또는 Codex)의 메시지와 도구 호출 중 마지막 40개 (`--all` 전부, `-f` 실시간, 작업이 끝나면 멈춤) |
 | `proj diff <task>` | 커밋 안 된 변경, base 이후 작업 브랜치 커밋, diffstat, VS Code로 여는 경로 |
 | `proj transcript <task>` | 대화 기록 `transcript.md`를 만들고 경로를 출력 (진행 중이면 그 시점까지). 다른 명령은 만들지 않음. 아래 "대화 기록" |
 | `proj close <task>` | 체크아웃 작업: 아무것도 지우지 않음. 작업 브랜치에 있고 변경이 없으면 기본 브랜치로 돌아감. worktree 작업: worktree 삭제(브랜치 유지), 커밋 안 된 변경이 있으면 거부 |

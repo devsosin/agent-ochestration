@@ -14,9 +14,9 @@
 #?       --codex                  Codex does the task, not Claude (not with --merge, --model, --size, --queue)
 #?   proj reply <task> [--account <alias>] [--size small|large] [--queue] <prompt...|->   continue the task's session (from now on with that account)
 #?   proj wait <task|queue id> [secs]                     wait until it ends (default 1800 s), then show its status
-#?   proj status [task|name]                     running count and task list with accounts and context size, or one task's
-#?                                               state, model, context, cost, result
-#?   proj logs <task> [-f]                       messages and tool calls
+#?   proj status [name] [--all]                  running count, running and waiting tasks, the last 10 that ended (--all: every one)
+#?   proj status <task> [<task>...]              one task: state, model, context, cost, result; several: one line each
+#?   proj logs <task> [--all|-f]                 messages and tool calls: the last 40, all, or live
 #?   proj transcript <task>                      write the conversation to transcript.md and print its path
 
 # Task dir: $HUB/tasks/<project>/<id>/ — meta (KEY=value), prompt.txt, prompts.log, log.jsonl,
@@ -464,9 +464,13 @@ cmd_reply() {
 
 cmd_status() {
   local d state
-  case "${1:-}" in q[0-9]*) if [ -d "$HUB/queue/$1" ]; then printf 'queued   %s\nstate    %s\n' "$1" "$(queue_state "$1")"; cat "$HUB/queue/$1/out"; return; fi ;; esac
-  if [ -n "${1:-}" ] && [ -f "$(env_file "$1")" ]; then status_list "$1"; return; fi
+  [ $# -gt 1 ] || case "${1:-}" in q[0-9]*) if [ -d "$HUB/queue/$1" ]; then printf 'queued   %s\nstate    %s\n' "$1" "$(queue_state "$1")"; cat "$HUB/queue/$1/out"; return; fi ;; esac
+  case " $* " in *" --all "*) [ $# -le 2 ] || die "usage: proj status [name] [--all] | <task> [<task>...]"
+    [ "${1:-}" != --all ] || shift
+    case "${1:-*}" in --all|'*') status_list '*' all ;; *) [ -f "$(env_file "$1")" ] || die "unknown project: $1 (proj ls)"; status_list "$1" all ;; esac; return ;; esac
   if [ -z "${1:-}" ]; then status_list "*"; return; fi
+  if [ $# -gt 1 ]; then status_tasks "$@"; return; fi
+  if [ -f "$(env_file "$1")" ]; then status_list "$1"; return; fi
   d="$(task_dir "$1")"; state="$(task_state "$d")"
   printf 'task     %s\nproject  %s\nstate    %s\nbranch   %s\nworkdir  %s\ncreated  %s\n' \
     "$1" "$(meta "$d" PROJECT)" "$state" "$(meta "$d" BRANCH)" \
@@ -488,24 +492,72 @@ cmd_status() {
   if [ -s "$d/stderr.log" ]; then echo; echo "--- stderr (tail)"; tail -5 "$d/stderr.log"; fi
 }
 
-status_list() { # status_list <project|"*">: checks running tasks once for the whole list, not per task
-  local p d project running state prompt
+STATUS_RECENT=10   # ended tasks in proj status without --all
+STATUS_ROW='%-19s %-20s %-8s %-10s %-7s %-5s %-12s %-7s %s\n'
+
+status_head() { # shellcheck disable=SC2059
+  printf "$STATUS_ROW" TASK PROJECT STATE ACCOUNT CONTEXT SIZE MODEL COST PROMPT; }
+
+status_row() { # status_row <task dir> <running_tasks output>: one line of proj status
+  local d="$1" state prompt="" size=- facts="- -"
+  if [ -f "$d/exit" ]; then state="$(task_state "$d")"
+  else case $'\n'"$2"$'\n' in *$'\n'"$d"$'\n'*) state=running ;; *) state=lost ;; esac; fi
+  IFS= read -r prompt 2>/dev/null < "$d/prompt.txt" || true
+  if [ "$(meta "$d" AGENT)" != codex ]; then
+    size="$(task_size "$d")"
+    # The end of the log has both. Archived logs are not unpacked for a list.
+    [ ! -s "$d/log.jsonl" ] || facts="$(tail -c 262144 "$d/log.jsonl" | jq -Rnr '
+      reduce (inputs | fromjson? | objects) as $e ({m: "-", c: "-"};
+        if $e.type == "assistant" and $e.parent_tool_use_id == null and (($e.message.model // "") | startswith("claude-")) then .m = ($e.message.model | ltrimstr("claude-"))
+        elif $e.type == "result" and $e.total_cost_usd then .c = "$" + ($e.total_cost_usd * 100 | round / 100 | tostring) else . end)
+      | "\(.m) \(.c)"' 2>/dev/null || true)"
+    [ -n "$facts" ] || facts="- -"
+  fi
+  # shellcheck disable=SC2059
+  printf "$STATUS_ROW" "${d##*/}" "$(basename "$(dirname "$d")")" "$state" "$(run_account "$d")" "$(task_context "$d")" "$size" \
+    "${facts% *}" "${facts##* }" "${prompt:0:60}"
+}
+
+status_tasks() { # status_tasks <task|queue id>...: one line each
+  local id d running; running="$(running_tasks)"
+  status_head
+  for id; do
+    case "$id" in q[0-9]*) if [ -d "$HUB/queue/$id" ]; then queue_lines | awk -v i="$id" '$1 == i'; continue; fi ;; esac
+    d="$(task_dir "$id" 2>/dev/null)" || { echo "$id unknown task"; continue; }
+    status_row "$d" "$running"
+  done
+}
+
+ended_tasks() { # ended_tasks <project|"*"> <running_tasks output>: task dirs, the last ended first. Not inline in $(…): bash 3.2 and case
+  local p d
+  for p in "$HUB"/tasks/$1/; do
+    p="${p%/}"; [ -f "$(env_file "${p##*/}")" ] || continue   # project removed with `proj rm`
+    for d in "$p"/*/; do
+      d="${d%/}"; [ -f "$d/meta" ] || continue
+      if [ -f "$d/exit" ]; then printf '%s\0' "$d/exit"; continue; fi
+      case $'\n'"$2"$'\n' in *$'\n'"$d"$'\n'*) ;; *) printf '%s\0' "$d/meta" ;; esac   # lost
+    done
+  done | xargs -0 stat -f '%m %N' 2>/dev/null | sort -k1,1rn -k2r | sed -e 's/^[0-9]* //' -e 's,/[a-z]*$,,' || true
+}
+
+status_list() { # status_list <project|"*"> [all]: running tasks, then ended ones, the last ended first; checks what runs once for all
+  local p d running ended n ids
   running="$(running_tasks)"
   printf 'tasks running %s/%s (MAX_TASKS)\n' "$(printf '%s' "$running" | grep -c . || true)" "$MAX_TASKS"
-  printf '%-19s %-20s %-8s %-10s %-7s %s\n' TASK PROJECT STATE ACCOUNT CONTEXT PROMPT
-  for p in "$HUB"/tasks/$1/; do
-    p="${p%/}"; project="${p##*/}"
-    [ -f "$(env_file "$project")" ] || continue   # project removed with `proj rm`
-    for d in "$p"/*/; do
-      d="${d%/}"
-      [ -f "$d/meta" ] || continue
-      if [ -f "$d/exit" ]; then state="$(task_state "$d")"
-      else case $'\n'"$running"$'\n' in *$'\n'"$d"$'\n'*) state=running ;; *) state=lost ;; esac; fi
-      prompt=""; IFS= read -r prompt 2>/dev/null < "$d/prompt.txt" || true
-      printf '%-19s %-20s %-8s %-10s %-7s %s\n' "${d##*/}" "$project" "$state" "$(run_account "$d")" "$(task_context "$d")" "${prompt:0:60}"
-    done
+  status_head
+  ended="$(ended_tasks "$1" "$running")"
+  n="$(printf '%s' "$ended" | grep -c . || true)"
+  printf '%s\n' "$running" | while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    p="$(basename "$(dirname "$d")")"; [ "$1" = '*' ] || [ "$1" = "$p" ] || continue
+    [ ! -f "$(env_file "$p")" ] || status_row "$d" "$running"
   done
-  [ "$1" != "*" ] || queue_lines
+  printf '%s\n' "$ended" | awk -v n="$([ -n "${2:-}" ] || echo "$STATUS_RECENT")" 'n == "" || NR <= n' | while IFS= read -r d; do
+    [ -z "$d" ] || status_row "$d" ""
+  done
+  if [ "$1" = '*' ]; then queue_lines
+  else ids=" $(queue_tasks | awk -v p="$1" '$1 == p { print $2 }' | tr '\n' ' ')"; queue_lines | awk -v ids="$ids" 'index(ids, " " $1 " ")'; fi
+  [ -n "${2:-}" ] || [ "$n" -le "$STATUS_RECENT" ] || echo "($((n - STATUS_RECENT)) older: proj status$([ "$1" = '*' ] || echo " $1") --all)"
 }
 
 # One line per step of a task log: Claude stream-json, or Codex --json events (--codex tasks).
@@ -525,9 +577,10 @@ LOG_JQ='if .type == "assistant" then .message.content[]?
   elif .type == "error" then "error: \(.message // "?")"
   else empty end'
 
+LOGS_RECENT=40   # messages and calls in proj logs without --all
 cmd_logs() {
-  local d filter
-  [ -n "${1:-}" ] || die "usage: proj logs <task> [-f]"
+  local d filter items n
+  [ -n "${1:-}" ] || die "usage: proj logs <task> [--all|-f]"
   d="$(task_dir "$1")"
   filter="$LOG_JQ"
   if [ "${2:-}" = -f ] && ! archived "$d"; then
@@ -537,7 +590,13 @@ cmd_logs() {
     wait_task "$d" 86400 || true
     sleep 1; pkill -P "$p" 2>/dev/null || true; kill "$p" 2>/dev/null || true
   else
-    task_log "$d" | jq -r "$filter" || true
+    if [ "${2:-}" = --all ]; then task_log "$d" | jq -r "$filter" || true
+    else
+      # One JSON string per line, so that 40 counts messages and calls, not lines of text.
+      items="$(task_log "$d" | jq -c "$filter" || true)"; n="$(printf '%s' "$items" | grep -c . || true)"
+      [ "$n" -le "$LOGS_RECENT" ] || echo "($((n - LOGS_RECENT)) earlier: proj logs $1 --all)"
+      printf '%s\n' "$items" | tail -n "$LOGS_RECENT" | jq -r .
+    fi
     [ ! -s "$d/stderr.log" ] || { echo "--- stderr"; cat "$d/stderr.log"; }
   fi
 }
