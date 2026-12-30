@@ -149,7 +149,7 @@ pick_helper() { # pick_helper <tool> [fresh]: the logged-in helper account used 
     f="$(helper_usage_file "$t" "$h")"
     printf '%s %s\n' "$(jq -r --argjson now "$(date +%s)" '([.windows[] | select(.resets_at == null or .resets_at > $now) | .used] | max // 0)
       + (if .error then 10 else 0 end)' "$f" 2>/dev/null || echo 0)" "$h"
-  done | LC_ALL=C sort -k1,1n -k2 | head -1 | cut -d' ' -f2
+  done | env LC_ALL=C sort -k1,1n -k2 | head -1 | cut -d' ' -f2
 }
 
 need_helper() { # need_helper <tool> [name]: that helper account, or the one used least; dies when it cannot be used

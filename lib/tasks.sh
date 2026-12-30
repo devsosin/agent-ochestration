@@ -86,7 +86,7 @@ running_tasks() { # running_tasks [project] -> task dirs; one docker exec per pr
 
 result_field() { # last result event's field from log.jsonl
   # grep first: it drops nearly the whole log, which jq is slow to parse; jq then picks the real result events.
-  task_log "$1" | LC_ALL=C grep -F '"result"' 2>/dev/null \
+  task_log "$1" | env LC_ALL=C grep -F '"result"' 2>/dev/null \
     | jq -rs --arg k "$2" '[.[] | select(.type == "result")] | last | .[$k] // empty' 2>/dev/null || true
 }
 
@@ -121,7 +121,7 @@ task_result() { # the final answer: Claude's result event, or the last Codex mes
   if [ "$(meta "$1" AGENT)" = codex ]; then [ ! -f "$1/result.md" ] || cat "$1/result.md"; return; fi
   # A Stop hook (work log, issue, Rust check) makes the agent go on, and its last words are then about that only:
   # show what it had reported at each of those stops of the last run, too.
-  task_log "$1" | LC_ALL=C grep -E '"subtype":"init"|"type":"text"' 2>/dev/null | jq -nr '
+  task_log "$1" | env LC_ALL=C grep -E '"subtype":"init"|"type":"text"' 2>/dev/null | jq -nr '
     reduce (inputs | select(.parent_tool_use_id == null)) as $e ({};
       ([$e.message.content[]? | select(.type == "text") | .text] | join("\n\n")) as $t
       | if $e.subtype == "init" then {}

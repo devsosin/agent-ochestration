@@ -44,7 +44,7 @@ accounts_ready() { local d; for d in "$HUB"/accounts/*/; do [ ! -s "$d/claude.to
 
 log_usage() { # log_usage <task dir>: "<5h> <7d>", the share of the limits its run(s) added; nothing when the log has no limits
   # A window that was reset on the way counts from 0 again.
-  { task_log "$1" || true; } | LC_ALL=C grep -F '"rate_limit_event"' | jq -nr '
+  { task_log "$1" || true; } | env LC_ALL=C grep -F '"rate_limit_event"' | jq -nr '
     reduce (inputs | .rate_limit_info.unifiedWindows? // empty | to_entries[]) as $e ({};
       $e.value as $v | .[$e.key] as $o
       | .[$e.key] = {r: $v.resetsAt, u: $v.utilization, n: (if $o == null then 0
@@ -190,7 +190,7 @@ best_account() { # best_account <size> <slot_users output> [accounts to take las
     x=0; case " ${3:-} " in *" $a "*) x=10 ;; esac   # not inside $(…): bash 3.2 cannot parse case there
     printf '%s %s %s\n' "$(expected "$a" "$1" "$2" | awk -v x="$x" \
       '$3 > m { m = $3 } END { printf "%.4f", m + x }')" "$(printf '%s\n' "$2" | awk -v a="$a" '$1 == a { n++ } END { print n + 0 }')" "$a"
-  done | LC_ALL=C sort -k1,1n -k2,2n -k3 | head -1 | cut -d' ' -f3
+  done | env LC_ALL=C sort -k1,1n -k2,2n -k3 | head -1 | cut -d' ' -f3
 }
 
 free_accounts() { # free_accounts <not this one> <size> <slot_users output>: the ways out of a refusal
