@@ -51,13 +51,15 @@ dc() { # dc <name> <compose args...>
     shared_volume "$SLOTS_VOLUME" "$(project_var "$name" IMAGE)" "builds and tests will not wait for each other"
     shared_volume "$BROWSERS_VOLUME" "$(project_var "$name" IMAGE)" "repos cannot keep their Playwright browsers" ;;
   esac
-  local refs rc=0; refs="$(refs_override "$name")"   # read-only reference repos (proj ref), if any
+  local refs build rc=0; build="$(build_override "$name")"   # build folders on volumes (proj build-dir), if any
+  refs="$(refs_override "$name")"   # read-only reference repos (proj ref), if any
   # The Relay secret must exist even while Relay is off (empty key); a project without a key does not get the address either.
   local rurl="" rkey; rkey="$(relay_token_file "$name")"
   ( umask 077; [ -f "$rkey" ] || : > "$rkey" ); [ ! -s "$rkey" ] || rurl="$RELAY_URL"
   # Shell env beats --env-file, so projects made before these variables existed get them too.
   MANAGED_SETTINGS="$(settings_file "$name")" PLUGINS_DIR="$PLUGINS_DIR" RELAY_URL="$rurl" RELAY_TOKEN_FILE="$rkey" \
-    docker compose -p "$(compose_name "$name")" --env-file "$(env_file "$name")" -f "$COMPOSE_FILE" ${refs:+-f "$refs"} "$@" || rc=$?
+    docker compose -p "$(compose_name "$name")" --env-file "$(env_file "$name")" -f "$COMPOSE_FILE" ${refs:+-f "$refs"} ${build:+-f "$build"} "$@" || rc=$?
+  case "$rc $* " in "0 up "*) build_owner "$name" ;; esac
   return "$rc"
 }
 

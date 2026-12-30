@@ -41,7 +41,7 @@ Runtime state lives outside the repo (never commit it):
 
 | Path (host) | Contents |
 |---|---|
-| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `HUB_ACCOUNT`, `MAX_TASKS`, `USAGE_PLAN_MAX`, `LARGE_SLOTS`, `QUEUE_POLL`, `HEAVY_SLOTS`, `ASK_DIRS`, `CLEAN_HOURS`, `LOG_DAYS`, `BROWSER_DAYS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
+| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `HUB_ACCOUNT`, `MAX_TASKS`, `USAGE_PLAN_MAX`, `LARGE_SLOTS`, `QUEUE_POLL`, `HEAVY_SLOTS`, `ASK_DIRS`, `CLEAN_HOURS`, `LOG_DAYS`, `BROWSER_DAYS`, `BUILD_DAYS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
 | `~/.agent-hub/accounts/<alias>/`, `github/` | `claude.token` per Claude account; one `gh.token` and `git.env` (commit name) for all projects (`proj github`) — secrets, mode 700/600. No project has an account: each run gets one from `proj` (`lib/slots.sh`) |
 | `~/.agent-hub/helpers/codex/<name>/` | helper accounts: one ChatGPT OAuth login each (`proj helper login`); all of them mounted writable at `/var/agent-hub/codex` in every project (shared by mounting, never copied), each run gets the least used one as `CODEX_HOME` |
 | `~/.agent-hub/projects/<name>.env` | compose variables for one project |
@@ -52,7 +52,7 @@ Runtime state lives outside the repo (never commit it):
 | `~/.agent-hub/sessions/<name>/` | Claude Code session files of that project's container (bind mount of `/home/node/.claude/projects`), source of `transcript.md`; a task's files go when its log is archived (`LOG_DAYS`) |
 | `~/.agent-hub/usage/<alias>.jsonl`, `usage/helpers/<tool>.<name>.jsonl` | latest Claude rate-limit probe per Claude account; Codex plan limits per helper account (`proj usage --refresh`, `image/agent-usage`) |
 | `~/.agent-hub/usage/history.tsv`, `slots/`, `queue/<id>/` | what finished tasks used of the limits; lock and places of starting tasks; tasks waiting for room (`lib/slots.sh`) |
-| `~/.agent-hub/idle.log`, `clean.stamp`, `browsers.stamp` | `proj idle` runs from launchd (`com.agent-hub.idle`); last automatic cleanup of worktrees and logs, and of unused Playwright browsers |
+| `~/.agent-hub/idle.log`, `clean.stamp`, `browsers.stamp`, `builds.stamp` | `proj idle` runs from launchd (`com.agent-hub.idle`); last automatic cleanup of worktrees and logs, of unused Playwright browsers, and of unused build folders |
 | `~/.agent-hub/hub-settings.json` | `hub/settings.json` with paths rewritten for `WORKSPACE_ROOT`/`AGENT_HUB_HOME` (`proj hub run`) |
 | `~/.agent-hub/hub/` | hub working dir (`CLAUDE.md` symlink, `hub.log`); launchd: `~/Library/LaunchAgents/com.agent-hub.hub.plist` |
 | `~/.agent-hub/hub/projects/<name>/HUB.md` | what the hub needs to direct that project today (current state, what the user stressed, needed facts; no history), written by the hub (not in the checkout: an edited, committed file there blocks `proj task`); `hub/.notes-state/` holds which chat has seen which version, `hub/.relay-cache/` the last copies of Relay documents named by `relay:` lines |
@@ -75,7 +75,7 @@ Runtime state lives outside the repo (never commit it):
 - Project containers never get the Docker socket, host `~/.ssh`, or the hub's Claude login — whoever holds the socket controls every bind-mountable path under `/Users`. They use host Docker only through their own `docker` proxy service (`dockerproxy/server.py`), which limits them to objects labelled `agent-hub.project=<name>` and bind mounts inside the project dir. Widen its rules only with the user's agreement; never label the `agent` or `docker` services, and never let a project write `agent-hub:*` images.
 - Mount the project dir at the same absolute path in the container — git worktrees store absolute paths, and the host (VS Code, hub) must open worktrees the container created.
 - `bin/proj` and `lib/` must run on macOS `/bin/bash` 3.2: no `${x,,}`, associative arrays, `mapfile`.
-- `proj rm` removes the project's containers, its Claude config volume, and the containers/networks/volumes labelled `agent-hub.project=<name>` (user decision: projects keep their compose/seed so these can be re-created). Never delete a project directory (except `--purge` checks), unlabelled volumes, or the shared `cargo-*`, `agent-hub-slots` and `agent-hub-browsers` volumes from code.
+- `proj rm` removes the project's containers, its Claude config and build volumes (`proj build-dir`), and the containers/networks/volumes labelled `agent-hub.project=<name>` (user decision: projects keep their compose/seed so these can be re-created). Never delete a project directory (except `--purge` checks), unlabelled volumes, or the shared `cargo-*`, `agent-hub-slots` and `agent-hub-browsers` volumes from code.
 - No unscoped `docker system prune` / `volume prune` — it deletes other projects' data. Clean up per compose project (`harness:cleanup`).
 - Secrets: never print token values or write them to logs, commits, or chat. Read them only from `/run/secrets` inside containers.
 

@@ -328,7 +328,7 @@ cmd_rm() { # proj rm <name> [--purge] [--yes]
   done
   [ -z "$(running_tasks "$name")" ] || die "$name has running tasks"
   dir="$(project_var "$name" PROJECT_DIR)"
-  what="containers, Claude config volume, and the containers/volumes/networks the agent started (label agent-hub.project=$name)"
+  what="containers, Claude config and build volumes, and the containers/volumes/networks the agent started (label agent-hub.project=$name)"
   if [ "$purge" = 1 ]; then
     root="$(cd "$WORKSPACE_ROOT" && pwd -P)"
     case "$dir" in "$root"/?*) ;; *) die "refusing to delete $dir: not inside $root" ;; esac
@@ -346,7 +346,7 @@ $unsaved"
   rm_started "$name"
   dc "$name" down -v
   # The plugin settings stay for the next proj new; not in the task records, which the container can write.
-  rm -f "$(env_file "$name")" "$(refs_file "$name")" "$(relay_token_file "$name")"
+  rm -f "$(env_file "$name")" "$(refs_file "$name")" "$(build_file "$name")" "$(relay_token_file "$name")"
   if [ "$purge" = 1 ]; then
     rm -f "$(settings_file "$name")"
     rm -rf "$dir" "$HUB/tasks/$name" "$HUB/sessions/$name" "$(hub_dir)/projects/$name"
