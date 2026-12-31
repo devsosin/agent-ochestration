@@ -234,7 +234,7 @@ launch() { # launch <task dir> [session id to resume]
   image_stale "$project"
   run_env "$acct"
   # Detached inside the container so the run outlives this shell; the sh pid marks it running.
-  docker exec -d "${RUN_ENV[@]}" ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" -e AGENT_HUB_TASK_SHA="$(start_sha "$d")" -e AGENT_HUB_TASK_BRANCH="$(meta "$d" BRANCH)" -e AGENT_HUB_TASK_ID="$id" -e RELAY_SPACE="$(relay_space "$project")" -e HEAVY_SLOTS="$HEAVY_SLOTS" "$(container "$project")" sh -c '
+  docker exec -d "${RUN_ENV[@]}" ${merge:+-e AGENT_HUB_ALLOW_MERGE=1} -e AGENT_HUB_TASK_ISSUES="$(task_issues "$d")" -e AGENT_HUB_TASK_START="$(date +%s)" -e AGENT_HUB_TASK_SHA="$(start_sha "$d")" -e AGENT_HUB_TASK_BRANCH="$(meta "$d" BRANCH)" -e AGENT_HUB_TASK_ID="$id" -e RELAY_SPACE="$(relay_space "$project")" -e HEAVY_SLOTS="$HEAVY_SLOTS" -e AGENT_HUB_CONTEXT_MAX="$TASK_CONTEXT_MAX" "$(container "$project")" sh -c '
     t="$1"; w="$2"; s="$3"; shift 3
     echo $$ > "$t/pid"
     cd "$w" || { echo 127 > "$t/exit"; exit 0; }
@@ -312,7 +312,7 @@ base_start() { # base_start <repo> <branch>: origin/<branch> when the local bran
 earlier_note() { # earlier_note <task dir>: for a --from task
   local f; f="$(meta "$1" FROM)"; [ -n "$f" ] || return 0
   [ "$f" != "$(meta "$1" BRANCH)" ] || f="This branch"   # it goes on in the earlier task's worktree
-  printf ' %s holds earlier work on this topic from another session: read its git log and its diff against the default branch before you continue.' "$f"
+  printf ' %s holds earlier work on this topic from another session. If its plan (docs/plans/) has a "Read next" list, read the plan, those lines and the git log, and open more only when a step needs it. Otherwise read its git log and its diff against the default branch before you continue.' "$f"
 }
 folder_users() { # folder_users <folder> [not this task dir]: tasks that run in this very folder, or were started there within the last minute
   local t

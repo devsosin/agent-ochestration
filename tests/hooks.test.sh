@@ -479,21 +479,28 @@ check "pr: gh failure after create is silent" "" "$(prp 'gh pr create -t t -b "C
 check "pr: gh failure after merge is silent" "" "$(prp 'gh pr merge 8' 2>&1)"
 rm "$G/fail"; check "pr: other commands are silent" "" "$(prp 'gh pr view 8')"
 
-# context-stop: once at 150k and once at 200k, from the transcript's last answer.
+# context-stop: once at 90% of the limit and once at it, from the transcript's last answer.
 C="$T/ctx"; mkdir -p "$C/tasks/t1" "$C/repo"; git init -q "$C/repo"
 used() { printf '{"type":"assistant","isSidechain":%s,"message":{"usage":{"input_tokens":5,"cache_read_input_tokens":%s,"cache_creation_input_tokens":1000}}}\n' "${2:-false}" "$1" >> "$C/log"; }
 ctx() { # ctx [more input]: the level told, "-" for nothing
   local none='{}'; o="$(jq -nc --arg t "$C/log" --arg c "$C/repo" --argjson m "${1:-$none}" '{transcript_path: $t, cwd: $c} + $m' \
     | AGENT_HUB_TASKS_DIR="$C/tasks" AGENT_HUB_TASK_ID="${ID-t1}" "$H/context-stop" | jq -r .hookSpecificOutput.additionalContext)"
-  case "$o" in '') echo - ;; *'Left: nothing'*) printf '%s\n' "$o" | grep -oE '[0-9]+k' ;; *) echo "? $o" ;; esac
+  case "$o" in '') echo - ;; *'Left: nothing'*) printf '%s\n' "$o" | grep -oE '[0-9]+k' | head -1 ;; *) echo "? $o" ;; esac
 }
-used 140000; used 300000 true; check "context: under 150k, a subagent's answer does not count" - "$(ctx)"
-used 155000
+used 170000; used 300000 true; check "context: under 180k, a subagent's answer does not count" - "$(ctx)"
+used 185000
 check "context: silent in a subagent, a merge task, outside a task" "- - -" "$(ctx '{"agent_id":"a"}') $(AGENT_HUB_ALLOW_MERGE=1 ctx) $(ID= ctx)"
 touch "$C/repo/.git/MERGE_HEAD"; o="$(ctx)"; rm "$C/repo/.git/MERGE_HEAD"
-check "context: not in the middle of a merge, then told once" "- 156k -" "$o $(ctx) $(ctx)"
+check "context: not in the middle of a merge, then told once" "- 186k -" "$o $(ctx) $(ctx)"
 used 205000; check "context: again at 200k, once" "206k -" "$(ctx) $(ctx)"
-check "context: noted for proj status" "150 156005|200 206005|" "$(tr '\n' '|' < "$C/tasks/t1/context")"
+check "context: noted for proj status" "180 186005|200 206005|" "$(tr '\n' '|' < "$C/tasks/t1/context")"
+lim() { mkdir -p "$C/tasks/$2"; AGENT_HUB_CONTEXT_MAX="$1" ID="$2" ctx; }
+check "context: another limit, also one that is no number" "206k - 206k" "$(lim 100000 l1) $(lim 300000 l2) $(lim 200k l3)"
+check "context: another limit is noted as such" 100 "$(cut -d' ' -f1 "$C/tasks/l1/context")"
+raw() { mkdir -p "$C/tasks/$2"; jq -nc --arg t "$C/log" --arg c "$C/repo" '{transcript_path: $t, cwd: $c}' | AGENT_HUB_CONTEXT_MAX="$1" AGENT_HUB_TASKS_DIR="$C/tasks" AGENT_HUB_TASK_ID="$2" "$H/context-stop" | jq -r .hookSpecificOutput.additionalContext; }
+part() { printf '%s' "$1" | grep -oE "$2" | head -1; }
+o="$(raw 220000 l4)"; check "context: before the limit: the piece in hand, checks and PR, what to read next" "piece in hand|pull request are left, finish those|\"Read next\"" "$(part "$o" 'piece in hand')|$(part "$o" 'pull request are left, finish those')|$(part "$o" '"Read next"')"
+check "context: at the limit" "That is the limit" "$(part "$(raw 200000 l5)" 'That is the limit')"
 check "context: no record folder, silent" - "$(ID=gone ctx 2>/dev/null)"
 head -c 400000 /dev/zero | tr '\0' x | jq -Rc '{type: "user", text: .}' >> "$C/log"; mkdir "$C/tasks/t2"
 check "context: found before a long tail" 206k "$(ID=t2 ctx)"

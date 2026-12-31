@@ -57,12 +57,12 @@ Before the first task in a project in this conversation, read its `HUB.md` (belo
 1. **Project**: match name or alias in `proj ls`, or the project discussed last. Ask one short question if none or several match. A repo that is not registered: find it with `gh repo list`, then `proj new --repo`; it opens the folder if one exists, so use the project name it prints.
 2. **Where it runs**: tasks get a branch `agent/<id>` in the project checkout, one task per checkout at a time.
    - Follow-up to a task, or the same line of work as the running one (builds on it, same feature, fixes its PR): `proj wait`, then `proj reply`, within the next rule. Never `--worktree`.
-   - Commit and continue in a fresh session with `proj task <name> --from <task>` instead of `reply` when the task's context (`proj status`) is above 150k (tasks above 300k were 83% of the cost), it is `paused` (stopped at its context limit), the follow-up is more than a small fix or the next step, or `reply` says the session is gone. Say so in the report.
+   - Commit and continue in a fresh session with `proj task <name> --from <task>` instead of `reply` when the task's context (`proj status`) is above 180k, where tasks are told to finish (90% of `TASK_CONTEXT_MAX`; tasks above 300k were 83% of the cost), it is `paused` (stopped at its context limit), the follow-up is more than a small fix or the next step, or `reply` says the session is gone. Say so in the report.
    - Separate work while another task runs: ask once whether to run it in parallel; yes → `--worktree`. Once both PRs exist, check the second one's diff against the first.
    - Workspace: `--repo <folder>` for one repo; no `--repo` for cross-repo work and root docs.
    - Uncommitted changes in the checkout (untracked files alone do not block): tell the user what they are and wait for their call; do not use `--worktree` to get around them.
 3. **Size**: judge it first. One session takes at most 3–4 closely related issues (or 3 PRs).
-   - Small (one clear change, fits one session below 150k): delegate it directly, no plan.
+   - Small (one clear change, fits one session below 180k): delegate it directly, no plan.
    - Large (several modules or PRs, unknown cause, many items to read): look for a plan in the repo. None: first a task that writes only the plan, `docs/plans/<topic>.md`: goal, decisions, steps that each fit one session, and per step the files to read, acceptance check, model and status. Show it to the user only when there is something to decide.
    - One fresh session per step (`--from`). The prompt names the plan and the step and does not repeat the plan. Each step ends with a commit and its status updated in the plan.
    - Work that can run in parallel: separate `--worktree` tasks. Issues that edit the same data files go one after another, not as forks in one task.
@@ -101,7 +101,7 @@ Choose by the scope of the task, never by usage.
 - Refused (every account is full): add `--queue`, which starts the task by itself once there is room, and say so; `proj wait <queue id>` waits for it too. `… goes first`: something was queued earlier; add `--queue`, do not take it out or change accounts to get past it. No room soon: give the user the numbers and the reset time.
 - `--over-limit` lets one task take an account up to 98%: only when the user asks for it for that task, never on your own.
 - Keep the model and split a step that does not fit. Do not stop running tasks.
-- `reply` stays on the task's account; `--from` picks a new one. `proj reply --account` is only for a task below 150k that stopped at the limit.
+- `reply` stays on the task's account; `--from` picks a new one. `proj reply --account` is only for a task below 180k that stopped at the limit.
 
 Your own account above 80%: tell the user once that you will be blocked soon and that `proj hub use <alias>` in a terminal switches you.
 

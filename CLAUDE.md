@@ -13,7 +13,7 @@ mac-agent/
 ├── image/                   # Agent image: Dockerfile (targets base, web, rust, rust-web) + files copied into it
 │   ├── managed-settings.json  # default managed settings; bin/proj copies it per project (harness switch AGENT_HUB_HARNESS)
 │   ├── settings/            # permission + hook profiles: common.json + one team file (dev, marketing), merged per project
-│   ├── hooks/               # guard (.env, Codex logins, folder, settings, secrets, merge gate), secrets (denies printing tokens, redacts tool output and log.jsonl), pr-check (dev, tasks given an issue: link in the PR, issue updated before the end), cli-guard (Codex calls → guard), context-stop (tells a task at 150k/200k context to commit, note what is left in the plan and stop), pause-push (then pushes that task's branch), worklog → /usr/local/lib/agent-hub/hooks
+│   ├── hooks/               # guard (.env, Codex logins, folder, settings, secrets, merge gate), secrets (denies printing tokens, redacts tool output and log.jsonl), pr-check (dev, tasks given an issue: link in the PR, issue updated before the end), cli-guard (Codex calls → guard), context-stop (tells a task at 90% of `TASK_CONTEXT_MAX` (200k) and at the limit to commit, note what is left in the plan and stop), pause-push (then pushes that task's branch), worklog → /usr/local/lib/agent-hub/hooks
 │   ├── agent-run            # loads the GitHub token, then execs claude (web images: with mcp.json)
 │   ├── ask-codex            # headless Codex CLI (read-only analysis, --write, --image; --task runs proj task --codex)
 │   ├── heavy, shim          # machine-wide queue for builds and tests; shim = cargo and pnpm on PATH
@@ -41,7 +41,7 @@ Runtime state lives outside the repo (never commit it):
 
 | Path (host) | Contents |
 |---|---|
-| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `HUB_ACCOUNT`, `MAX_TASKS`, `USAGE_PLAN_MAX`, `LARGE_SLOTS`, `QUEUE_POLL`, `HEAVY_SLOTS`, `ASK_DIRS`, `CLEAN_HOURS`, `LOG_DAYS`, `BROWSER_DAYS`, `BUILD_DAYS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
+| `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `HUB_ACCOUNT`, `MAX_TASKS`, `TASK_CONTEXT_MAX`, `USAGE_PLAN_MAX`, `LARGE_SLOTS`, `QUEUE_POLL`, `HEAVY_SLOTS`, `ASK_DIRS`, `CLEAN_HOURS`, `LOG_DAYS`, `BROWSER_DAYS`, `BUILD_DAYS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
 | `~/.agent-hub/accounts/<alias>/`, `github/` | `claude.token` per Claude account; one `gh.token` and `git.env` (commit name) for all projects (`proj github`) — secrets, mode 700/600. No project has an account: each run gets one from `proj` (`lib/slots.sh`) |
 | `~/.agent-hub/helpers/codex/<name>/` | helper accounts: one ChatGPT OAuth login each (`proj helper login`); all of them mounted writable at `/var/agent-hub/codex` in every project (shared by mounting, never copied), each run gets the least used one as `CODEX_HOME` |
 | `~/.agent-hub/projects/<name>.env` | compose variables for one project |

@@ -181,7 +181,7 @@ rep() { { echo '{"type":"system","subtype":"init"}'; ev assistant m1 "$1"; [ -z 
 add a row"; ev assistant m2 "$2"; }; jq -nc --arg r "${2:-$1}" '{type: "result", is_error: false, result: $r}'; } > "$td/log.jsonl"; }
 echo 0 > "$td/exit"; echo PROJECT=demo > "$td/meta"
 rep "All good. Left: x"; check "paused: not without a notice" "done" "$(task_state "$td")"
-echo '150 152345' > "$td/context"
+echo '180 152345' > "$td/context"
 rep "Did A.
 **Left:** docs/plans/a.md, step 3"; check "paused: work is left" "paused docs/plans/a.md, step 3" "$(task_state "$td") $(task_left "$td")"
 rep "Left: docs/plans/a.md, step 3" "row added"; check "paused: also when a stop hook made it go on" "paused" "$(task_state "$td")"
@@ -313,6 +313,7 @@ has() { grep -c -- "$1" "$w/exec.out" || true; }
 ( stubs; cmd_task demo hi ) > "$w/out" 2>/dev/null; id="$(sed 's/ .*//' "$w/out")"; td="$HUB/tasks/demo/$id"
 check "task: the least used account, named in the answer" "tok-two two 1" "$(ran) $(meta "$td" ACCOUNT) $(grep -c 'account two' "$w/out")"
 check "task: token value not on the command line" 0 "$(sed '1s/^[^|]*|//' "$w/exec.out" | grep -c tok-two || true)"
+check "task: gets the context limit" 1 "$(has AGENT_HUB_CONTEXT_MAX=200000)"
 check "task: no Codex login, no CODEX_HOME" 0 "$(has CODEX_HOME)"
 echo 0 > "$td/exit"; use two 0.5; printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-acc"}' > "$td/log.jsonl"
 mkdir -p "$HUB/sessions/demo/-a"; : > "$HUB/sessions/demo/-a/s-acc.jsonl"

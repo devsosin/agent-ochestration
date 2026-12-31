@@ -11,6 +11,7 @@ HARNESS_DIR="${HARNESS_DIR:-$WORKSPACE_ROOT/harness}"
 REFS_DIR="$WORKSPACE_ROOT/refs"            # reference repo clones (proj ref), mounted read-only at /refs/<repo>
 RELAY_URL="${RELAY_URL:-}"; RELAY_URL="${RELAY_URL%/}"   # Relay server: hub/hooks/hub-notes, proj relay
 MAX_TASKS="${MAX_TASKS:-2}"
+TASK_CONTEXT_MAX="${TASK_CONTEXT_MAX:-200000}"   # tokens of context at which a task stops; told to finish at 90% (image/hooks/context-stop)
 HEAVY_SLOTS="${HEAVY_SLOTS:-2}"           # builds and tests at once on this machine, per lane (image/heavy); 0 = no queue
 SLOTS_VOLUME=agent-hub-slots
 BROWSERS_VOLUME=agent-hub-browsers        # Playwright browsers the repos download, kept across containers
