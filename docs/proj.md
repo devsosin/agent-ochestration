@@ -400,17 +400,19 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 |---|---|
 | `running` | 컨테이너 안에서 실행 중 |
 | `done` | 정상 종료 |
-| `paused` | context 한도 안내(150k, 200k)를 받고 남은 일을 계획에 적은 뒤 멈춤. `proj status <id>`가 남은 일과 이어 갈 `--from` 명령을 보여 줌 (아래 "context 한도") |
+| `paused` | context 한도 안내(기본 180k, 200k)를 받고 남은 일을 계획에 적은 뒤 멈춤. `proj status <id>`가 남은 일과 이어 갈 `--from` 명령을 보여 줌 (아래 "context 한도") |
 | `failed` | 오류 종료. `proj status <id>`의 결과와 stderr 확인 (`Not logged in`이면 토큰 문제) |
 | `lost` | 종료 기록 없이 끝남 (컨테이너 재시작 등). `proj reply`로 이어서 실행 |
 
 ## context 한도
 
-긴 세션은 호출마다 전체 context를 다시 보내서 비용이 가장 크다. 훅 `context-stop`(PostToolUse, 공통 프로필)이 150k와 200k에 한 번씩, 하던 부분만 끝내 커밋하고 남은 일을 `docs/plans/<topic>.md`에 적은 뒤 멈추라고 알린다.
+긴 세션은 호출마다 전체 context를 다시 보내서 비용이 가장 크다. 훅 `context-stop`(PostToolUse, 공통 프로필)이 `TASK_CONTEXT_MAX`(기본 200k)의 90%와 100%에 한 번씩, 하던 부분만 끝내 커밋하고 남은 일을 `docs/plans/<topic>.md`에 적은 뒤 멈추라고 알린다. 알리기만 하고 세션을 강제로 끊지는 않는다.
 
 | 항목 | 내용 |
 |---|---|
 | 크기 | 훅 입력에는 창 크기만 있어서 대화 기록(`transcript_path`) 끝의 마지막 응답 `usage`로 계산 (`proj status`와 같음). 한 호출 늦을 수 있음 |
+| 검사·PR 단계 | 변경을 다 마쳤고 검사, 그에 따른 수정, push, PR만 남았으면 그 단계를 끝내고 멈추게 함 |
+| 이어받기 | 계획에 `Read next` 목록(파일, 줄 범위, 함수, 이유. 10줄까지)을 적게 하고, `--from` 작업은 그 줄부터 읽음. 실측: 이어받은 세션이 첫 수정 전에 context 89k(시작 약 34k)를 씀 |
 | 한 번에 늘어나는 양 | 도구 출력 하나를 제한 (`agent-run`): Bash 1만 자(넘으면 파일로 저장하고 2 KB 미리보기), Read 약 2만 자(`CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=5000`). 250개 작업 실측: 2~3만 자 출력 여러 개를 한 단계에 나란히 실행해 최대 114k 토큰이 늘었음. 출력이 여러 개면 여전히 한도를 넘어설 수 있음 |
 | 알리지 않는 때 | subagent, `--merge` 작업, merge·rebase 도중(끝난 뒤 첫 호출에서 알림), `proj shell`, Codex 작업 |
 | 기록 | `tasks/<name>/<id>/context`에 `<단계> <토큰>`. 실행마다 새로 시작 |
@@ -444,6 +446,7 @@ awk -v a=2026-12-27 -v b=2026-12-28 '$1>=a && $1<=b { split($4,w,"="); split($5,
 | `HARNESS_DIR` | `$WORKSPACE_ROOT/harness` | 〃 |
 | `MAX_TASKS` | `2` (전체 동시 실행. 넘으면 거부. `proj`가 실행마다 config를 읽으므로 재시작 없이 바로 반영, `proj status` 첫 줄에 표시) | 〃 |
 | `HEAVY_SLOTS` | `2` (동시에 돌 빌드·테스트 수. "빌드·테스트 순서") | 〃 |
+| `TASK_CONTEXT_MAX` | `200000` (작업이 멈추는 context 토큰. 90%에서 마무리하라고 먼저 알림. 새로 시작하는 실행부터 적용) | 〃 |
 | `USAGE_MAX` | `0.95` (Claude·Codex 계정의 한도 중 하나라도 넘으면 새 작업 거부) | 〃 |
 | `USAGE_PLAN_MAX` | `0.90` (Claude 계정의 현재 사용률 + 작업들이 더 쓸 예상량이 넘으면 새 작업 거부). 계정 하나만 다르게: `"0.90 sosin=0.98"`(최대 0.98) | 〃 |
 | `LARGE_SLOTS` | `1` (계정마다 동시에 돌 큰 작업 수. 계정별로는 `"1 sosin=2"`) | 〃 |

@@ -1,6 +1,7 @@
 #!/bin/sh
-# PostToolUse: tells a task's agent at 150k and again at 200k tokens of context to finish the piece in hand, commit, write
-# what is left into the plan and stop. Long sessions cost the most, because every call sends the whole context again.
+# PostToolUse: tells a task's agent at 90% of its context limit (AGENT_HUB_CONTEXT_MAX: TASK_CONTEXT_MAX of proj, 200k) to
+# finish the piece in hand, commit, write what is left into the plan and stop, and once more at the limit. It never ends the
+# session itself; work that is already in its checks or pull request is to finish that. Long sessions cost the most, because every call sends the whole context again.
 # Hook input has the window size but not the tokens used, so they are read from the end of the transcript: the usage of
 # the main agent's last answer, counted like proj status (task_context). It may be one call behind.
 # Silent for subagents, in merge tasks, and in the middle of a merge or rebase (the next call after it tells).
@@ -19,14 +20,18 @@ for n in 262144 8388608; do
   [ -z "$c" ] || break
 done
 level=0
-[ "${c:-0}" -lt 150000 ] || level=150
-[ "${c:-0}" -lt 200000 ] || level=200
+max="${AGENT_HUB_CONTEXT_MAX:-}"; case "$max" in ''|0*|*[!0-9]*) max=200000 ;; esac
+warn=$((max / 10 * 9))
+[ "${c:-0}" -lt "$warn" ] || level=$((warn / 1000))
+[ "${c:-0}" -lt "$max" ] || level=$((max / 1000))
 seen="$(tail -1 "$mark" 2>/dev/null | cut -d' ' -f1)"
 [ "$level" -gt "${seen:-0}" ] || exit 0
 g="$(git -C "$(f .cwd)" rev-parse --absolute-git-dir 2>/dev/null)"
 push="proj pushes the branch when you have stopped"; [ -n "$g" ] || push="push the branch of each repository you changed"
 [ -z "$g" ] || for x in MERGE_HEAD CHERRY_PICK_HEAD rebase-merge rebase-apply; do [ ! -e "$g/$x" ] || exit 0; done
 echo "$level $c" >> "$mark" 2>/dev/null || exit 0   # not noted: it would come after every call
-jq -nc --arg p "$push" --arg k "$((c / 1000))k" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext:
-  "Context is at \($k) tokens. Finish only the piece in hand and commit it. Write what is left into the plan of this work (docs/plans/<topic>.md; create it if there is none), commit everything that belongs to the work, new files too, and stop (\($p)): a fresh session goes on from there. Do not start another piece. End your report with one line: \"Left: <plan path>, <next step>\", or \"Left: nothing\" when the task is complete."}}'
+say="Finish only the piece in hand; do not start another."
+[ "$c" -lt "$max" ] || say="That is the limit: stop at the next point where the work can be committed."
+jq -nc --arg p "$push" --arg s "$say" --arg m "$((max / 1000))k" --arg k "$((c / 1000))k" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext:
+  "Context is at \($k) tokens (limit \($m)). \($s) If all changes are made and only the checks, the fixes they ask for, the push or the pull request are left, finish those and then stop. Otherwise write what is left into the plan of this work (docs/plans/<topic>.md; create it if there is none), with a list \"Read next\": at most 10 lines \"path:from-to, name of the function or section, what for\", only what the next step needs, line numbers as after your last commit. It replaces the list that is there. Commit everything that belongs to the work, new files too, and stop (\($p)): a fresh session goes on from there. End your report with one line: \"Left: <plan path>, <next step>\", or \"Left: nothing\" when the task is complete."}}'
 exit 0
