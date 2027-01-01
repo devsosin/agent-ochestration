@@ -80,6 +80,43 @@ echo "more" | "$C" --task --resume th-9 - >/dev/null 2>&1
 check "codex --task --resume continues the thread" "resume th-9 -" "$(tail -3 "$ARGS" | tr '\n' ' ' | sed 's/ $//')"
 check "codex --resume needs --task" 2 "$("$C" --resume th-9 x 2>/dev/null; echo $?)"
 
+# Model and effort.
+"$C" --model gpt-x --effort high x >/dev/null 2>&1
+check "codex --model, --effort" "-m gpt-x -c model_reasoning_effort=\"high\"" "$(grep -A3 -x -- -m "$ARGS" | tr '\n' ' ' | sed 's/ $//')"
+check "codex --effort takes a word" 2 "$("$C" --effort 'a"b' x 2>/dev/null; echo $?)"
+
+# Relay's MCP server: only with a key and the address; the key is in the environment of codex, never in its arguments.
+sed "s#/run/secrets/relay_token#$t/mcp_token#; s#/usr/local/lib/agent-hub/hooks/secrets#$t/bin/fake-secrets#" "$C" > "$t/bin/ask-codex-relay"
+printf '#!/bin/bash\nsed s/ro-mcp-key-012345/[REDACTED]/g\n' > "$t/bin/fake-secrets"; chmod +x "$t/bin/"*
+R="$t/bin/ask-codex-relay"; : > "$t/mcp_token"
+RELAY_URL=https://relay.test "$R" x >/dev/null 2>&1; hasnt "codex: no MCP server without a key" mcp_servers "$ARGS"
+printf ro-mcp-key-012345 > "$t/mcp_token"
+"$R" x >/dev/null 2>&1; hasnt "codex: no MCP server without the address" mcp_servers "$ARGS"
+export RELAY_URL=https://relay.test
+for m in "" --write --task; do
+  FAKE_OUT="key ro-mcp-key-012345" "$R" $m ${m:+--last "$t/last.md"} x > "$t/out" 2>/dev/null || "$R" $m x > "$t/out" 2>/dev/null
+  has "codex ${m:-read}: MCP server relay" 'mcp_servers.relay.url="https://relay.test/mcp"' "$ARGS"
+  hasnt "codex ${m:-read}: key not in the arguments" ro-mcp-key "$ARGS"
+  has "codex ${m:-read}: key in codex's environment" AGENT_HUB_RELAY_TOKEN=ro-mcp-key "$ARGS.env"
+  has "codex ${m:-read}: but not in its commands'" 'shell_environment_policy.exclude=["AGENT_HUB_RELAY_TOKEN"]' "$ARGS"
+done
+check "codex: MCP read tools only" "list_workspaces list_items search_items get_item list_manuals get_manual get_work" \
+  "$(sed -n 's/^mcp_servers.relay.enabled_tools=//p' "$ARGS" | jq -r 'join(" ")')"
+"$R" x >/dev/null 2>&1; has "codex: a helper is told about Relay" "MCP server relay" "$STDIN"
+check "codex: key redacted in the answer" "key [REDACTED]" "$(FAKE_OUT="key ro-mcp-key-012345" "$R" x 2>/dev/null)"
+FAKE_OUT="key ro-mcp-key-012345" "$R" --task --last "$t/last.md" x >/dev/null 2>&1
+check "codex: key redacted in a task's result" "key [REDACTED]" "$(cat "$t/last.md")"
+printf acct-key-0123456789 > "$HOME/.codex/relay.token"
+"$R" --task x >/dev/null 2>&1
+has "codex --task: the account's Relay key" AGENT_HUB_RELAY_TOKEN=acct-key "$ARGS.env"; hasnt "codex --task: that key not in the arguments" acct-key "$ARGS"
+check "codex --task: may record work, not propose" "get_work start_work add_result" "$(sed -n 's/^mcp_servers.relay.enabled_tools=//p' "$ARGS" | jq -r '.[6:] | join(" ")')"
+"$R" --write x >/dev/null 2>&1
+has "codex helper runs keep the project's key" AGENT_HUB_RELAY_TOKEN=ro-mcp-key "$ARGS.env"; hasnt "codex helper runs: read tools only" start_work "$ARGS"
+: > "$t/mcp_token"; "$R" --task x >/dev/null 2>&1; hasnt "codex --task: Relay off, no MCP server despite the account's key" mcp_servers "$ARGS"
+printf ro-mcp-key-012345 > "$t/mcp_token"; rm "$HOME/.codex/relay.token"
+FAKE_IMAGE=1 "$R" --image relay.png x >/dev/null 2>&1; hasnt "codex --image: no MCP server" mcp_servers "$ARGS"
+unset RELAY_URL
+
 # proj ask: argument checks and the docker exec it runs (docker faked).
 export AGENT_HUB_HOME="$t/hub"; mkdir -p "$AGENT_HUB_HOME/projects" "$AGENT_HUB_HOME/accounts/acct"
 printf 'PROJECT_NAME=demo\nPROJECT_DIR=%s\n' "$t/work" > "$AGENT_HUB_HOME/projects/demo.env"
@@ -117,6 +154,20 @@ check "proj ask keeps prompt and answer" 3 "$(ls "$AGENT_HUB_HOME"/tasks/demo/as
 check "proj ask logs one line per call" 3 "$(wc -l < "$AGENT_HUB_HOME/ask.log" | tr -d ' ')"
 check "asks do not show up as tasks" "" "$(ls "$AGENT_HUB_HOME"/tasks/demo/*/meta 2>/dev/null)"
 
+hasnt "proj ask without Relay: no key" relay_token "$ARGS.run"
+tok="$AGENT_HUB_HOME/projects/demo.relay.token"; printf ro-key-0123456789 > "$tok"
+RELAY_URL=https://relay.test "$P" ask demo codex --model gpt-a --effort low "why" >/dev/null 2>&1
+has "proj ask with Relay: key file, read-only" "type=bind,source=$tok,target=/run/secrets/relay_token,readonly" "$ARGS.run"
+has "proj ask with Relay: address" "RELAY_URL=https://relay.test" "$ARGS.run"
+hasnt "proj ask with Relay: key not in the arguments" ro-key "$ARGS.run"
+has "proj ask --model, --effort" "--model gpt-a --effort low -" <(tr '\n' ' ' < "$ARGS.run")
+: > "$tok"; "$P" model demo --codex gpt-d --effort medium >/dev/null
+"$P" ask demo codex "why" >/dev/null 2>&1
+has "proj ask: the project's defaults" "--model gpt-d --effort medium -" <(tr '\n' ' ' < "$ARGS.run")
+hasnt "proj ask after Relay off: no key" relay_token "$ARGS.run"
+"$P" ask demo codex --model gpt-a "why" >/dev/null 2>&1
+has "proj ask: an option beats its default" "--model gpt-a --effort medium -" <(tr '\n' ' ' < "$ARGS.run")
+
 # proj ask codex --dir: a folder that is no project, on any Codex account.
 export WORKSPACE_ROOT="$t/ws"; mkdir -p "$t/ws/notes" "$t/other/x" "$HOME/.ssh"; ln -s "$t/other" "$t/ws/link"
 real="$(cd "$t" && pwd -P)"
@@ -147,6 +198,16 @@ has "codex task runs ask-codex --task" "ask-codex --task" "$ARGS.docker"
 has "codex task tells the guard the project folder" "AGENT_HUB_PROJECT_DIR=$t/work" "$ARGS.docker"
 has "codex task prompt carries the rules" "Do not merge, push" "$td/codex-prompt.txt"
 has "codex task prompt carries the task" "rename the helper" "$td/codex-prompt.txt"
+has "codex task: the project's model and effort" "--model gpt-d --effort medium" <(tr '\n' ' ' < "$ARGS.docker")
+hasnt "codex task without Relay is not told about it" "MCP server relay" "$td/codex-prompt.txt"
+printf ro-key-0123456789 > "$tok"
+for k in "" acct-key-0123456789; do
+  printf '%s' "$k" > "$AGENT_HUB_HOME/helpers/codex/c1/relay.token"
+  MAX_TASKS=9 "$P" task demo --codex "relay task" > "$t/task2.out" 2>&1; n="$(sed 's/ .*//' "$t/task2.out")"
+  check "codex task: told to record work only with the account's key (${k:-none})" "$([ -n "$k" ] && echo 1 || echo 0)" "$(grep -c 'start_work and add_result' "$AGENT_HUB_HOME/tasks/demo/$n/codex-prompt.txt")"
+  echo 0 > "$AGENT_HUB_HOME/tasks/demo/$n/exit"
+done
+rm "$AGENT_HUB_HOME/helpers/codex/c1/relay.token"; : > "$tok"
 printf '%s\n' '{"type":"thread.started","thread_id":"th-7"}' \
   '{"type":"item.completed","item":{"type":"command_execution","command":"bash -lc ls","exit_code":0}}' \
   '{"type":"item.completed","item":{"type":"agent_message","text":"renamed it"}}' \
@@ -156,10 +217,19 @@ check "codex task logs: shell step" "→ shell bash -lc ls (exit 0)" "$("$P" log
 check "codex task status shows the answer" "renamed it" "$("$P" status "$(basename "$td")" | tail -1)"
 has "codex task status shows tokens" "100 tokens in / 7 out" <("$P" status "$(basename "$td")")
 has "codex task transcript from its log" "renamed it" <("$P" transcript "$(basename "$td")" >/dev/null; cat "$td/transcript.md")
+has "codex task status: nothing recorded yet" "model    - " <("$P" status "$(basename "$td")")
+ses="$AGENT_HUB_HOME/helpers/codex/c1/sessions/2027/01/01"; mkdir -p "$ses"
+printf '%s\n' '{"type":"turn_context","payload":{"model":"gpt-old","effort":null}}' '{"type":"response_item","payload":{"text":"\"turn_context\""}}' \
+  '{"type":"turn_context","payload":{"model":"gpt-ran","effort":"high"}}' > "$ses/rollout-2027-01-01T00-00-00-th-7.jsonl"
+check "codex task status: model and effort that ran" "gpt-ran high" "$("$P" status "$(basename "$td")" | awk '$1 == "model" || $1 == "effort" { print $2 }' | tr '\n' ' ' | sed 's/ $//')"
 "$P" reply "$(basename "$td")" "also the docs" >/dev/null 2>&1
 has "codex reply resumes the thread" "th-7" "$ARGS.docker"
 check "codex reply sends only the new prompt" "also the docs" "$(cat "$td/codex-prompt.txt")"
 
+echo 0 > "$td/exit"; "$P" reply "$(basename "$td")" --model gpt-r --effort xhigh "more" >/dev/null 2>&1
+has "codex reply --model, --effort" "--model gpt-r --effort xhigh --resume th-7" <(tr '\n' ' ' < "$ARGS.docker")
+echo 0 > "$td/exit"; "$P" reply "$(basename "$td")" "and more" >/dev/null 2>&1
+has "codex reply: they stay" "--model gpt-r --effort xhigh --resume th-7" <(tr '\n' ' ' < "$ARGS.docker")
 mkdir -p "$AGENT_HUB_HOME/helpers/codex/c0"; echo '{}' > "$AGENT_HUB_HOME/helpers/codex/c0/auth.json"; echo 0 > "$td/exit"
 "$P" reply "$(basename "$td")" "again" >/dev/null 2>&1
 has "codex reply keeps the account that has the thread" "CODEX_HOME=/var/agent-hub/codex/c1" "$ARGS.docker"

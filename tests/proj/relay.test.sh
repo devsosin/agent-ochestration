@@ -32,6 +32,18 @@ check "relay on: the hub's key is refused" 1 "$(echo hub-key-0123456789 | RELAY_
 check "relay: not while a task runs" 1 "$(echo "$ro" | (running_tasks() { echo x; }; rl kp on) | grep -c 'running tasks')"
 : > "$dlog"; rl kp off >/dev/null
 check "relay off: key gone, no address" "0 1" "$(wc -c < "$(relay_token_file kp)" | tr -d ' ') $(grep -c '^url= .*proj-kp .* up -d' "$dlog")"
+# proj helper relay: a key per Codex account.
+mkdir -p "$HUB/helpers/codex/main" "$HUB/helpers/codex/two"; kf="$(helper_relay_file main)"; ak=acct-key-0123456789abcdef
+hr() { (cmd_helper relay "$@") 2>&1 || true; }
+o="$(echo "Bearer $ak" | hr codex main on)"
+check "helper relay on: stored, 600, not printed" "$ak -rw------- 0" "$(cat "$kf") $(ls -l "$kf" | cut -c1-10) $(echo "$o" | grep -c "$ak" || true)"
+check "helper relay: lists accounts" main "$(hr)"
+check "helper relay: an unknown account" 1 "$(hr codex nope on </dev/null | grep -c usage)"
+check "helper relay on: another account's, the hub's, a project's key are refused" "1 1 1 no" \
+  "$(echo "$ak" | hr codex two on | grep -c 'in use already') $(echo hub-key-0123456789 | RELAY_AUTH_FILE="$AGENT_HUB_HOME/hubkey" hr codex two on | grep -c "hub's key") $(echo "$ro" | hr codex two on | grep -c 'in use already') $([ -e "$(helper_relay_file two)" ] && echo yes || echo no)"
+check "relay on: an account's key is refused" 1 "$(echo "$ak" | rl kq on | grep -c 'in use already')"
+check "helper relay: key is redacted in transcripts" 1 "$(secret_values kp 2>/dev/null | grep -cxF "$ak")"
+check "helper relay off" "no " "$(hr codex main off >/dev/null; [ -e "$kf" ] && echo yes || echo no) $(hr)"
 unset -f docker curl space; unset RELAY_TEST_STDIN; RELAY_URL=; rm -f "$(relay_token_file kn)"
 
 finish

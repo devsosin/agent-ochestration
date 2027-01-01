@@ -43,7 +43,7 @@ Runtime state lives outside the repo (never commit it):
 |---|---|
 | `~/.agent-hub/config` | optional overrides: `WORKSPACE_ROOT`, `HARNESS_DIR`, `HUB_ACCOUNT`, `MAX_TASKS`, `TASK_CONTEXT_MAX`, `USAGE_PLAN_MAX`, `LARGE_SLOTS`, `QUEUE_POLL`, `HEAVY_SLOTS`, `ASK_DIRS`, `CLEAN_HOURS`, `LOG_DAYS`, `BROWSER_DAYS`, `BUILD_DAYS`, `RELAY_URL`, `RELAY_AUTH_FILE` |
 | `~/.agent-hub/accounts/<alias>/`, `github/` | `claude.token` per Claude account; one `gh.token` and `git.env` (commit name) for all projects (`proj github`) — secrets, mode 700/600. No project has an account: each run gets one from `proj` (`lib/slots.sh`) |
-| `~/.agent-hub/helpers/codex/<name>/` | helper accounts: one ChatGPT OAuth login each (`proj helper login`); all of them mounted writable at `/var/agent-hub/codex` in every project (shared by mounting, never copied), each run gets the least used one as `CODEX_HOME` |
+| `~/.agent-hub/helpers/codex/<name>/` | helper accounts: one ChatGPT OAuth login each (`proj helper login`), optionally a Relay key of its own (`relay.token`, `proj helper relay`); all of them mounted writable at `/var/agent-hub/codex` in every project (shared by mounting, never copied), each run gets the least used one as `CODEX_HOME` |
 | `~/.agent-hub/projects/<name>.env` | compose variables for one project |
 | `~/.agent-hub/projects/<name>.managed-settings.json` | that project's plugins (`env.AGENT_HUB_PLUGINS`, remote sources in `enabledPlugins`) + `env` (`proj plugin`) + profile rules (`proj profile`), mounted read-only at `/etc/claude-code/managed-settings.json` |
 | `~/.agent-hub/plugins/<marketplace>/` | plugin marketplace clones (`proj plugin source add`), mounted read-only at `/opt/plugins` |

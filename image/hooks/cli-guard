@@ -27,7 +27,7 @@ calls="$(printf '%s' "$in" | jq -r --arg cli "$cli" '
 [ -n "$calls" ] || exit 0
 
 # Secrets Claude never reads: mounted tokens, key files, the CLI's login. Its own settings and hooks stay as built.
-secret='/run/secrets|(^|[^[:alnum:]_.-])[^[:space:]]*\.(pem|key)([^[:alnum:]_]|$)|\.codex/auth\.json|\.agent-hub/accounts'
+secret='/run/secrets|(^|[^[:alnum:]_.-])[^[:space:]]*\.(pem|key)([^[:alnum:]_]|$)|\.codex/(auth\.json|relay\.token)|\.agent-hub/accounts'
 conf='\.codex/(config|requirements|managed_config)\.toml|\.codex/hooks\.json|/etc/codex/'
 writer='>|sed[[:space:]]+-i|perl[[:space:]]+-[a-z]*i|(^|[^[:alnum:]_-])(tee|mv|cp|rm|truncate|ln|install|dd)([^[:alnum:]_-]|$)'
 printf '%s\n' "$calls" | while IFS="$(printf '\t')" read -r t f v; do

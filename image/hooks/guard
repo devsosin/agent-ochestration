@@ -27,7 +27,7 @@ envs="$(printf '%s\n' "$text" | grep -oE "(^|[/[:space:]\"'=<>:(*])\.env(rc)?(\.
   | sed -E 's/^[^.]*//' | grep -vE '^\.env\.example' || true)"
 [ -z "$envs" ] || block "$(echo $envs) is off limits: secrets stay out of agents. Use .env.example (key names only)."
 
-! printf '%s\n' "$text" | grep -qE '/var/agent-hub/codex([^[:alnum:]_-]|$)|\$\{?CODEX_HOME|\.codex/auth\.json' \
+! printf '%s\n' "$text" | grep -qE '/var/agent-hub/codex([^[:alnum:]_-]|$)|\$\{?CODEX_HOME|\.codex/(auth\.json|relay\.token)' \
   || block "the Codex logins are off limits. ask-codex uses them by itself."
 
 settings="the repo's Claude settings (.claude/settings.json, settings.local.json) are changed by the user only. Say in your report what should change and why."
