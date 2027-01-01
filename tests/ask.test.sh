@@ -205,6 +205,7 @@ for k in "" acct-key-0123456789; do
   printf '%s' "$k" > "$AGENT_HUB_HOME/helpers/codex/c1/relay.token"
   MAX_TASKS=9 "$P" task demo --codex "relay task" > "$t/task2.out" 2>&1; n="$(sed 's/ .*//' "$t/task2.out")"
   check "codex task: told to record work only with the account's key (${k:-none})" "$([ -n "$k" ] && echo 1 || echo 0)" "$(grep -c 'start_work and add_result' "$AGENT_HUB_HOME/tasks/demo/$n/codex-prompt.txt")"
+  echo 0 > "$AGENT_HUB_HOME/tasks/demo/$n/exit"
 done
 rm "$AGENT_HUB_HOME/helpers/codex/c1/relay.token"; : > "$tok"
 printf '%s\n' '{"type":"thread.started","thread_id":"th-7"}' \
