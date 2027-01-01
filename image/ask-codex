@@ -11,7 +11,8 @@
 #   --task     (proj task --codex) Codex is the task agent: full access, the prompt as given, JSON events on stdout,
 #              the last message in --last <file>; --resume <thread id> continues the task's thread.
 # Every tool call goes through the agents' guard hook (hooks/cli-guard, managed in /etc/codex/requirements.toml).
-# While the project has Relay on (proj relay), every run but --image has its MCP server, read tools only.
+# While the project has Relay on (proj relay), every run but --image has its MCP server, read tools only; a --task on an
+# account with a Relay key of its own (proj helper relay) uses that key and may record work, too.
 set -uo pipefail
 die() { echo "ask-codex: $2" >&2; exit "$1"; }
 nz() { if [ "$1" = 0 ]; then echo 1; else echo "$1"; fi; }  # exit status for a failure
@@ -29,7 +30,7 @@ while :; do
     --model) model="${2:?}"; shift 2 ;;
     --effort) effort="${2:?}"; shift 2 ;;
     --max-bytes) max="${2:?}"; shift 2 ;;
-    -h|--help) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 0 ;;
     --*) die 2 "unknown option: $1" ;;
     *) break ;;
   esac
@@ -62,11 +63,15 @@ opts=(); [ -z "$model" ] || opts+=(-m "$model"); [ -z "$effort" ] || opts+=(-c "
 # Relay's MCP server with the project's read-only key. Codex's settings and arguments hold only the name of the variable
 # with the key, and Codex leaves that variable out of the commands it runs. The server lists tools that write, too: only
 # these are turned on (it also refuses writes with this key). Without "approve" headless Codex cancels every MCP call.
-relay="" key="$(cat /run/secrets/relay_token 2>/dev/null)"
+# A task uses the Codex account's own key when there is one, so that Relay shows who recorded its work.
+relay="" tools='"list_workspaces","list_items","search_items","get_item","list_manuals","get_manual","get_work"' key="$(cat /run/secrets/relay_token 2>/dev/null)"
 if [ "$mode" != image ] && [ -n "$key" ] && [ -n "${RELAY_URL:-}" ]; then
+  if [ "$mode" = task ] && [ -s "$CODEX_HOME/relay.token" ]; then
+    key="$(cat "$CODEX_HOME/relay.token")"; tools="$tools,\"start_work\",\"add_result\""
+  fi
   relay=1; export AGENT_HUB_RELAY_TOKEN="$key"
   opts+=(-c "mcp_servers.relay.url=\"${RELAY_URL%/}/mcp\"" -c 'mcp_servers.relay.bearer_token_env_var="AGENT_HUB_RELAY_TOKEN"'
-    -c 'mcp_servers.relay.enabled_tools=["list_workspaces","list_items","search_items","get_item","list_manuals","get_manual","get_work"]'
+    -c "mcp_servers.relay.enabled_tools=[$tools]"
     -c 'mcp_servers.relay.default_tools_approval_mode="approve"' -c 'shell_environment_policy.exclude=["AGENT_HUB_RELAY_TOKEN"]')
 fi
 unset key

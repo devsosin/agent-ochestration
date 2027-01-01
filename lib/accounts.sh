@@ -5,6 +5,7 @@
 #?   proj account ls | add <alias>               Claude accounts (add: terminal, user only); one task: proj task --account
 #?   proj helper ls                              Codex (ChatGPT) accounts
 #?   proj helper login|logout|rm codex <name>    sign in / sign out / delete (terminal, user only)
+#?   proj helper relay [codex <name> on|off]     an account's own Relay key: its --codex tasks record their work with it (terminal, user only)
 #?   proj github [set | use <alias>]             GitHub token and commit name of all projects (set, use: terminal, user only)
 
 # --- accounts -----------------------------------------------------------------
@@ -166,7 +167,8 @@ cmd_helper() {
     login) valid_tool "${1:-}" && valid_name "${2:-}" || die "usage: proj helper login codex <name>"; helper_login "$1" "$2" ;;
     logout) helper_logout "$@" ;;
     rm) helper_rm "$@" ;;
-    *) die "usage: proj helper ls | login codex <name> | logout codex <name> | rm codex <name>" ;;
+    relay) helper_relay "$@" ;;
+    *) die "usage: proj helper ls | login codex <name> | logout codex <name> | rm codex <name> | relay [codex <name> on|off]" ;;
   esac
 }
 

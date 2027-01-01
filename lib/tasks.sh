@@ -277,7 +277,10 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
     is_repo "$workdir" || sys="$sys This is a multi-repo workspace: each subfolder with its own .git is a separate repository. Commit in the repository you changed, on a new branch, never on its default branch."
     sys="$sys Do not merge, push, open pull requests, or read .env files. Run the project's checks for what you changed. Builds and tests of all projects take turns: cargo and pnpm may wait a long time (put \`heavy\` once in front of a script that runs several of them, such as scripts/verify.sh, but not when the script calls \`heavy\` itself: \`grep heavy scripts/verify.sh\` finds it; and \`heavy --light\` in front of a short run of a tool that is already built), so give them a long timeout and never stop or repeat a waiting command. Remove what this task created outside the commit (temp files; keep target/, node_modules and .pnpm-store). End with a short report: what changed, how you verified it, open questions; file paths relative to the working directory."
     sys="$sys$(relay_note "$project")"
-    [ ! -s "$(relay_token_file "$project")" ] || sys="$sys Relay is also your MCP server relay, read tools only (if they are not listed, find them with tool search). Manuals: list_manuals, get_manual."
+    if [ -s "$(relay_token_file "$project")" ]; then
+      sys="$sys Relay is also your MCP server relay (if its tools are not listed, find them with tool search). Manuals: list_manuals, get_manual."
+      [ ! -s "$(helper_relay_file "$helper")" ] || sys="$sys When the task names a work item in Relay, or a manual there asks for it, record your work with start_work and add_result; never put secrets into it."
+    fi
     printf '%s\n\nTask:\n%s\n' "$sys" "$(cat "$d/prompt.txt")" > "$d/codex-prompt.txt"
   else
     cp "$d/prompt.txt" "$d/codex-prompt.txt"
@@ -717,7 +720,7 @@ secret_values() { # secret_values <project> [account]...: the values its contain
   # accounts, one per line, for redaction only (never print)
   local p="$1" a f; a="$(github_dir)"
   # echo: a token file may end without a newline, and two values on one line would match nothing.
-  for f in "$a/gh.token" "$(relay_token_file "$1")"; do cat "$f" 2>/dev/null || true; echo; done
+  for f in "$a/gh.token" "$(relay_token_file "$1")" "$HUB"/helpers/codex/*/relay.token; do cat "$f" 2>/dev/null || true; echo; done
   sed -nE 's/^(export )?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL)[A-Za-z0-9_]*=//p' "$a/git.env" 2>/dev/null \
     | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/" || true
   jq -r '.env // {} | to_entries[] | select(.key | test("TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL"; "i")) | .value | strings' "$(settings_file "$p")" 2>/dev/null || true

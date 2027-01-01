@@ -60,6 +60,7 @@
       "Bash(proj helper login*)",
       "Bash(proj helper logout*)",
       "Bash(proj helper rm*)",
+      "Bash(proj helper relay*)",
       "Bash(docker*)",
       "Bash(echo y*)",
       "Bash(yes*)",

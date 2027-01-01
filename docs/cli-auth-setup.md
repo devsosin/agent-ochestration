@@ -56,8 +56,9 @@ proj helper ls                        # Codex 계정, 로그인, 한도
 | 항목 | 내용 |
 |---|---|
 | 서버 | `relay`, `<RELAY_URL>/mcp`. 응답이 없어도 실행은 계속됨 |
-| 도구 | `enabled_tools`: `list_workspaces` `list_items` `search_items` `get_item` `list_manuals` `get_manual` `get_work`. 쓰기 도구는 모델에 보이지 않음. 이 도구들은 승인 없이 실행(`default_tools_approval_mode`): headless에서는 승인을 물을 수 없어 호출이 취소되기 때문 |
-| 키 | `/run/secrets/relay_token`을 읽어 Codex 프로세스의 환경변수 `AGENT_HUB_RELAY_TOKEN`으로만 넘김(`bearer_token_env_var`). 설정과 명령줄에는 변수 이름만 있고, `shell_environment_policy.exclude`로 Codex가 실행하는 명령에서는 뺌 |
+| 도구 | `enabled_tools`: `list_workspaces` `list_items` `search_items` `get_item` `list_manuals` `get_manual` `get_work`. 그 밖의 도구는 모델에 보이지 않음. 계정 키로 도는 `--task`만 `start_work` `add_result` 추가(`propose_change`는 허브만). 이 도구들은 승인 없이 실행(`default_tools_approval_mode`): headless에서는 승인을 물을 수 없어 호출이 취소되기 때문 |
+| 어느 키 | 기본은 프로젝트의 읽기 전용 키 `/run/secrets/relay_token`. `proj task --codex`·`reply`는 그 Codex 계정에 키가 있으면(`helpers/codex/<이름>/relay.token`, 컨테이너의 `$CODEX_HOME/relay.token`) 그것을 씀. Relay에서 허브와 Codex 계정이 올린 것을 구분하기 위함. 프로젝트의 Relay가 꺼져 있으면 계정 키가 있어도 연결 안 함 |
+| 키 넘기기 | 키를 읽어 Codex 프로세스의 환경변수 `AGENT_HUB_RELAY_TOKEN`으로만 넘김(`bearer_token_env_var`). 설정과 명령줄에는 변수 이름만 있고, `shell_environment_policy.exclude`로 Codex가 실행하는 명령에서는 뺌 |
 
 ## 사용량
 
@@ -89,5 +90,6 @@ proj task <name> --codex "Add a one-line comment to README.md saying this is a s
 ## 한계
 
 - 모든 Codex 로그인이 모든 프로젝트 컨테이너에 있다. 훅이 접근을 막고 출력에서 토큰을 가리지만 완전한 차단은 아니다 (사용자가 받아들임).
+- 계정 Relay 키는 쓰기가 되고, 그 계정을 쓰는 모든 프로젝트의 공간에 미친다. 키 파일도 로그인처럼 모든 프로젝트 컨테이너에 있다 (사용자가 받아들임).
 - 훅은 guard와 같은 문자열 검사라 마음먹은 셸은 우회할 수 있다. GitHub 브랜치 보호가 최종 차단.
 - 실제 로그인·호출, 훅이 실제로 호출을 막는지, `proj ask`의 일회용 컨테이너, `proj task --codex`·헬퍼 계정 이전은 맥미니에서 미확인 (가짜 CLI 테스트: `tests/ask.test.sh`, 훅 매핑: `tests/hooks.test.sh`). 작업 안에서 부르는 읽기 전용 `ask-codex`는 컨테이너에서 Codex 샌드박스가 안 되면 exit 4 → Claude가 직접 탐색.

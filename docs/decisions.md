@@ -102,3 +102,4 @@
 | 2026-12-31 | context 한도를 150k에서 200k로 올리고 180k에 마무리 안내(`TASK_CONTEXT_MAX`). 검사·PR 단계면 그 단계는 끝냄. 멈출 때 계획에 `Read next`(다음에 읽을 파일과 줄 범위)를 적음 | 작업이 중간에 끊기고, 이어받은 세션이 다시 읽는 데 약 55k를 씀 (사용자 결정) |
 | 2027-01-01 | Relay를 켠 프로젝트의 Codex에 Relay MCP 서버를 읽기 도구 7개만 등록하고, `proj ask`의 일회용 컨테이너에도 읽기 전용 Relay 키를 넣음(2026-12-29 "토큰 없음"의 예외). `relay` 명령은 그대로 | Codex가 Relay의 매뉴얼을 직접 읽게 함 (사용자 결정) |
 | 2027-01-01 | Codex의 모델과 추론 강도를 `proj task --codex`·`reply`·`ask`에서 고르고 프로젝트 기본값을 둠(`proj model <name> --codex`). `proj status <task>`는 실제로 쓴 값을 표시 | 작업마다 맞는 모델을 쓰기 위해 (사용자 결정) |
+| 2027-01-01 | Codex 계정마다 Relay 키를 따로 둘 수 있음(`proj helper relay`, 프로젝트별 아님). `proj task --codex`가 이 키로 `start_work`·`add_result`까지 씀. 제안(`propose_change`)은 계속 허브만, `proj ask`·`ask-codex`는 프로젝트의 읽기 전용 키 | Relay에서 Codex가 올린 것과 허브가 올린 것을 구분하기 위해. 한 키가 여러 프로젝트에 걸치는 것은 받아들임 (사용자 결정) |

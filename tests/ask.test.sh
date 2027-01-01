@@ -106,6 +106,14 @@ check "codex: MCP read tools only" "list_workspaces list_items search_items get_
 check "codex: key redacted in the answer" "key [REDACTED]" "$(FAKE_OUT="key ro-mcp-key-012345" "$R" x 2>/dev/null)"
 FAKE_OUT="key ro-mcp-key-012345" "$R" --task --last "$t/last.md" x >/dev/null 2>&1
 check "codex: key redacted in a task's result" "key [REDACTED]" "$(cat "$t/last.md")"
+printf acct-key-0123456789 > "$HOME/.codex/relay.token"
+"$R" --task x >/dev/null 2>&1
+has "codex --task: the account's Relay key" AGENT_HUB_RELAY_TOKEN=acct-key "$ARGS.env"; hasnt "codex --task: that key not in the arguments" acct-key "$ARGS"
+check "codex --task: may record work, not propose" "get_work start_work add_result" "$(sed -n 's/^mcp_servers.relay.enabled_tools=//p' "$ARGS" | jq -r '.[6:] | join(" ")')"
+"$R" --write x >/dev/null 2>&1
+has "codex helper runs keep the project's key" AGENT_HUB_RELAY_TOKEN=ro-mcp-key "$ARGS.env"; hasnt "codex helper runs: read tools only" start_work "$ARGS"
+: > "$t/mcp_token"; "$R" --task x >/dev/null 2>&1; hasnt "codex --task: Relay off, no MCP server despite the account's key" mcp_servers "$ARGS"
+printf ro-mcp-key-012345 > "$t/mcp_token"; rm "$HOME/.codex/relay.token"
 FAKE_IMAGE=1 "$R" --image relay.png x >/dev/null 2>&1; hasnt "codex --image: no MCP server" mcp_servers "$ARGS"
 unset RELAY_URL
 
@@ -192,6 +200,13 @@ has "codex task prompt carries the rules" "Do not merge, push" "$td/codex-prompt
 has "codex task prompt carries the task" "rename the helper" "$td/codex-prompt.txt"
 has "codex task: the project's model and effort" "--model gpt-d --effort medium" <(tr '\n' ' ' < "$ARGS.docker")
 hasnt "codex task without Relay is not told about it" "MCP server relay" "$td/codex-prompt.txt"
+printf ro-key-0123456789 > "$tok"
+for k in "" acct-key-0123456789; do
+  printf '%s' "$k" > "$AGENT_HUB_HOME/helpers/codex/c1/relay.token"
+  MAX_TASKS=9 "$P" task demo --codex "relay task" > "$t/task2.out" 2>&1; n="$(sed 's/ .*//' "$t/task2.out")"
+  check "codex task: told to record work only with the account's key (${k:-none})" "$([ -n "$k" ] && echo 1 || echo 0)" "$(grep -c 'start_work and add_result' "$AGENT_HUB_HOME/tasks/demo/$n/codex-prompt.txt")"
+done
+rm "$AGENT_HUB_HOME/helpers/codex/c1/relay.token"; : > "$tok"
 printf '%s\n' '{"type":"thread.started","thread_id":"th-7"}' \
   '{"type":"item.completed","item":{"type":"command_execution","command":"bash -lc ls","exit_code":0}}' \
   '{"type":"item.completed","item":{"type":"agent_message","text":"renamed it"}}' \

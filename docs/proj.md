@@ -64,6 +64,7 @@
 | `proj helper ls` | Codex(ChatGPT) 계정별 로그인 여부, 마지막으로 읽은 플랜 한도 |
 | `proj helper login codex <이름>` | 헬퍼 계정 로그인(없으면 만듦). 그 폴더만 마운트한 임시 컨테이너에서 device code 로그인 → `~/.agent-hub/helpers/<tool>/<이름>/`. 터미널에서 사용자만 |
 | `proj helper logout codex <이름>` | 로그인 파일 삭제(`codex logout`으로 토큰도 폐기). 이름은 남음. 다음 실행부터 고르지 않음 |
+| `proj helper relay codex <이름> on` / `off`, `proj helper relay` | 그 Codex 계정만의 Relay 키 등록 / 삭제 / 키가 있는 계정 목록. Relay를 켠 프로젝트의 `proj task --codex`가 이 키로 작업과 결과를 올림(`start_work`, `add_result`). 허브 키, 프로젝트 키, 다른 계정의 키는 거부. 다음 실행부터 적용, 컨테이너 재생성 없음. 터미널에서 사용자만 |
 | `proj helper rm codex <이름>` | 헬퍼 계정 삭제. 그 계정으로 실행 중인 작업이 있으면 거부 |
 
 ### 이 머신
@@ -203,7 +204,7 @@
 | 쓰는 법 | `relay search <단어>`로 찾고 `relay <공간>/<문서>#<항목>`으로 하나만 연다. 검색 공간은 `HUB.md`의 첫 `relay:` 줄이 가리키는 공간과, Relay에서 그 공간이 함께 쓰도록 설정한 공간(`relay:` 줄이 없으면 키로 읽을 수 있는 모든 공간). `relay <공간>/<문서>`는 문서 전체, 인자 없이 쓰면 서버 안내, `relay /api/v1/… [이름=값]`은 원본 응답. GET만 하고, 쓰기는 서버가 키로 거부 |
 | 한글 문구 | 쓰기 전에 `relay common/writing`(문서 전체)을 읽으라고 작업 지시문에 항상 넣음(Claude·Codex 작업). 키가 `common` 공간을 읽을 수 있어야 함 |
 | 키 | `~/.agent-hub/projects/<name>.relay.token`(0600) → secret `/run/secrets/relay_token`. 도구 출력과 로그에서 가려짐. 허브 키는 거부. 어느 공간을 읽을지는 Relay에서 키마다 정함 |
-| Codex | `proj task --codex`, `proj ask`, `ask-codex`(`--image` 제외)에는 MCP 서버 `relay`(`<RELAY_URL>/mcp`)도 등록. 읽기 도구 7개만 켬. 자세히는 [cli-auth-setup.md](cli-auth-setup.md) "Relay MCP" |
+| Codex | `proj task --codex`, `proj ask`, `ask-codex`(`--image` 제외)에는 MCP 서버 `relay`(`<RELAY_URL>/mcp`)도 등록. 읽기 도구 7개만 켬. 계정 Relay 키가 있는 Codex 작업은 그 키로 결과도 올림(`proj helper relay`). 자세히는 [cli-auth-setup.md](cli-auth-setup.md) "Relay MCP" |
 | 제안 | 에이전트는 못 함. 문서가 틀렸거나 없어서 일이 크게 막혔을 때만 보고에 한 줄, 제안할지는 허브가 판단 |
 | 키 교체 | 새 키로 다시 `on` |
 
