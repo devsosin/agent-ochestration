@@ -251,7 +251,8 @@ check "task refuses an unknown option" "unknown option: --here" "$( (cmd_task de
 
 check "task --model needs a value" "--model takes" "$( (cmd_task demo --model) 2>&1 | grep -o -- '--model takes' || true)"
 check "task --model does not take the next option" "--model takes" "$( (cmd_task demo --model --worktree hi) 2>&1 | grep -o -- '--model takes' || true)"
-check "task --model is refused with --codex" "does not go with --codex" "$( (cmd_task demo --codex --model opus hi) 2>&1 | grep -o 'does not go with --codex' || true)"
+check "task --codex refuses a Claude model" "takes a Codex model" "$( (cmd_task demo --codex --model opus hi) 2>&1 | grep -o 'takes a Codex model' || true)"
+check "task --effort goes with --codex only" "goes with --codex only" "$( (cmd_task demo --effort high hi) 2>&1 | grep -o 'goes with --codex only' || true)"
 # --model is kept in the task's meta: its launches (also replies) use it, else the project's model, else none.
 w="$(mktemp -d)"; cp "$(env_file demo)" "$w/env.bak"; set_var demo PROJECT_DIR "$w"
 ( can_launch() { :; }; launch() { cp "$1/meta" "$w/meta.out"; rm -rf "$1"; }; cmd_task demo --model opus hi )

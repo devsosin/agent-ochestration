@@ -148,7 +148,7 @@ prompt_text() { # the prompt being sent, without what only belongs to the comman
   # the command itself, plus the file it is read from (`proj task <name> - < file`; $variables are not known here).
   cmd="$(printf '%s' "$in" | jq -r '.tool_input.command // "" | gsub("\\\\\n"; " ")' 2>/dev/null)"
   cwd="$(printf '%s' "$in" | jq -r '.cwd // empty' 2>/dev/null)"
-  printf '%s\n' "$cmd" | jq -Rrs 'gsub("(^|\\s)--(account|repo|model|from|image|ref|dir)[\\s=]+[^\\s]+"; " ") | gsub("(^|\\s)--?[a-z][a-z-]*"; " ")
+  printf '%s\n' "$cmd" | jq -Rrs 'gsub("(^|\\s)--(account|repo|model|effort|from|image|ref|dir)[\\s=]+[^\\s]+"; " ") | gsub("(^|\\s)--?[a-z][a-z-]*"; " ")
     | gsub("(^|[\\s\"\u0027<])([$~.][A-Za-z_{}.]*)?/[^\\s\"\u0027]*"; " ")' 2>/dev/null
   printf '%s\n' "$cmd" | grep -oE "proj[[:space:]]+(task|ask|reply)[[:space:]][^;&|<]*<[[:space:]]*(\"[^\"]+\"|'[^']+'|[^[:space:]<;&|]+)" \
     | sed -E "s/^[^<]*<[[:space:]]*//; s/^[\"']//; s/[\"']\$//" | while IFS= read -r p; do

@@ -12,8 +12,9 @@
 #?       --over-limit             this task may take the account up to 98%, not only to USAGE_PLAN_MAX: only when the owner asks
 #?       --queue                  no room now: wait and start by itself (proj queue)
 #?       --merge                  the user asked to merge: lifts the merge guard
-#?       --codex                  Codex does the task, not Claude (not with --merge, --model, --size, --over-limit, --queue)
-#?   proj reply <task> [--account <alias>] [--size small|large] [--over-limit] [--queue] <prompt...|->   continue the task's session (from now on with that account)
+#?       --codex                  Codex does the task, not Claude (not with --merge, --size, --over-limit, --queue); --model takes a Codex model
+#?       --effort <level>         reasoning effort, with --codex only (low, medium, high, …); defaults: proj model <name> --codex
+#?   proj reply <task> [--account <alias>] [--size small|large] [--over-limit] [--queue] [--model <model>] [--effort <level>] <prompt...|->   continue the task's session (from now on with that account; model and effort: Codex tasks only)
 #?   proj wait <task|queue id> [secs]                     wait until it ends (default 1800 s), then show its status
 #?   proj status [name] [--all]                  running count, running and waiting tasks, the last 10 that ended (--all: every one)
 #?   proj status <task> [<task>...]              one task: state, model, context, cost, result; several: one line each
@@ -97,6 +98,14 @@ session_id() { # Claude's session id, or the Codex thread id of a --codex task
 
 task_model() { # the model Claude reported for the last run (an alias resolved by the container's CLI)
   { task_log "$1" || true; } | jq -r 'select(.type == "system" and .subtype == "init") | .model // empty' 2>/dev/null | tail -1
+}
+
+codex_ran() { # codex_ran <task dir>: "<model> <effort>" of a Codex task's last turn, from Codex's own record of the thread (its JSON
+  # events do not name them); nothing when there is no record
+  local t f; t="$(session_id "$1")"; [ -n "$t" ] || return 0
+  f="$(find "$(helper_dir codex "$(meta "$1" HELPER)")/sessions" -name "rollout-*-$t.jsonl" 2>/dev/null | head -1)"; [ -n "$f" ] || return 0
+  { env LC_ALL=C grep -F '"turn_context"' "$f" || true; } \
+    | jq -r 'select(.type == "turn_context") | .payload | select(.model) | "\(.model) \(.effort // "default")"' 2>/dev/null | tail -1
 }
 
 CONTEXT_JQ='[inputs | select(contains("\"usage\"")) | fromjson? | objects
@@ -249,9 +258,11 @@ launch() { # launch <task dir> [session id to resume]
 }
 
 launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs Codex (ask-codex --task) instead of Claude
-  local d="$1" resume="${2:-}" id project workdir sys helper
+  local d="$1" resume="${2:-}" id project workdir sys helper model effort
   id="$(basename "$d")"; project="$(meta "$d" PROJECT)"; workdir="$(meta "$d" WORKDIR)"
   helper="$(task_account "$d")"
+  model="$(meta "$d" MODEL)"; model="${model:-$(project_var "$project" CODEX_MODEL)}"
+  effort="$(meta "$d" EFFORT)"; effort="${effort:-$(project_var "$project" CODEX_EFFORT)}"
   can_launch "$project" codex "$helper"
   refresh_refs "$project"
   # Codex exec has no system prompt option: the rules go in front of the first prompt (a resumed thread has them).
@@ -266,6 +277,7 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
     is_repo "$workdir" || sys="$sys This is a multi-repo workspace: each subfolder with its own .git is a separate repository. Commit in the repository you changed, on a new branch, never on its default branch."
     sys="$sys Do not merge, push, open pull requests, or read .env files. Run the project's checks for what you changed. Builds and tests of all projects take turns: cargo and pnpm may wait a long time (put \`heavy\` once in front of a script that runs several of them, such as scripts/verify.sh, but not when the script calls \`heavy\` itself: \`grep heavy scripts/verify.sh\` finds it; and \`heavy --light\` in front of a short run of a tool that is already built), so give them a long timeout and never stop or repeat a waiting command. Remove what this task created outside the commit (temp files; keep target/, node_modules and .pnpm-store). End with a short report: what changed, how you verified it, open questions; file paths relative to the working directory."
     sys="$sys$(relay_note "$project")"
+    [ ! -s "$(relay_token_file "$project")" ] || sys="$sys Relay is also your MCP server relay, read tools only (if they are not listed, find them with tool search). Manuals: list_manuals, get_manual."
     printf '%s\n\nTask:\n%s\n' "$sys" "$(cat "$d/prompt.txt")" > "$d/codex-prompt.txt"
   else
     cp "$d/prompt.txt" "$d/codex-prompt.txt"
@@ -280,7 +292,7 @@ launch_codex() { # launch_codex <task dir> [thread id to resume]: the task runs 
     cd "$w" || { echo 127 > "$t/exit"; exit 0; }
     '"$LOG_FILTER_SH"'
     { ask-codex --task --last "$t/result.md" "$@" - < "$t/codex-prompt.txt" 2>> "$t/stderr.log"; echo $? > "$t/rc"; } | log_filter >> "$t/log.jsonl"
-    mv "$t/rc" "$t/exit" || echo 1 > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" ${resume:+--resume "$resume"}
+    mv "$t/rc" "$t/exit" || echo 1 > "$t/exit"' sh "$CTR_TASKS/$id" "$workdir" ${model:+--model "$model"} ${effort:+--effort "$effort"} ${resume:+--resume "$resume"}
   place_started "$id"
   echo "$id started ($project, codex account $helper). proj status $id · proj logs $id -f"
 }
@@ -391,7 +403,7 @@ task_workdir() { # task_workdir <dir> <id> <worktree 0|1> [base branch]: checks,
 }
 
 cmd_task() {
-  local name="${1:-}" wt=0 sub="" from="" merge="" model="" account="" size="" queue="" agent=claude id dir d t earlier="" reuse="" prompt WORKDIR BRANCH BASE
+  local name="${1:-}" wt=0 sub="" from="" merge="" model="" effort="" account="" size="" queue="" agent=claude id dir d t earlier="" reuse="" prompt WORKDIR BRANCH BASE
   require_project "$name"; shift
   while :; do
     case "${1:-}" in
@@ -400,8 +412,9 @@ cmd_task() {
       --repo) sub="${2:-}"; shift 2 ;;
       --from) from="${2:-}"; shift 2 ;;   # task id or branch: new session on a new branch cut from it
       --model)   # this task and its replies only; the project's model (proj model) stays as it is
-        case "${2:-}" in ''|-*|*[[:space:]]*) die "--model takes a model alias or name (opus, sonnet, haiku, claude-…)" ;; esac
+        case "${2:-}" in ''|-*|*[[:space:]]*) die "--model takes a model alias or name (opus, sonnet, haiku, claude-…; with --codex gpt-…)" ;; esac
         model="$2"; shift 2 ;;
+      --effort) valid_effort "${2:-}"; effort="$2"; shift 2 ;;
       --account)   # this task and its replies only, so tasks of one project can run on different accounts
         valid_name "${2:-}" || die "--account takes an account (proj usage)"
         account="$2"; shift 2 ;;
@@ -414,9 +427,13 @@ cmd_task() {
     esac
   done
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
-  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--account <alias>] [--size small|large] [--over-limit] [--queue] [--merge | --codex] <prompt...|->"
+  [ -n "$prompt" ] || die "usage: proj task <name> [--repo <folder>] [--worktree] [--from <task|branch>] [--model <model>] [--account <alias>] [--size small|large] [--over-limit] [--queue] [--merge | --codex [--effort <level>]] <prompt...|->"
   [ "$agent" = claude ] || [ -z "$merge" ] || die "--merge tasks run Claude only"
-  [ "$agent" = claude ] || [ -z "$model" ] || die "--model picks a Claude model; it does not go with --codex"
+  if [ "$agent" = claude ]; then [ -z "$effort" ] || die "--effort goes with --codex only"
+  elif [ -n "$model" ]; then
+    case "$model" in opus*|sonnet*|haiku*|fable*|claude*) die "with --codex, --model takes a Codex model (gpt-…), not $model" ;; esac
+    valid_codex_model "$model"
+  fi
   [ "$agent" = claude ] || [ -z "$size$queue$OVER_LIMIT" ] || die "--size, --over-limit and --queue are for Claude accounts; they do not go with --codex"
   if [ -n "$queue" ]; then
     set -- "$name"
@@ -460,14 +477,15 @@ cmd_task() {
   [ -z "$from" ] || echo "FROM=$from" >> "$d/meta"
   [ -z "$merge" ] || echo "MERGE=1" >> "$d/meta"
   [ -z "$model" ] || echo "MODEL=$model" >> "$d/meta"
+  [ -z "$effort" ] || echo "EFFORT=$effort" >> "$d/meta"
   if [ "$agent" = claude ]; then printf 'TASK_ACCOUNT=%s\nSIZE=%s\n' "$account" "$size"; else printf 'AGENT=%s\nHELPER=%s\n' "$agent" "${account#codex:}"; fi >> "$d/meta"
   trap - EXIT
   launch "$d"
 }
 
 cmd_reply() {
-  local id="${1:-}" d sid prompt w b t account="" size="" queue=""
-  [ -n "$id" ] || die "usage: proj reply <task> [--account <alias>] [--size small|large] [--over-limit] [--queue] <prompt...|->"
+  local id="${1:-}" d sid prompt w b t account="" size="" queue="" model="" effort=""
+  [ -n "$id" ] || die "usage: proj reply <task> [--account <alias>] [--size small|large] [--over-limit] [--queue] [--model <model>] [--effort <level>] <prompt...|->"
   d="$(task_dir "$id")"; shift
   while :; do
     case "${1:-}" in
@@ -475,10 +493,13 @@ cmd_reply() {
       --size) valid_size "${2:-}"; size="$2"; shift 2 ;;
       --over-limit) OVER_LIMIT=1; shift ;;
       --queue) queue=1; shift ;;
+      --model) valid_codex_model "${2:-}"; model="$2"; shift 2 ;;
+      --effort) valid_effort "${2:-}"; effort="$2"; shift 2 ;;
       *) break ;;
     esac
   done
   [ -z "$account$size$queue$OVER_LIMIT" ] || [ "$(meta "$d" AGENT)" != codex ] || die "$id is a Codex task: it stays on its account, and --size, --over-limit and --queue are for Claude"
+  [ -z "$model$effort" ] || [ "$(meta "$d" AGENT)" = codex ] || die "$id is a Claude task: --model and --effort on reply are for Codex tasks. Another model: proj task $(meta "$d" PROJECT) --from $id --model <model> <prompt>"
   [ -n "$queue" ] || [ "$(task_state "$d")" != running ] || busy "$id is still running"
   if [ "${1:-}" = - ]; then prompt="$(cat)"; else prompt="$*"; fi
   [ -n "$prompt" ] || die "empty prompt"
@@ -507,6 +528,8 @@ cmd_reply() {
   can_launch "$(meta "$d" PROJECT)" "$(meta "$d" AGENT)" "${account:-$(task_account "$d")}" "${size:-$(task_size "$d")}"
   [ -z "$account" ] || echo "TASK_ACCOUNT=$account" >> "$d/meta"
   [ -z "$size" ] || echo "SIZE=$size" >> "$d/meta"
+  [ -z "$model" ] || echo "MODEL=$model" >> "$d/meta"
+  [ -z "$effort" ] || echo "EFFORT=$effort" >> "$d/meta"
   ! archived "$d" || gzip -d "$d/log.jsonl.gz" </dev/null || die "cannot unpack $(tilde "$d/log.jsonl.gz")"   # the run appends to it (a Codex task)
   printf '%s\n' "$prompt" > "$d/prompt.txt"
   printf '## %s\n%s\n\n' "$(date '+%F %T')" "$prompt" >> "$d/prompts.log"
@@ -514,7 +537,7 @@ cmd_reply() {
 }
 
 cmd_status() {
-  local d state
+  local d state ran
   [ $# -gt 1 ] || case "${1:-}" in q[0-9]*) if [ -d "$HUB/queue/$1" ]; then printf 'queued   %s\nstate    %s\n' "$1" "$(queue_state "$1")"; cat "$HUB/queue/$1/out"; return; fi ;; esac
   case " $* " in *" --all "*) [ $# -le 2 ] || die "usage: proj status [name] [--all] | <task> [<task>...]"
     [ "${1:-}" != --all ] || shift
@@ -533,6 +556,9 @@ cmd_status() {
   fi
   [ ! -f "$d/transcript.md" ] || [ "$d/exit" -nt "$d/transcript.md" ] || printf 'transcript %s\n' "$(tilde "$d/transcript.md")"
   if [ "$(meta "$d" AGENT)" = codex ]; then
+    ran="$(codex_ran "$d")"
+    if [ -n "$ran" ]; then printf 'model    %s\neffort   %s\n' "${ran% *}" "${ran##* }"
+    else printf 'model    - (Codex has no record of a turn yet)\neffort   -\n'; fi
     printf 'agent    codex (account %s), %s tokens in / %s out\n\n' "$(meta "$d" HELPER)" \
       "$(task_log "$d" | jq -s '[.[] | select(.type == "turn.completed") | .usage.input_tokens // 0] | add // 0' 2>/dev/null)" \
       "$(task_log "$d" | jq -s '[.[] | select(.type == "turn.completed") | .usage.output_tokens // 0] | add // 0' 2>/dev/null)"

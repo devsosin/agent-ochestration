@@ -3,13 +3,18 @@
 #? Tasks
 #?   proj ask <name> codex [options] <prompt...|->   one read-only Codex call, no task
 #?       --repo <folder>  --timeout <secs>  --account <name>   (default: the Codex account used least)
+#?       --model <model>  --effort <level>                     (default: proj model <name> --codex)
 #?       --image <file.png> [--ref <path>]...    generate or edit an image
 #?   proj ask codex --dir <folder> <prompt...|->     same for a folder that is no project (in WORKSPACE_ROOT or ASK_DIRS)
 
 # Read-only for the hub (no --write): analysis answers on stdout, images (--image: GPT image) into the ask folder,
 # which the container sees at $CTR_TASKS/asks/<id>/ (a task copies them in).
-# Questions run in a throwaway container that has the folder read-only and neither tokens nor Docker, only the one Codex login: Codex's own
+# Questions run in a throwaway container that has the folder read-only and neither Docker nor tokens but the one Codex login and, while
+# the project has Relay on, its read-only Relay key: Codex's own
 # read-only sandbox does not start under Docker's default seccomp profile. Images need no sandbox and use the project's.
+
+valid_codex_model() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || die "--model takes a Codex model name (gpt-…)"; }
+valid_effort() { [[ "$1" =~ ^[a-z]+$ ]] || die "--effort takes a level: low, medium, high, … (what the model knows)"; }
 
 ask_dir() { # ask_dir <folder>: its real path when Codex may look at it (inside WORKSPACE_ROOT or ASK_DIRS, no logins in it)
   local d r home hub ok=""
@@ -29,10 +34,11 @@ EOF
   printf '%s' "$d"
 }
 
-ask_run() { # ask_run <image> <Codex account> <folder to mount> <working dir> <refs> [ask-codex options...]; prompt on stdin
-  local img="$1" h="$2" root="$3" cwd="$4" r m=(); shift 4
+ask_run() { # ask_run <project or _> <image> <Codex account> <folder to mount> <working dir> <refs> [ask-codex options...]; prompt on stdin
+  local p="$1" img="$2" h="$3" root="$4" cwd="$5" r m=(); shift 5
   for r in $1; do [ ! -d "$REFS_DIR/$r/.git" ] || m+=(--mount "type=bind,source=$REFS_DIR/$r,target=/refs/$r,readonly"); done
-  shift
+  shift; r="$(relay_token_file "$p")"
+  [ ! -s "$r" ] || m+=(--mount "type=bind,source=$r,target=/run/secrets/relay_token,readonly" -e RELAY_URL="$RELAY_URL" -e RELAY_SPACE="$(relay_space "$p")")
   docker run --rm -i --init --cap-drop ALL --security-opt no-new-privileges --memory 2g \
     --mount "type=bind,source=$root,target=$root,readonly" ${m[@]+"${m[@]}"} \
     -v "$(helper_dir codex "$h"):/home/node/.codex" \
@@ -40,9 +46,9 @@ ask_run() { # ask_run <image> <Codex account> <folder to mount> <working dir> <r
 }
 
 cmd_ask() { # proj ask <name> codex [--repo <folder>] [--image <file>] [--ref <path>]... [--timeout S] <prompt...|->
-  local name="${1:-}" tool="${2:-}" sub="" img="" to="" prompt dir root id d h="" image refs="" rc=0 a=()
-  local use="usage: proj ask <name> codex [--repo <folder>] [--image <file.png>] [--ref <path>]... [--timeout S] [--account <name>] <prompt...|->
-       proj ask codex --dir <folder> [--timeout S] [--account <name>] <prompt...|->"
+  local name="${1:-}" tool="${2:-}" sub="" img="" to="" prompt dir root id d h="" image refs="" rc=0 model="" effort="" a=()
+  local use="usage: proj ask <name> codex [--repo <folder>] [--image <file.png>] [--ref <path>]... [--timeout S] [--account <name>] [--model <model>] [--effort <level>] <prompt...|->
+       proj ask codex --dir <folder> [--timeout S] [--account <name>] [--model <model>] [--effort <level>] <prompt...|->"
   if [ "$name $tool" = "codex --dir" ]; then   # no project
     name=_ tool=codex image=agent-hub:base   # "_" is no valid project name
     [ $# -ge 3 ] || die "$use"
@@ -60,6 +66,8 @@ cmd_ask() { # proj ask <name> codex [--repo <folder>] [--image <file>] [--ref <p
       --ref) a+=(--ref "${2:-}"); shift 2 ;;   # image path in the container, relative to the working directory
       --account) h="${2:-}"; shift 2 ;;
       --timeout) to="${2:-}"; shift 2 ;;
+      --model) valid_codex_model "${2:-}"; model="$2"; shift 2 ;;
+      --effort) valid_effort "${2:-}"; effort="$2"; shift 2 ;;
       --*) die "unknown option: $1" ;;
       *) break ;;
     esac
@@ -83,13 +91,17 @@ cmd_ask() { # proj ask <name> codex [--repo <folder>] [--image <file>] [--ref <p
   done
   printf '%s\n' "$prompt" > "$d/prompt.txt"
   [ -z "$to" ] || a+=(--timeout "$to")
+  if [ "$name" != _ ]; then
+    model="${model:-$(project_var "$name" CODEX_MODEL)}"; effort="${effort:-$(project_var "$name" CODEX_EFFORT)}"
+  fi
+  [ -z "$model" ] || a+=(--model "$model"); [ -z "$effort" ] || a+=(--effort "$effort")
   if [ -n "$img" ]; then
     ensure_up "$name"
     a+=(--image "$CTR_TASKS/asks/$id/$img")
     docker exec -i -w "$dir" -e AGENT_HUB_PROJECT_DIR="$root" -e CODEX_HOME="$CTR_CODEX/$h" "$(container "$name")" "ask-$tool" "${a[@]}" - < "$d/prompt.txt" > "$d/answer.md" || rc=$?
   else
-    ask_run "${image:-agent-hub:base}" "$h" "$root" "$dir" "$refs" ${a[@]+"${a[@]}"} < "$d/prompt.txt" > "$d/answer.md" || rc=$?
-    [ "$rc" != 2 ] || echo "proj: an image from before this feature does not know --confined: proj build" >&2
+    ask_run "$name" "${image:-agent-hub:base}" "$h" "$root" "$dir" "$refs" ${a[@]+"${a[@]}"} < "$d/prompt.txt" > "$d/answer.md" || rc=$?
+    [ "$rc" != 2 ] || echo "proj: an old image does not know --confined or --effort: proj build" >&2
   fi
   cat "$d/answer.md"
   printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$name" "$tool" "$rc" "$id" >> "$HUB/ask.log"

@@ -2,6 +2,7 @@
 #
 #? Project settings
 #?   proj model <name> [model|-]                 model of all its tasks (- = default); one task: proj task --model
+#?   proj model <name> --codex [model|-] [--effort <level>|-]   the same for its Codex tasks and proj ask
 #? Accounts and usage
 #?   proj usage [--refresh]                      5h / 7d limits per Claude account, plan limits per Codex account
 #? This machine
@@ -168,8 +169,20 @@ cmd_usage() { # proj usage [--refresh]
   for t in $HELPER_TOOLS; do [ -z "$(helper_names "$t")" ] || { echo "$t"; helper_lines "$t"; }; done
 }
 
-cmd_model() { # proj model <project> [model | -]: read at each launch, no restart needed
+cmd_model() { # proj model <project> [--codex] [model | -]: read at each launch, no restart needed
   require_project "${1:-}"
+  if [ "${2:-}" = --codex ]; then
+    local name="$1" m e use="usage: proj model <name> --codex [<model>|-] [--effort <level>|-]"; shift 2
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --effort) [ "${2:-}" = - ] || valid_effort "${2:-}"; set_var "$name" CODEX_EFFORT "${2#-}"; shift 2 ;;
+        --*) die "$use" ;;
+        *) [ "$1" = - ] || valid_codex_model "$1"; set_var "$name" CODEX_MODEL "${1#-}"; shift ;;
+      esac
+    done
+    m="$(project_var "$name" CODEX_MODEL)"; e="$(project_var "$name" CODEX_EFFORT)"
+    echo "$name codex model: ${m:-default}, effort: ${e:-default}"; return
+  fi
   if [ -z "${2:-}" ]; then echo "${1}: $(project_var "$1" MODEL || true)"; return; fi
   set_var "$1" MODEL "$([ "$2" = - ] || echo "$2")"
   echo "$1 model: $([ "$2" = - ] && echo default || echo "$2")"

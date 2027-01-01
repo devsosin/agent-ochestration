@@ -1,5 +1,5 @@
 #!/bin/bash
-# ask-codex [--write | --confined | --image <out.png> [--ref <image>]...] [--timeout S] [--model M] [--max-bytes N] <prompt...|->
+# ask-codex [--write | --confined | --image <out.png> [--ref <image>]...] [--timeout S] [--model M] [--effort E] [--max-bytes N] <prompt...|->
 # One headless Codex CLI run on the Codex account proj chose for this run (CODEX_HOME; on the host: proj helper ls).
 #   (default)  read-only sandbox: exploration, analysis, debugging hypotheses. Prints only the final message.
 #   --confined (proj ask) read-only like the default, enforced by the container instead of Codex's sandbox: the current
@@ -11,10 +11,11 @@
 #   --task     (proj task --codex) Codex is the task agent: full access, the prompt as given, JSON events on stdout,
 #              the last message in --last <file>; --resume <thread id> continues the task's thread.
 # Every tool call goes through the agents' guard hook (hooks/cli-guard, managed in /etc/codex/requirements.toml).
+# While the project has Relay on (proj relay), every run but --image has its MCP server, read tools only.
 set -uo pipefail
 die() { echo "ask-codex: $2" >&2; exit "$1"; }
 nz() { if [ "$1" = 0 ]; then echo 1; else echo "$1"; fi; }  # exit status for a failure
-mode=read timeout_s="" model="${ASK_CODEX_MODEL:-}" max="${ASK_MAX_BYTES:-12000}" out="" refs=() last="" resume="" confined=""
+mode=read timeout_s="" model="${ASK_CODEX_MODEL:-}" effort="" max="${ASK_MAX_BYTES:-12000}" out="" refs=() last="" resume="" confined=""
 while :; do
   case "${1:-}" in
     --write) mode=write; shift ;;
@@ -26,8 +27,9 @@ while :; do
     --ref) [ -f "${2:?}" ] || die 2 "no such image: $2"; refs+=(--image "$(realpath "$2")"); shift 2 ;;
     --timeout) timeout_s="${2:?}"; shift 2 ;;
     --model) model="${2:?}"; shift 2 ;;
+    --effort) effort="${2:?}"; shift 2 ;;
     --max-bytes) max="${2:?}"; shift 2 ;;
-    -h|--help) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 0 ;;
     --*) die 2 "unknown option: $1" ;;
     *) break ;;
   esac
@@ -36,6 +38,7 @@ if [ "${1:-}" = - ] || [ $# = 0 ]; then prompt="$(cat)"; else prompt="$*"; fi
 [ -n "$prompt" ] || die 2 "empty prompt (usage: ask-codex [--write | --confined | --image <out>] <prompt...|->)"
 [ ${#refs[@]} = 0 ] || [ "$mode" = image ] || die 2 "--ref goes with --image"
 [ -z "$last$resume" ] || [ "$mode" = task ] || die 2 "--last and --resume go with --task"
+[[ "$effort" =~ ^[a-z]*$ ]] || die 2 "--effort takes a level: low, medium, high, …"
 [ -z "$confined" ] || [ "$mode" = read ] || die 2 "--confined is for read-only runs"
 export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
 [ -s "$CODEX_HOME/auth.json" ] \
@@ -55,11 +58,24 @@ esac
 export AGENT_HUB_PROJECT_DIR="${AGENT_HUB_PROJECT_DIR:-$PWD}"
 unset AGENT_HUB_ALLOW_MERGE GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
 tmp="$(mktemp -d /tmp/ask-codex.XXXXXX)"; trap 'rm -rf "$tmp"' EXIT
+opts=(); [ -z "$model" ] || opts+=(-m "$model"); [ -z "$effort" ] || opts+=(-c "model_reasoning_effort=\"$effort\"")
+# Relay's MCP server with the project's read-only key. Codex's settings and arguments hold only the name of the variable
+# with the key, and Codex leaves that variable out of the commands it runs. The server lists tools that write, too: only
+# these are turned on (it also refuses writes with this key). Without "approve" headless Codex cancels every MCP call.
+relay="" key="$(cat /run/secrets/relay_token 2>/dev/null)"
+if [ "$mode" != image ] && [ -n "$key" ] && [ -n "${RELAY_URL:-}" ]; then
+  relay=1; export AGENT_HUB_RELAY_TOKEN="$key"
+  opts+=(-c "mcp_servers.relay.url=\"${RELAY_URL%/}/mcp\"" -c 'mcp_servers.relay.bearer_token_env_var="AGENT_HUB_RELAY_TOKEN"'
+    -c 'mcp_servers.relay.enabled_tools=["list_workspaces","list_items","search_items","get_item","list_manuals","get_manual","get_work"]'
+    -c 'mcp_servers.relay.default_tools_approval_mode="approve"' -c 'shell_environment_policy.exclude=["AGENT_HUB_RELAY_TOKEN"]')
+fi
+unset key
+redact() { local f=/usr/local/lib/agent-hub/hooks/secrets; if [ -x "$f" ]; then "$f" stream; else cat; fi; }   # secret values out
 run() {
   timeout -k 10 "$timeout_s" codex exec --color never \
-    --ephemeral --skip-git-repo-check ${model:+-m "$model"} "$@" < "$tmp/prompt" > "$tmp/events" 2> "$tmp/err"
+    --ephemeral --skip-git-repo-check ${opts[@]+"${opts[@]}"} "$@" < "$tmp/prompt" > "$tmp/events" 2> "$tmp/err"
 }
-fail() { [ "$1" != 124 ] || echo "ask-codex: timed out after ${timeout_s}s" >&2; tail -20 "$tmp/err" >&2; }
+fail() { [ "$1" != 124 ] || echo "ask-codex: timed out after ${timeout_s}s" >&2; tail -20 "$tmp/err" | redact >&2; }
 
 if [ "$mode" = image ]; then
   # Everything but image generation off.
@@ -87,8 +103,9 @@ if [ "$mode" = task ]; then
   printf '%s\n' "$prompt" > "$tmp/prompt"
   set -- --json -s danger-full-access -C "$PWD" ${last:+-o "$last"}
   if [ -n "$resume" ]; then set -- "$@" resume "$resume" -; else set -- "$@" -; fi
-  timeout -k 10 "$timeout_s" codex exec --color never --skip-git-repo-check ${model:+-m "$model"} "$@" < "$tmp/prompt"
+  timeout -k 10 "$timeout_s" codex exec --color never --skip-git-repo-check ${opts[@]+"${opts[@]}"} "$@" < "$tmp/prompt"
   rc=$?
+  [ ! -s "$last" ] || { redact < "$last" > "$tmp/last" && cat "$tmp/last" > "$last"; }
   [ "$rc" != 124 ] || echo "ask-codex: timed out after ${timeout_s}s" >&2
   exit "$rc"
 fi
@@ -113,12 +130,14 @@ fi
   else
     printf '%s\n' "Do not modify anything. Answer concisely and structured (bullets, no preamble), citing relative file paths."
   fi
+  [ -z "$relay" ] || printf '%s\n' "Relay holds the rules and knowledge the user approved for this project. When the request needs some that the files do not give, read it there: MCP server relay (if its tools are not listed, find them with tool search) or the command relay (relay --help). No result or no answer is no reason to stop."
   printf '%s\n' "" "Request:" "$prompt"
 } > "$tmp/prompt"
 run "${sandbox[@]}" -C "$PWD" -o "$tmp/last" -
 rc=$?
 [ "$rc" = 0 ] || fail "$rc"
 [ -s "$tmp/last" ] || exit "$(nz "$rc")"
+redact < "$tmp/last" > "$tmp/answer" && mv "$tmp/answer" "$tmp/last"
 head -c "$max" "$tmp/last"
 [ "$(wc -c < "$tmp/last")" -le "$max" ] || printf '\n[ask-codex: answer cut at %s bytes; ask for a shorter answer]\n' "$max"
 exit "$rc"

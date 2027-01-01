@@ -3,7 +3,8 @@
 #? Project settings
 #?   proj relay [<name>... on|off]               read-only Relay access for its agents (on: terminal, user only)
 
-# A read-only key per project (a compose secret) that image/relay uses; the server refuses writes. The hub has its own.
+# A read-only key per project (a compose secret) for image/relay and for Codex's MCP server relay (image/ask-codex); the
+# server refuses writes. The hub has its own.
 
 relay_token_file() { printf '%s/projects/%s.relay.token' "$HUB" "$1"; }
 

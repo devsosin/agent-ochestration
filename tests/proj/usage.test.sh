@@ -76,4 +76,7 @@ check "proj usage lists helper accounts apart" 1 "$(cmd_usage | sed -n '/^codex$
 check "usage --refresh runs the checks in parallel" yes "$([ "$(cat "$AGENT_HUB_HOME/elapsed")" -le 2 ] && echo yes || echo no)"
 check "proj usage: the account of the hub is marked" 1 "$(HUB_ACCOUNT=acct cmd_usage | grep -c '^  acct .*(hub)')"
 
+check "model --codex: default, set, reset one" "demo codex model: default, effort: default|demo codex model: gpt-a, effort: high|demo codex model: default, effort: high|" \
+  "$({ cmd_model demo --codex; cmd_model demo --codex gpt-a --effort high; cmd_model demo --codex -; } | tr '\n' '|')"
+check "model --codex: refuses a bad level, leaves Claude's model" "takes a level []" "$( (cmd_model demo --codex --effort 'a b') 2>&1 | grep -o 'takes a level' || true) [$(project_var demo MODEL)]"
 finish
